@@ -14,3 +14,5 @@ Actual v1.1 browser auth/transaction 2/2 including active STOP; local independen
 ## v1.2 Full Power update
 
 Actual 20/20 official company pages and matching title IDs after changed company name correction, XLSX exact; actual official registry search selected approved source; actual natural-language single-review IANA live source-to-DOCX, 2/2 complete; real Chrome external IANA links, website bug/verified original site, generated PDF pages and CSV revisions; actual retry/reset six tests, actual Windows Full Power child and restart, actual public TXT/PDF and synthetic upload receipt. Final merged CI/package native evidence separate.
+
+Integrated browser acceptance: actual privacy opt-in/off and Full Power owner confirmation, live Companies House registry search + separately approved Excel batch, live IANA preview screenshot with approved next navigation, generated PDF canvas/CSV editing, original website actual approval/download all passed. B04/E06 now verified for defined scopes, total 26 verified / 56 partial / 6 blocked.

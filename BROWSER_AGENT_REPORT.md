@@ -14,3 +14,5 @@ Actual synthetic auth profile cookie survived two launches, exact DOM readback U
 ## v1.2 Full Power update
 
 Actual pinned IANA two documents, fresh approved next link, verified real Chromium identical response hash, DOM and screenshot. STOP cleanup, private IP redirect and resource blocks. Real CFR registry search source. External download-only untrusted file registry; actual source TXT/PDF digest, separate owned synthetic upload. No external credentials/JS/form submission.
+
+Integrated browser acceptance: actual privacy opt-in/off and Full Power owner confirmation, live Companies House registry search + separately approved Excel batch, live IANA preview screenshot with approved next navigation, generated PDF canvas/CSV editing, original website actual approval/download all passed. B04/E06 now verified for defined scopes, total 26 verified / 56 partial / 6 blocked.
