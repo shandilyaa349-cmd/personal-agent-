@@ -76,3 +76,37 @@ class InteractiveActual(unittest.TestCase):
                       "fixed":second["fixed"],"baseline_test":second["baseline"]["test"],"baseline_actual":second["baseline"]["actual"],
                       "artifact_sha256":second["artifact_sha256"],"commit_sha":second["commit_sha"]}
                 (out/"receipt.json").write_bytes((json.dumps(keep,indent=2)+"\n").encode())
+
+    def test_encrypted_interactive_backup_restore(self):
+        from local_agent import backup,maintenance
+        with tempfile.TemporaryDirectory() as tmp:
+            parent=Path(tmp).resolve()
+            root=parent/"interactive-source"
+            maintenance.initialize_disposable(root)
+            app=create_app(root);c=TestClient(app)
+            c.headers["Authorization"]="Bearer "+app.state.engine.token
+            prefix="/api/coding-workbench/workflows/"
+            p=c.post(prefix+"preview",json={"prompt":"create calculator that adds 2 and 3; expected 5","interactive":True})
+            self.assertEqual(p.status_code,200,p.text)
+            r=c.post(prefix+"approve",json={"approval_token":p.json()["approval_token"]})
+            self.assertEqual(r.status_code,200,r.text)
+            result=r.json();original=c.get(result["artifact_url"]).content
+            phrase="synthetic-interactive-backup-passphrase"
+            path=parent/"interactive-backup.paos"
+            created=backup.create_backup(root,path,passphrase=phrase)
+            destination=parent/"interactive-restored"
+            backup.restore_backup(path,created["sha256"],destination,passphrase=phrase)
+            restored=create_app(destination);rc=TestClient(restored)
+            self.assertTrue(restored.state.engine.stopped())
+            self.assertNotEqual(restored.state.engine.token,app.state.engine.token)
+            rc.headers["Authorization"]="Bearer "+restored.state.engine.token
+            artifact_response=rc.get(result["artifact_url"])
+            self.assertEqual(artifact_response.status_code,200,artifact_response.text[:200])
+            self.assertEqual(artifact_response.content,original)
+            self.assertEqual(hashlib.sha256(original).hexdigest(),result["artifact_sha256"])
+            self.assertIn("script-src 'sha256-",artifact_response.headers["content-security-policy"])
+            with restored.state.engine.tx() as db:
+                row=db.execute("SELECT result FROM coding_intent_workflows WHERE id=?",(result["workflow_id"],)).fetchone()
+                record=json.loads(row[0]);record["browser_receipt"]["vectors"][0]["actual"]="wrong"
+                db.execute("UPDATE coding_intent_workflows SET result=? WHERE id=?",(json.dumps(record),result["workflow_id"]))
+            self.assertEqual(rc.get(result["artifact_url"]).status_code,409)

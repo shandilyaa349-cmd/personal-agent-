@@ -1,0 +1,1 @@
+{"status":"passed","test":"test_encrypted_interactive_backup_restore","actual_chromium_generation":true,"encrypted_backup_and_restore":true,"restored_stop_latched":true,"owner_token_rotated":true,"artifact_bytes_and_sha256_match":true,"hash_based_script_csp_present":true,"tampered_browser_receipt_rejected":true,"elapsed_seconds":12.186,"tests_passed":1,"tests_failed":0}
