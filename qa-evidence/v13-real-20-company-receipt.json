@@ -1,0 +1,213 @@
+{
+  "requested": 20,
+  "fetched": 20,
+  "status": "fetched",
+  "elapsed_seconds": 19.812,
+  "label_matches": 20,
+  "outreach_sent": false,
+  "xlsx_content_verified": true,
+  "xlsx_sha256": "afc38c20e42132370a2f9ec059e2ddf058f02af6ca7ccad477ed42e7ac05f691",
+  "sources": [
+    {
+      "label": "HSBC HOLDINGS PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/00617987",
+      "status": "fetched",
+      "title": "HSBC HOLDINGS PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "1db454475f44da8e26d0ba6f05bbdd0930c279797caac694ef8f7a2265a6b103",
+      "excerpt_sha256": "d3ae3131fc29736e737bd2d4bdb1f03b5f29d798bb0ab0741750eaf9ee11a78a",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "BARCLAYS PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/00048839",
+      "status": "fetched",
+      "title": "BARCLAYS PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "5998bba2edb1b68904c503953176e621e3a08a31c8e30ce47ccc153f4855cd1f",
+      "excerpt_sha256": "eba0fce20318f6f05d6822a67f96c38b97e9d3947d6906985594920dd491ba3b",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "LLOYDS BANKING GROUP PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/SC095000",
+      "status": "fetched",
+      "title": "LLOYDS BANKING GROUP PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "17d49a0ff08616184c5a1c945ed514a497ca0ae85b8b6389667075a684aaa963",
+      "excerpt_sha256": "c545fffc9b706f5997c77d0ff32f4c54c9160010566fdad60134b7714bb3e0c7",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "NATWEST GROUP PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/SC045551",
+      "status": "fetched",
+      "title": "NATWEST GROUP PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "8a60c34d2404a81a098d4fae4fd189c2865347bc91149afc3cb8b76ea55dc834",
+      "excerpt_sha256": "0dad04b61881dee7b99d2ef3c1a9b13dadecd55f02aa91b925f1dd8e5451b8eb",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "STANDARD CHARTERED PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/00966425",
+      "status": "fetched",
+      "title": "STANDARD CHARTERED PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "c89e01a6fabe56ffd938f213661efcb82bfdd057929485756a6fca31181196b0",
+      "excerpt_sha256": "b5b6ce9b2f4c3ce481ce61b86f69bbd58130c66a1c61933fb7e6e4f69cd9b59b",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "AVIVA PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/02468686",
+      "status": "fetched",
+      "title": "AVIVA PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "ed92ec5584b3abec52bc3eddb903d91b1d8b0826bc2c6dd0e0e2fc840eb648b4",
+      "excerpt_sha256": "ef4d5e91ca030d5ab7ce7426352fcf32d99ba72c6c9c13a08acbb5f44f2d44b4",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "PRUDENTIAL PUBLIC LIMITED COMPANY",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/01397169",
+      "status": "fetched",
+      "title": "PRUDENTIAL PUBLIC LIMITED COMPANY overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "58b27ba26b334b18e48b1374bbcc18f5e9e3566707aa098f566a19ccbfe9f9ac",
+      "excerpt_sha256": "d5be0ac4712a5030fef54cf3e36334f4c038561a25b5b7326fa63955a91419aa",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "LEGAL & GENERAL GROUP PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/01417162",
+      "status": "fetched",
+      "title": "LEGAL & GENERAL GROUP PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "c3a1bc4dcc5b000a340ac1609a7727103b52a463556a152af250f0fb4093b260",
+      "excerpt_sha256": "0d8d24858d07b61992b4fbbdccb803ef835883dd691e97bdafab2b73dd73b922",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "LONDON STOCK EXCHANGE GROUP PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/05369106",
+      "status": "fetched",
+      "title": "LONDON STOCK EXCHANGE GROUP PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "277f184fe51b633d0996530e4c9800db2e33ff52c090f327c85b3822ea0a8ee3",
+      "excerpt_sha256": "ae1ec0691e5be7c678b07232b22a0c5c1a1e1d79f0354b74010481072adb02d8",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "SCHRODERS LIMITED",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/03909886",
+      "status": "fetched",
+      "title": "SCHRODERS LIMITED overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "9ac9cf595bea5732dff2a78eb4f107fefe0434c68d021ace388543ce23f2c140",
+      "excerpt_sha256": "47b19b1be00729651e8257b49b272420b9c0730a46eb72e2b9b411af04ebc4ca",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "ST. JAMES'S PLACE PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/03183415",
+      "status": "fetched",
+      "title": "ST. JAMES'S PLACE PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "699418f447182bd028357017c737b6a308f672da50b237b8af4ee4996118883b",
+      "excerpt_sha256": "7037dd7b25977d82715cb43aba7ada83cc8a2032fb25aceab6b46ceec0d70dbc",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Label matched returned title."
+    },
+    {
+      "label": "M&G PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/11444019",
+      "status": "fetched",
+      "title": "M&G PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "c8c8e1d4bb35008d43236a9637cf381141fe8af8504c8433946f4a5bcfcdb25a",
+      "excerpt_sha256": "191eddae28e7439e253c437214b4a709cdf7129645e9c4a72b1aea95d7716c03",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "ICG PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/02234775",
+      "status": "fetched",
+      "title": "ICG PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "bb286853dd1e058ff5ce5f2a4a1dd67247043f03ad5bc168067c1103a7052672",
+      "excerpt_sha256": "559e576841bfc9d9a002c543b2da346524b41d444a13df0c095a3729f9d19541",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "3I GROUP PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/01142830",
+      "status": "fetched",
+      "title": "3I GROUP PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "516e5c407f244faba623361189173e5ad93adbaa9174706ba8c41380338093d8",
+      "excerpt_sha256": "9ef3a9994b7cd2f1c6a882ca54800e1eeff0517b2e5439ee21193eeceaf19f54",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "AJ BELL PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/04503206",
+      "status": "fetched",
+      "title": "AJ BELL PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "2d5e9d3a50216235a851d4c5de491a90786e63e74de9985db45fb9822393cbc8",
+      "excerpt_sha256": "177ef4b7ef71fcdaef3a9867340d297388c37f141f00997cf9eac2719df591c9",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "HARGREAVES LANSDOWN LIMITED",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/02122142",
+      "status": "fetched",
+      "title": "HARGREAVES LANSDOWN LIMITED overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "e96c6636ccbe3ccbba7ca1335088485eb6062a352cd8d13fa96ad3ed5dfb85b2",
+      "excerpt_sha256": "4a56650068ad3ea1ada8987d56973f4226a09bd68a2ccae92e3a131933b11798",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "ADMIRAL GROUP PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/03849958",
+      "status": "fetched",
+      "title": "ADMIRAL GROUP PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "1ad4f3c3edee9615d429490530c5823cc4c8eea11625926eb15c263af331464d",
+      "excerpt_sha256": "f7854d53c0b305c5ea6451d1f9f4cc2d32a831d4c0c7d0cf64531db2472d67e3",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "ZURICH BEAZLEY HOLDINGS LIMITED",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/09763575",
+      "status": "fetched",
+      "title": "ZURICH BEAZLEY HOLDINGS LIMITED overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "d626fa7933c0b9a86d78337e6ef96a9fcdf4c4420f3f33c00bf689c983efd739",
+      "excerpt_sha256": "e7b758e6e16180c68dde06e26d500b4323234be979b1e51ea43735a808057201",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "STANDARD LIFE PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/11606773",
+      "status": "fetched",
+      "title": "STANDARD LIFE PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "e779373ab6efad71b9c4e8e9977edf86e627d7f33cc134896fe4405ca4c25634",
+      "excerpt_sha256": "460be27774f517a11d98cb917f28b25b7bd31e910051d15ff5ee2c12907a5e94",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    },
+    {
+      "label": "ABERDEEN GROUP PLC",
+      "url": "https://find-and-update.company-information.service.gov.uk/company/SC286832",
+      "status": "fetched",
+      "title": "ABERDEEN GROUP PLC overview - Find and update company information - GOV.UK",
+      "label_in_page_title": true,
+      "raw_body_sha256": "210b017fe2cdd19bc106de09324e0fddacede35718362b7ac37c4558995d26cb",
+      "excerpt_sha256": "63a5ddc641cbfa33de8ad4bad44e6d1e7a4d7271b389df8c3992ff825a1fa6c7",
+      "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit. Label matched returned title."
+    }
+  ],
+  "corrected_label_from_prior_live_registry_title": "BEAZLEY PLC -> ZURICH BEAZLEY HOLDINGS LIMITED"
+}
