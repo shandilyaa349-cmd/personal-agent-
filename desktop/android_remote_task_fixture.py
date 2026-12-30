@@ -32,6 +32,56 @@ def encode(value):
     return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
 
 
+
+def instrument_command(method, **args):
+    if method not in {"prepareIdentity", "submitAndReadOwnStatus"}:
+        raise ValueError("Unexpected fixture method")
+    cmd=["shell","am","instrument","-w","-r","-e","personalAgentFixtureOnly","true",
+         "-e","remoteTaskFixtureOnly","true","-e","class",CLASS+"#"+method]
+    for key,value in args.items():
+        if key not in {"fixtureOffer","fixturePin"} or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            raise ValueError("Invalid fixture argument")
+        cmd.extend(["-e",key,value])
+    # am instrument accepts its mandatory package/runner component after all options.
+    cmd.append(RUNNER)
+    return cmd
+
+
+def require_instrument_success(output, method):
+    """Verify raw AndroidJUnitRunner protocol, not untrusted stream text alone."""
+    status_codes=[]
+    records=[]
+    fields={}
+    for line in output.splitlines():
+        if line.startswith("INSTRUMENTATION_STATUS: "):
+            key,sep,value=line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+            if sep:
+                fields[key]=value
+        elif re.fullmatch(r"INSTRUMENTATION_STATUS_CODE: -?\d+",line):
+            code=int(line.rsplit(" ",1)[1])
+            status_codes.append(code)
+            records.append((code,fields))
+            fields={}
+    final=re.findall(r"(?m)^INSTRUMENTATION_CODE: (-?\d+)\s*$",output)
+    expected=[code for code,fields in records
+              if fields.get("class")==CLASS and fields.get("test")==method]
+    # Each test must actually start, emit fixture evidence (code 2), and finish
+    # normally, with exactly one successful final instrumentation lifecycle result.
+    # Raw mode does not guarantee the ordinary text "OK (1 test)" summary.
+    if (final!=["-1"] or expected!=[1,0] or status_codes!=[1,2,0]
+            or "FAILURES!!!" in output or "INSTRUMENTATION_FAILED" in output
+            or "INSTRUMENTATION_ABORTED" in output):
+        # Only protocol codes/boolean categories, not arbitrary device output,
+        # offer data, stack messages, or user content.
+        known=[code if -4<=code<=2 else "other" for code in status_codes[:12]]
+        ended=[value if value in {"-1","0","1"} else "other" for value in final[:4]]
+        raise RuntimeError("Android fixture failed: "+method+
+                           "; status_codes="+str(known)+" final_codes="+str(ended)+
+                           " target_lifecycle="+str(expected==[1,0])+
+                           " failure_marker="+str("FAILURES!!!" in output or "INSTRUMENTATION_FAILED" in output))
+
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--serial",required=True)
@@ -60,20 +110,15 @@ def main():
         raise SystemExit("Expected disposable candidate APK not installed")
     if not call("shell","pm","path",PACKAGE+".test").strip().startswith("package:"):
         raise SystemExit("Expected instrumentation APK not installed")
+    registered=call("shell","pm","list","instrumentation",PACKAGE)
+    if "instrumentation:"+RUNNER+" (target="+PACKAGE+")" not in registered.splitlines():
+        raise SystemExit("Expected exact instrumentation runner is not registered for the candidate")
     if "tcp:18787" in call("reverse","--list"):
         raise SystemExit("Existing reverse mapping present; do not replace it")
 
     def instrument(method,**args):
-        cmd=["shell","am","instrument","-w","-r","-e","personalAgentFixtureOnly","true","-e","remoteTaskFixtureOnly","true",
-             "-e","class",CLASS+"#"+method]
-        for key,value in args.items():
-            cmd.extend(["-e",key,value])
-        output=call(*cmd,timeout=100)
-        if not re.search(r"OK \(1 tests?\)",output) or "FAILURES!!!" in output:
-            # No persistent device logs: show only coarse failure indicators.
-            stack=re.search(r"(?m)^INSTRUMENTATION_STATUS: stack=(.{1,240})",output)
-            detail=re.sub(r"[A-Za-z0-9_-]{30,}","[redacted]",stack.group(1)) if stack else "No fixture stack header"
-            raise RuntimeError("Android fixture failed: "+method+"; "+detail)
+        output=call(*instrument_command(method, **args),timeout=100)
+        require_instrument_success(output, method)
         return output
 
     def value(output,name,pattern):
