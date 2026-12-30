@@ -108,7 +108,9 @@ jobs:
         run: |
           export PERSONAL_AGENT_CHROMIUM_PATH="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           test -x "$PERSONAL_AGENT_CHROMIUM_PATH"
-          python -m unittest local_agent.tests.test_browser_lab -v
+          python -m unittest local_agent.tests.test_browser_lab local_agent.tests.test_browser_session -v
           export CHROMIUM_PATH="$PERSONAL_AGENT_CHROMIUM_PATH"
           python web/tests/stream_browser_smoke.py
           python web/tests/secure_controls_smoke.py
+          python web/tests/memory_browser_smoke.py
+          python web/tests/master_workbench_smoke.py
