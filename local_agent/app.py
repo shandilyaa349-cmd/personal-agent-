@@ -168,13 +168,17 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             from .browser_session import invalidate_sessions
             from .browser_transaction import invalidate_transaction_sessions
             from .browser_public_render import invalidate_public_render
+            from .external_downloads import invalidate_external_files
             try:
-                invalidate_public_render(application)
+                invalidate_external_files(application)
             finally:
                 try:
-                    invalidate_transaction_sessions(application)
+                    invalidate_public_render(application)
                 finally:
-                    invalidate_sessions(application)
+                    try:
+                        invalidate_transaction_sessions(application)
+                    finally:
+                        invalidate_sessions(application)
     app=FastAPI(title="Personal Agent",lifespan=lifespan)
     app.state.engine=engine
     app.state.phone_bridge=phone_bridge

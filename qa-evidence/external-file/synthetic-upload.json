@@ -1,0 +1,15 @@
+{
+  "status": 200,
+  "result": {
+    "filename": "synthetic-upload.txt",
+    "size_bytes": 84,
+    "sha256": "2dc1beb89d368a0c965ab5b70003087c629e71378e661d38b9e3257af10e6b67",
+    "receipt_id": "83bdcf9db2c14a7da9e6c3a202155f0e",
+    "status": "verified_synthetic_upload",
+    "actual_http_post": true,
+    "external_network_used": false,
+    "user_files_accessed": false,
+    "external_file_uploaded": false,
+    "receiver_closed": true
+  }
+}

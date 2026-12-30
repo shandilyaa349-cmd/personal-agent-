@@ -44,7 +44,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "chat_session_meta","chat_attachments","chat_message_attachments",
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
            "projects","project_sessions","project_memories","project_templates","project_template_runs",
-           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","project_source_discoveries","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","generated_websites","connector_manifests","generated_tools","objective_runs","objective_steps"}
+           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","project_source_discoveries","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","generated_websites","connector_manifests","generated_tools","objective_runs","objective_steps","external_downloads"}
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
@@ -236,6 +236,11 @@ def _validate_db(db,key=None):
         raise BackupError("Backup database schema is unsupported")
     if db.execute("PRAGMA integrity_check").fetchall()!=[("ok",)]:
         raise BackupError("Backup database integrity check failed")
+    if "external_downloads" in m._table_names(db):
+        from .external_downloads import validate_external_registry
+        try:validate_external_registry(db)
+        except (sqlite3.Error,ValueError,TypeError,KeyError,OSError):
+            raise BackupError("External download registry integrity failed") from None
     if "coding_intent_workflows" in m._table_names(db):
         from .coding_intent import verify_artifact_record
         try:

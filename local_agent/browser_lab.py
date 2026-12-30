@@ -235,6 +235,8 @@ from .browser_transaction import router as transaction_router
 router.include_router(transaction_router)
 from .browser_public_render import router as public_render_router
 router.include_router(public_render_router)
+from .external_downloads import router as external_file_router
+router.include_router(external_file_router)
 
 def invalidate_browser_approvals(app: object) -> None:
     from .browser_navigation import invalidate_scope
@@ -243,6 +245,14 @@ def invalidate_browser_approvals(app: object) -> None:
             if _PENDING[token][2] is app:
                 _PENDING.pop(token)
     invalidate_scope(app)
+    from .external_downloads import invalidate_external_files
+    try:
+        invalidate_external_files(app)
+    finally:
+        _invalidate_other_browsers(app)
+
+
+def _invalidate_other_browsers(app):
     from .browser_session import invalidate_sessions
     from .browser_transaction import invalidate_transaction_sessions
     from .browser_public_render import invalidate_public_render
