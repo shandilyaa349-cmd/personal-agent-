@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
+import configparser
 import getpass
 import hashlib
 import hmac
@@ -42,7 +43,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "goals","goal_runs","chat_sessions","chat_messages","chat_profile","local_review_epoch",
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
            "projects","project_sessions","project_memories","project_templates","project_template_runs",
-           "workspace_revisions","phone_devices","phone_offers","phone_challenges","autonomous_runs","autonomous_steps"}
+           "workspace_revisions","phone_devices","phone_offers","phone_challenges","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts"}
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
@@ -97,6 +98,11 @@ def _file_path(name):
         raise BackupError("Invalid backup path")
     if name.startswith("workspace/"):
         workspace_files.validate_path(name[len("workspace/"):])
+    elif name.startswith("coding_workbenches/"):
+        from .coding_workbench import _GIT_FILES
+        parts=name.split("/",2)
+        if len(parts)!=3 or not _ID.fullmatch(parts[1]) or (parts[2] not in _GIT_FILES and not re.fullmatch(r"\.git/objects/[0-9a-f]{2}/(?:[0-9a-f]{38}|[0-9a-f]{62})",parts[2])):
+            raise BackupError("Invalid registered coding path")
     elif not re.fullmatch(r"(?:notes/[0-9a-f]{32}\.txt|artifacts/[0-9a-f]{32}\.(?:docx|eml|pdf|xlsx|pptx))",name):
         raise BackupError("Invalid backup path")
     return name
@@ -114,6 +120,49 @@ def _validate_revision_lineage(db, registered):
             raise BackupError("Invalid workspace revision lineage")
 
 
+def _coding_registry(db):
+    """The immutable workbench manifest can restore only its fixed generated layout."""
+    if "coding_workbenches" not in m._table_names(db):return {},set()
+    from .coding_workbench import _GIT_DIRS,_generated,Spec
+    expected={};directories=set()
+    for rid,spec,manifest in db.execute("SELECT id,spec,manifest FROM coding_workbenches"):
+        if not _ID.fullmatch(rid):raise BackupError("Invalid coding workspace identity")
+        try:
+            spec=Spec.model_validate(json.loads(spec)).model_dump()
+            tree=json.loads(manifest)
+        except Exception:raise BackupError("Invalid registered coding manifest") from None
+        if not isinstance(tree,dict) or len(tree)>400:raise BackupError("Invalid registered coding manifest")
+        base="coding_workbenches/"+rid
+        directories.add(base)
+        for rel,meta in tree.items():
+            if not isinstance(rel,str) or not isinstance(meta,dict):raise BackupError("Invalid coding entry")
+            name=base+"/"+rel
+            if meta=={"directory":True}:
+                if rel not in _GIT_DIRS and not re.fullmatch(r"\.git/objects/[0-9a-f]{2}",rel):raise BackupError("Invalid coding directory")
+                directories.add(name)
+            else:
+                _file_path(name)
+                if set(meta)!={"size","sha256"} or type(meta["size"]) is not int or not 0<=meta["size"]<=262144 or not _HASH.fullmatch(meta["sha256"]):raise BackupError("Invalid coding file metadata")
+                expected[name]=(meta["size"],meta["sha256"])
+        for rel,body in _generated(spec).items():
+            if expected.get(base+"/"+rel)!=(len(body),_hash(body)):raise BackupError("Generated code manifest mismatch")
+        if base+"/.git/config" not in expected:raise BackupError("Missing generated Git config")
+    return expected,directories
+
+def _coding_config(path,body):
+    if not path.endswith("/.git/config"):return
+    try:
+        config=configparser.ConfigParser(interpolation=None,strict=True)
+        config.read_string(body.decode("ascii"))
+        allowed={"repositoryformatversion","filemode","bare","logallrefupdates","symlinks","ignorecase","precomposeunicode"}
+        if set(config.sections())!={"core"} or config.defaults() or set(config["core"])-allowed:raise ValueError()
+        if config["core"].get("repositoryformatversion")!="0" or config["core"].get("bare")!="false":raise ValueError()
+        for k,v in config["core"].items():
+            if k!="repositoryformatversion" and v not in ("true","false"):raise ValueError()
+    except (configparser.Error,ValueError,UnicodeError):
+        raise BackupError("Unexpected Git config; coding backup refused") from None
+
+
 def _registered(root, db):
     tables=m._table_names(db)
     expected={}
@@ -124,8 +173,24 @@ def _registered(root, db):
         for name,size,digest in db.execute("SELECT path,size,digest FROM artifacts"):
             expected[_file_path("artifacts/"+name)]=(size,digest)
     _validate_revision_lineage(db,expected)
+    coding,dirs=_coding_registry(db)
+    expected.update(coding)
+    workroot=root/"coding_workbenches"
+    if m._exists(workroot):
+        m._plain(workroot,True)
+        actual_dirs=set()
+        actual_files=set()
+        for path in sorted(workroot.rglob("*")):
+            name=path.relative_to(root).as_posix()
+            if path.is_dir() and not path.is_symlink():
+                m._plain(path,True);actual_dirs.add(name)
+            else:
+                if name not in coding:raise BackupError("Unregistered coding workspace content")
+                m._plain(path);actual_files.add(name)
+        if actual_dirs!=dirs or actual_files!=set(coding):raise BackupError("Coding workspace tree differs from registered manifest")
+    elif coding or dirs:raise BackupError("Registered coding workspace missing")
     files={}
-    for folder in ("workspace","notes","artifacts"):
+    for folder in ("workspace","notes","artifacts","coding_workbenches"):
         directory=root/folder
         if not m._exists(directory):
             continue
@@ -135,9 +200,10 @@ def _registered(root, db):
                 m._plain(path,True)
                 continue
             rel=_file_path(path.relative_to(root).as_posix())
-            if folder in ("workspace","artifacts") and rel not in expected:
+            if folder in ("workspace","artifacts","coding_workbenches") and rel not in expected:
                 raise BackupError("Unregistered workspace content; review before backing up")
             data=_read(path)
+            if folder=="coding_workbenches":_coding_config(rel,data)
             if rel in expected:
                 size,digest=expected[rel]
                 if len(data)!=size or not hmac.compare_digest(_hash(data),digest):
@@ -187,6 +253,7 @@ def _disable(db):
         db.execute("UPDATE specialist_runs SET state='cancelled' WHERE state='running'")
         db.execute("UPDATE specialist_runs SET lease_token=NULL,lease_until=NULL")
     _cancel_autonomous(db,tables)
+    if "event_watches" in tables:db.execute("UPDATE event_watches SET state='disabled'")
     if "local_review_epoch" in tables:
         db.execute("UPDATE local_review_epoch SET epoch=epoch+1")
     for table in _AUTH_TABLES & tables:
@@ -196,9 +263,9 @@ def _disable(db):
 
 def _cancel_autonomous(db,tables):
     if "autonomous_runs" in tables:
-        db.execute("UPDATE autonomous_runs SET state='cancelled' WHERE state IN ('awaiting_approval','approved','running')")
+        db.execute("UPDATE autonomous_runs SET state='cancelled' WHERE state NOT IN ('completed','failed','cancelled')")
     if "autonomous_steps" in tables:
-        db.execute("UPDATE autonomous_steps SET state='cancelled' WHERE state IN ('waiting','retry','running')")
+        db.execute("UPDATE autonomous_steps SET state='cancelled' WHERE state NOT IN ('completed','failed','cancelled')")
         db.execute("UPDATE autonomous_steps SET lease_token=NULL,lease_until=NULL")
 
 def _snapshot(root, marker):
@@ -378,9 +445,11 @@ def _decode_payload(payload):
                     for path,size,digest in db.execute(f"SELECT {column},size,digest FROM {table}"):
                         registered[_file_path(prefix+path)]=(size,digest)
             _validate_revision_lineage(db,registered)
+            coding,_=_coding_registry(db);registered.update(coding)
             for path,body in files.items():
-                if len(body)>MAX_FILE or (path.startswith(("workspace/","artifacts/")) and path not in registered):
+                if len(body)>MAX_FILE or (path.startswith(("workspace/","artifacts/","coding_workbenches/")) and path not in registered):
                     raise BackupError("Invalid restored file")
+                if path.startswith("coding_workbenches/"):_coding_config(path,body)
                 if path in registered:
                     size,digest=registered[path]
                     if len(body)!=size or _hash(body)!=digest:
@@ -417,6 +486,10 @@ def restore_backup(source,expected_sha256,destination,*,passphrase=None):
             path.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
             m._plain(path.parent,True)
             _new_file(path,body)
+        with contextlib.closing(m._db_read(root)) as db:
+            _,directories=_coding_registry(db)
+        for rel in sorted(directories,key=lambda n:n.count("/")):
+            path=root/rel;path.mkdir(parents=True,mode=0o700,exist_ok=True);m._plain(path,True)
         from .engine import Engine
         restored=Engine(root)
         restored.set_stop(True)

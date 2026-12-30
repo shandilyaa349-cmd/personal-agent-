@@ -186,7 +186,7 @@ jobs:
           done
           "$adb" devices -l
           "$adb" shell input keyevent 82
-          bash ./gradlew --no-daemon connectedDebugAndroidTest
+          bash ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.personalAgentFixtureOnly=true
           python - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
