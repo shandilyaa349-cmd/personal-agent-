@@ -161,7 +161,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         # Never echo malformed or potentially sensitive request values.
         return JSONResponse(status_code=400,content={"detail":"Invalid request fields or text"})
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
-    app.add_middleware(CORSMiddleware,allow_origins=["http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"],allow_credentials=False,allow_methods=["GET","POST","DELETE"],allow_headers=["Authorization","Content-Type"])
+    app.add_middleware(CORSMiddleware,allow_origins=["http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"],allow_credentials=False,allow_methods=["GET","POST","PUT","DELETE"],allow_headers=["Authorization","Content-Type"])
     def auth(request: Request,authorization: str | None=Header(default=None),origin: str | None=Header(default=None)):
         local_origin="http://"+request.headers.get("host","")
         if origin is not None and origin not in {local_origin,"http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"}:
@@ -462,6 +462,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .custom_skills import install_custom_skills
     local_review=install_mcp(app,engine,auth)
     install_custom_skills(app,engine,auth,local_review)
+    from .local_pages import install_local_pages
+    install_local_pages(app,engine,auth)
     install_phone_owner(app,phone_bridge,auth)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():

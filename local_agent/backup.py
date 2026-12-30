@@ -44,7 +44,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "chat_session_meta","chat_attachments","chat_message_attachments",
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
            "projects","project_sessions","project_memories","project_templates","project_template_runs",
-           "workspace_revisions","phone_devices","phone_offers","phone_challenges","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts"}
+           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","phone_devices","phone_offers","phone_challenges","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts"}
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
@@ -509,8 +509,10 @@ def preview_selective(root,scope,*,clock=time.time):
         token=secrets.token_urlsafe(32)
         m._atomic(meta/"selective.json",{"root_id":marker["id"],"scope":scope,"digest":_hash(token.encode()),
                                       "backup_sha256":receipt["sha256"],"expires":clock()+300})
+        scope_notice=("Global/project memory and all project fact versions are removed; documents and other data remain."
+                      if scope=="memory" else "Conversation history and session-linked fact histories are removed; independent project facts and document indexes remain.")
         return {"root_id":marker["id"],"scope":scope,"challenge":token,"backup_sha256":receipt["sha256"],
-                "notice":"Logical selected data deletion only. Task history and unrelated data are retained."}
+                "notice":"Logical selected data deletion only. "+scope_notice+" Task history and unrelated data are retained."}
 
 
 def confirm_selective(root,root_id,scope,token,*,clock=time.time):
@@ -538,6 +540,7 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
             if scope=="memory":
                 count=c.execute("DELETE FROM memory").rowcount
                 if "project_memories" in tables: count+=c.execute("DELETE FROM project_memories").rowcount
+                if "project_fact_versions" in tables: count+=c.execute("DELETE FROM project_fact_versions").rowcount
             else:
                 count=c.execute("DELETE FROM chat_messages").rowcount if "chat_messages" in tables else 0
                 for table in ("chat_session_meta","chat_attachments","chat_message_attachments"):
@@ -546,6 +549,22 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
                 if "project_sessions" in tables: c.execute("DELETE FROM project_sessions")
                 if "project_memories" in tables:
                     c.execute("UPDATE project_memories SET session_id=NULL,message_id=NULL")
+                if "project_fact_versions" in tables:
+                    # Do not leave a session quote or revive a stale prior value.
+                    # Each fact lineage containing a session source is removed as
+                    # one group; independent manual/document fact histories stay.
+                    cipher=Fernet(_read(root/"memory.key",1024))
+                    groups=set()
+                    for project_id,fact_id,source in c.execute("SELECT project_id,fact_id,source FROM project_fact_versions"):
+                        try:
+                            lineage=json.loads(cipher.decrypt(source))
+                            if not isinstance(lineage,dict) or lineage.get("kind") not in ("session","manual","document"):
+                                raise ValueError("lineage")
+                        except (InvalidToken,ValueError,TypeError):
+                            raise BackupError("Project fact lineage integrity check failed") from None
+                        if lineage["kind"]=="session": groups.add((project_id,fact_id))
+                    for project_id,fact_id in groups:
+                        count+=c.execute("DELETE FROM project_fact_versions WHERE project_id=? AND fact_id=?",(project_id,fact_id)).rowcount
                 for device_table in ("paired_devices","phone_devices"):
                     if device_table in tables:
                         for did,scopes in c.execute(f"SELECT id,scopes FROM {device_table}").fetchall():
