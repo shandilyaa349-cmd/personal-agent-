@@ -99,7 +99,9 @@ def list_messages(inbox: Path) -> list[dict]:
                 break
             try:
                 validate_filename(entry.name)
-                st = entry.stat(follow_symlinks=False)
+                # Windows DirEntry.stat() may return zero for st_nlink; use
+                # direct lstat to obtain the real link count without following links.
+                st = (inbox / entry.name).lstat()
                 if _regular(st) and st.st_size <= MAX_FILE:
                     candidates.append(entry.name)
             except (OSError, ValueError):

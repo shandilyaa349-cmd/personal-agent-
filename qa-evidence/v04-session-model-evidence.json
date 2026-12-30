@@ -1,0 +1,22 @@
+{
+  "model_status_first": "completed",
+  "model_status_second": "completed",
+  "assistant_first": {
+    "id": "e5f7eee387894b998a1c9a66a5e9b4f9",
+    "role": "assistant",
+    "text": "OK",
+    "created_at": "2026-12-30T13:37:13+00:00",
+    "status": "completed"
+  },
+  "assistant_second": {
+    "id": "7e3ab9c2d0584625a5405170df002c2c",
+    "role": "assistant",
+    "text": "mango",
+    "created_at": "2026-12-30T13:37:17+00:00",
+    "status": "completed"
+  },
+  "second_seconds": 3.91,
+  "same_session_saved_messages": 4,
+  "other_session_messages": 0,
+  "task_count": 0
+}

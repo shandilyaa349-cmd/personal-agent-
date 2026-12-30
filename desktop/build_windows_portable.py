@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "desktop" / ".portable-build"
-OUTPUT = ROOT / "desktop" / "dist" / "Personal_Agent_Windows_x64_v03_portable.zip"
+OUTPUT = ROOT / "desktop" / "dist" / "Personal_Agent_Windows_x64_v04_portable.zip"
 PY_ZIP = CACHE / "python-embed.zip"
 EXPECTED = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
 SOURCE = "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip"
@@ -51,7 +51,7 @@ def main():
     if actual_names != expected_names:
         raise RuntimeError("Portable dependency lock mismatch.")
     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
-        dst=Path(tmp)/"PersonalAgentOS-v03"
+        dst=Path(tmp)/"PersonalAgentOS-v04"
         runtime=dst/"runtime"; runtime.mkdir(parents=True)
         with zipfile.ZipFile(PY_ZIP) as z:
             assert z.testzip() is None
@@ -72,14 +72,14 @@ def main():
         (dst/"Start_Personal_Agent.cmd").write_text('@echo off\nsetlocal\ncd /d "%~dp0"\n"%~dp0runtime\\python.exe" "%~dp0desktop\\launch.py"\nif errorlevel 1 pause\n',encoding="ascii")
         (dst/"Start_Local_AI.cmd").write_text('@echo off\nsetlocal\ncd /d "%~dp0"\n"%~dp0runtime\\python.exe" -m desktop.launch_local_ai\nif errorlevel 1 pause\n',encoding="ascii")
         (dst/"README_FIRST.txt").write_text(
-            "PERSONAL AGENT v0.3 - Windows x64 portable preview\nClose any previous Personal Agent version if running. Extract the entire ZIP to a separate folder. Double-click Start_Personal_Agent.cmd. No Python/Node installation is needed.\n"
+            "PERSONAL AGENT v0.4 - Windows x64 portable preview\nClose any previous Personal Agent version if running. Extract the entire ZIP to a separate folder. Double-click Start_Personal_Agent.cmd. No Python/Node installation is needed.\n"
             "Keep the console open while reminders run. The dashboard opens in your default browser at http://127.0.0.1:8765/.\n"
             "Open the private access.token file yourself at the printed path and paste it only into that local dashboard. Ctrl+C stops the owned server.\n"
-            "Native Windows execution is not yet verified. Windows 10/11 x64 required. This is not a Tauri executable or a physical-device-tested release.\n"
-            "Optional AI: close the standard launcher, then double-click Start_Local_AI.cmd. Confirm the one-time approximately 520 MB download of verified llama.cpp and Qwen weights. No paid API or account. Windows execution and model runtime are untested.\n"
+            "Windows 10/11 x64 required. This v0.4 package needs separate native acceptance; v0.3.1 was verified on Windows. Not a native Tauri executable.\n"
+            "Optional AI: close the standard launcher, then double-click Start_Local_AI.cmd. Confirm the one-time approximately 520 MB download of verified llama.cpp and Qwen weights. No paid API or account. Reuse the already verified model if downloaded.\n"
             "Data is stored separately in your LocalAppData PersonalAgentOS folder, shared with the prior version. Back up your data before upgrading. No paid API or public server.\n"
             "Optional approved Windows actions: enter open app: notepad, open app: calculator, open app: workspace (only generated artifacts folder), open app: paint, open app: charmap, or open app: files (only private text workspace). Approve the proposal in the dashboard. Dispatched is not verified app-window completion. Arbitrary commands, hidden OS control and external communication are unsupported.\n"
-            "Native acceptance (only explicitly authorized synthetic launches): runtime\\python.exe -m desktop.windows_acceptance --confirm-synthetic. No existing user data accessed.\n",
+            "Browser Lab is optional and requires Playwright and Chromium configured separately; not bundled. See source docs.\nNative acceptance (only explicitly authorized synthetic launches): runtime\\python.exe -m desktop.windows_acceptance --confirm-synthetic. No existing user data accessed.\n",
             encoding="utf-8")
         manifest={"python_version":"3.13.17","python_source":SOURCE,"python_sha256":EXPECTED,"wheels":[{"file":w.name,"sha256":sha(w)} for w in wheels],"status":"archive validated; Windows runtime NOT TESTED", "dependencies":"Exact package versions used by Linux backend tests, plus Windows colorama; platform-specific wheel binaries not executed."}
         (dst/"PORTABLE_MANIFEST.json").write_text(json.dumps(manifest,indent=2))
@@ -88,7 +88,7 @@ def main():
                 if file.is_file(): out.write(file,file.relative_to(dst.parent))
     with zipfile.ZipFile(OUTPUT) as z:
         assert z.testzip() is None
-        prefix="PersonalAgentOS-v03/"
+        prefix="PersonalAgentOS-v04/"
         for binary in ("python.exe","_ctypes.pyd","_ssl.pyd"):
             assert z.read(prefix+"runtime/"+binary)[:2]==b"MZ"
         current=[*ROOT.glob("local_agent/*.py"), *ROOT.glob("web/out/**/*"),

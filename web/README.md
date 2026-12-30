@@ -31,3 +31,8 @@ Running `npm run build` includes strict TS validation. Browser smoke test uses P
 - The workflow composer also creates one-time or recurring goals; approval shows the exact steps and recurrence. Goal run history and cancellation appear in Tasks.
 - Files contains generated artifacts and the app-owned workspace file registry, with explicit approved read/create/list commands. Local imported EML inbox is read-only and approval-gated; it is not Gmail or a live external account.
 - Browser STOP can be invoked while another UI request is busy; a dispatched external action cannot be recalled.
+
+## v0.4 workbench
+- Local Inbox & Chat with separate sessions; create, search, rename, archive, unarchive and delete. Messages persist even when optional model inference is unavailable. Chat never runs tools; "Prepare as task" transfers the text into the existing command composer.
+- Private editable profile, live service diagnostics and authenticated connector registry / reviewed built-in skill previews. Skills go into the workflow composer for explicit approval.
+- Isolated browser fixture lab requires optional Playwright and a local Chromium executable. It offers a fill-only preview, then a time-bound approval for a synthetic local submission, not actual external websites or account automation.

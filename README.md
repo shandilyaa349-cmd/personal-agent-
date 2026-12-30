@@ -1,4 +1,4 @@
-# Personal Agent OS v0.3.1 — local-first personal assistant
+# Personal Agent OS v0.4 — local-first personal assistant
 
 An original Windows + Android and responsive web assistant inspired by publicly documented personal-agent capabilities. No paid API, compulsory cloud service, private third-party API, root access or copied branding. This is a tested functional beta, not full Muse/Dot parity or a production/security certification. Keep the previous installation until the new version passes your device acceptance. v0.3.1 supersedes the first v0.3 Windows package by fixing a STOP race in multi-source research; the Android APK remains v0.3.0.
 
@@ -46,3 +46,8 @@ Android: Android Studio, JDK 17, SDK 36/build-tools 36.0.0, Gradle wrapper `test
 ## Scope boundaries
 
 Full desktop mouse/keyboard automation, general authenticated browser form completion, authorized live email inbox/sending, secure phone-laptop pairing, native mobile reasoning, background cloud operation and broad commercial-grade agent capabilities still require separate safe implementation and verification. We use a dedicated app workspace and local services rather than claiming provider-level secure VMs. Read `docs/MUSE_DOT_RESEARCH.md` for the roadmap and reference sources.
+
+
+## v0.4 workbench development batch
+
+Existing workflows plus persistent encrypted sessions, profile, connector/skill registry and synthetic Chromium Browser Lab with exact approval. [Full 86-capability matrix](FEATURE_STATUS.md), [phase report](docs/PHASE_01_REPORT.md) and [CI remediation](docs/CI_REMEDIATION.md). Native v0.3.1 remains live and separate until user accepts v0.4. Browser Lab Playwright/Chromium optional, not in standard portable archive. External accounts unconfigured. See current evidence, not claims of full product parity.

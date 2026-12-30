@@ -1,0 +1,14 @@
+{
+  "scheduled_before_shutdown": true,
+  "client_closed": true,
+  "worker_stopped_before_due": true,
+  "restarted_after_due": true,
+  "completed_once": true,
+  "retry_same_id": true,
+  "matching_task_count": 1,
+  "event_types": [
+    "task_completed",
+    "reminder",
+    "task_created"
+  ]
+}

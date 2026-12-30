@@ -1,0 +1,14 @@
+{
+  "operation": "web_site_open",
+  "confidence": "observed",
+  "coverage": {
+    "examined": 1,
+    "status": "complete",
+    "total": 1
+  },
+  "browser": "HeadlessChrome/151.0.7922.34",
+  "title": "Personal Agent | Local workspace",
+  "zero_asset_budget": true,
+  "clean_room": true,
+  "own_synthetic_dashboard": true
+}
