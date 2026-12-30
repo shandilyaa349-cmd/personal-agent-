@@ -92,7 +92,7 @@ jobs:
           test -n "$apk"
           test "$(printf '%s\n' "$apk" | wc -l)" -eq 1
           "$sdk_root/build-tools/36.0.0/aapt2" dump badging "$apk" > android/app/build/outputs/apk/debug/ci-apk-badging.txt
-          grep -F "package: name='com.aman.personalagent.candidate'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
+          grep -F "package: name='com.aman.personalagent.candidate.v08'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
           "$sdk_root/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" | tee android/app/build/outputs/apk/debug/ci-apk-signature.txt
           (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > ci-apk-sha256.txt)
           printf '%s\n' "$GITHUB_SHA" > android/app/build/outputs/apk/debug/ci-source-sha.txt
@@ -130,7 +130,7 @@ jobs:
         run: |
           export PERSONAL_AGENT_CHROMIUM_PATH="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           test -x "$PERSONAL_AGENT_CHROMIUM_PATH"
-          python -m unittest local_agent.tests.test_browser_lab local_agent.tests.test_browser_session -v
+          python -m unittest local_agent.tests.test_browser_lab local_agent.tests.test_browser_session local_agent.tests.test_browser_journey -v
           export CHROMIUM_PATH="$PERSONAL_AGENT_CHROMIUM_PATH"
           python web/tests/stream_browser_smoke.py
           python web/tests/secure_controls_smoke.py
@@ -138,3 +138,4 @@ jobs:
           python web/tests/master_workbench_smoke.py
           python web/tests/release_workbench_smoke.py
           python web/tests/autonomous_browser_smoke.py
+          python web/tests/browser_journey_smoke.py
