@@ -167,11 +167,13 @@ def run_browser(payload: BrowserLabRequest, request: Request):
     if not _SLOT.acquire(blocking=False):
         raise HTTPException(429, "The synthetic browser lab is busy.")
     try:
-        from playwright.sync_api import Error, sync_playwright
-
         approved = payload.approval is not None
         if payload.approval is not None and not _consume(payload.approval, payload.text, request.app):
             raise HTTPException(403, "Synthetic fixture approval is invalid, expired or already used.")
+        try:
+            from playwright.sync_api import Error, sync_playwright
+        except ImportError:
+            raise HTTPException(503, "Optional Playwright and system Chromium are required.") from None
         try:
             with _fixture(payload.text, approved, stopped) as (origin, receipts, auth_token), sync_playwright() as pw:
                 browser = pw.chromium.launch(

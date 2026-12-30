@@ -69,6 +69,18 @@ class BrowserLabTests(unittest.TestCase):
         assert _client(stopped=True).post(path, json={"text": "fixture"}).status_code == 423
 
 
+    def test_denied_approval_does_not_import_optional_browser(self):
+        client = _client()
+        path = "/api/browser-lab/run"
+        with patch.object(lab, "_available", return_value=True), patch.dict(
+                "sys.modules", {"playwright": None, "playwright.sync_api": None}):
+            assert client.post(path, json={"text": "fixture", "approval": "invalid"}).status_code == 403
+            assert client.post(path, json={"text": "fixture"}).status_code == 503
+            token = lab._issue("fixture", client.app)
+            assert client.post(path, json={"text": "changed", "approval": token}).status_code == 403
+            assert client.post(path, json={"text": "fixture", "approval": token}).status_code == 503
+            assert client.post(path, json={"text": "fixture", "approval": token}).status_code == 403
+
     def test_status_fails_closed_when_browser_unavailable(self):
         self.addCleanup(patch.stopall)
         patch.object(lab, "_browser_path", return_value=None).start()
