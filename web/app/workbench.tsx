@@ -19,6 +19,8 @@ export function Workbench({token,request,stopped,onPrepare}:Props) {
   const [notice,setNotice]=useState("");const [error,setError]=useState("");const [deleteId,setDeleteId]=useState<string|null>(null);
   const [stream,setStream]=useState<{sid:string;prompt:string;draft:string;phase:string}|null>(null);
   const active=useRef<{sid:string;controller:AbortController;started:boolean;cancelled:boolean}|null>(null);
+  const chatMessages=useRef<HTMLDivElement|null>(null);
+  useEffect(()=>{if(stream&&chatMessages.current)chatMessages.current.scrollTop=chatMessages.current.scrollHeight},[stream]);
   const mounted=useRef(false);const selectedId=useRef<string|null>(null);const loadVersion=useRef(0);const listVersion=useRef(0);
   const cancelStream=useCallback(async()=>{
     const run=active.current;if(!run||run.cancelled)return;
@@ -40,7 +42,7 @@ export function Workbench({token,request,stopped,onPrepare}:Props) {
   const selectSession=async(id:string)=>{
     if(id===selectedId.current)return;
     selectedId.current=id;++loadVersion.current;
-    setText("");setNotice("");setError("");setStream(null);
+    setText("");setNotice("");setError("");setStream(null);setSelected(null);setTitle("");
     await cancelStream().catch(()=>{});
     if(selectedId.current===id)await load(id).catch(e=>{if(mounted.current&&selectedId.current===id)setError(err(e))});
   };
@@ -76,14 +78,14 @@ export function Workbench({token,request,stopped,onPrepare}:Props) {
       });
     }catch(e){if(!run.cancelled&&mounted.current&&selectedId.current===sid)setError(err(e))}
     finally{
-      if(active.current===run)active.current=null;
       if(mounted.current&&selectedId.current===sid){
-        setStream(null);
         if(run.cancelled)setNotice("Cancellation requested. Saved history below is authoritative.");
         else if(!finished&&run.started)setNotice("Connection interrupted. Refreshing saved history.");
         // The authoritative session is fetched after completion or disconnect.
         await load(sid).catch(e=>{if(mounted.current&&selectedId.current===sid)setError(err(e))});
+        if(mounted.current&&selectedId.current===sid)setStream(null);
       }
+      if(active.current===run)active.current=null;
       if(mounted.current)await list().catch(()=>{});
     }
   };
@@ -95,7 +97,7 @@ export function Workbench({token,request,stopped,onPrepare}:Props) {
       <div className="session-list">{sessions.map(s=><button key={s.id} disabled={busy} type="button" className={selected?.id===s.id?"session active":"session"} onClick={()=>void selectSession(s.id)}><strong>{s.title}</strong><small>{stamp(s.updated_at)} {s.archived?" · Archived":""}</small></button>)}
       {!sessions.length&&<p className="fine">No matching sessions.</p>}</div>
     </aside><div className="session-chat">{selected?<><div className="chat-header"><label htmlFor="session-title">Session title</label><div className="chat-title-row"><input id="session-title" value={title} maxLength={120} onChange={e=>setTitle(e.target.value)}/><button className="btn secondary small" disabled={busy||!!stream||!title.trim()||title===selected.title} onClick={()=>void rename()}>Rename</button></div><div className="settings-actions"><button className="btn secondary small" disabled={busy||!!stream} onClick={()=>void archive()}>{selected.archived?"Unarchive":"Archive"}</button><button className="btn subtle-danger small" disabled={busy||!!stream} onClick={()=>setDeleteId(selected.id)}>Delete session</button></div></div>
-      <div className="chat-messages" aria-label="Conversation messages">{(selected.messages??[]).map(m=><article key={m.id} className={"chat-message "+(m.role==="user"?"user":"assistant")}><div className="record-head"><span className="task-speaker"><span className="speaker-icon">{m.role==="user"?"Y":"✦"}</span>{m.role==="user"?"YOU":"ASSISTANT"}</span><span className="chip">{m.status}</span></div><p className="prewrap">{m.text}</p><small>{stamp(m.created_at)}</small>{m.role==="user"&&<button className="btn secondary small" disabled={stopped} onClick={()=>onPrepare(m.text)}>Prepare as task</button>}</article>)}
+      <div ref={chatMessages} className="chat-messages" aria-label="Conversation messages">{(selected.messages??[]).map(m=><article key={m.id} className={"chat-message "+(m.role==="user"?"user":"assistant")}><div className="record-head"><span className="task-speaker"><span className="speaker-icon">{m.role==="user"?"Y":"✦"}</span>{m.role==="user"?"YOU":"ASSISTANT"}</span><span className="chip">{m.status}</span></div><p className="prewrap">{m.text}</p><small>{stamp(m.created_at)}</small>{m.role==="user"&&<button className="btn secondary small" disabled={stopped} onClick={()=>onPrepare(m.text)}>Prepare as task</button>}</article>)}
       {stream?.sid===selected.id&&<><article className="chat-message user"><div className="task-speaker">YOU</div><p className="prewrap">{stream.prompt}</p><small>Sending to local model</small></article><article className="chat-message assistant streaming-message"><div className="record-head"><span className="task-speaker">ASSISTANT</span><span className="chip">{stream.phase}</span></div><p className="prewrap">{stream.draft||"Waiting for local response..."}</p><small>Live draft only; saved after verified completion.</small></article></>}
       {!(selected.messages??[]).length&&!stream&&<div className="empty"><div className="empty-symbol">✦</div><h3>Start a conversation</h3><p>Messages are stored locally. Chat is separate from task execution.</p></div>}</div>
       <form onSubmit={e=>{e.preventDefault();void send()}}><label htmlFor="session-message">Message</label><textarea id="session-message" placeholder={selected.archived?"Unarchive to continue":"Ask the local assistant…"} value={text} onChange={e=>setText(e.target.value)} maxLength={2000} disabled={selected.archived||stopped||!!stream}/><div className="composer-row"><span>Optional model · no tool execution</span><button className="btn primary" disabled={busy||!!stream||stopped||selected.archived||!text.trim()}>{busy?"Working…":"Send message"}</button>{stream&&<button type="button" className="btn danger" disabled={stream.phase==="Cancelling"} onClick={()=>void cancelStream().catch(()=>{})}>Cancel response</button>}</div></form>
