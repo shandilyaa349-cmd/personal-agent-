@@ -9,11 +9,11 @@ type AttachmentPreview={path:string;size:number;sha256:string;session_id:string;
 type Session = {id:string;title:string;archived:boolean;created_at:string;updated_at:string;messages?:Message[];pinned:boolean;labels:string[];inbox_status:string;branch_source_session_id?:string|null;branch_source_message_id?:string|null;branch_copied_messages?:number;draft_text?:string|null;attachments?:Attachment[]};
 type Profile = {name:string;language:string;timezone:string};
 type Preferences={reply_style:string;tone:string;working_hours:{start:string;end:string;days:string[]}|null};
-type Props = {token:string;request:RequestFn;stopped:boolean;onPrepare:(text:string)=>void};
+type Props = {token:string;request:RequestFn;stopped:boolean;onPrepare:(text:string)=>void;requestedSession?:{id:string;nonce:number}|null};
 const stamp=(v:string)=>new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 const err=(e:unknown)=>e instanceof Error?e.message:"Request failed";
 
-export function Workbench({token,request,stopped,onPrepare}:Props) {
+export function Workbench({token,request,stopped,onPrepare,requestedSession}:Props) {
   const [sessions,setSessions]=useState<Session[]>([]);
   const [selected,setSelected]=useState<Session|null>(null);
   const [search,setSearch]=useState("");const [archived,setArchived]=useState(false);
@@ -53,6 +53,7 @@ export function Workbench({token,request,stopped,onPrepare}:Props) {
     await cancelStream().catch(()=>{});
     if(selectedId.current===id)await load(id).catch(e=>{if(mounted.current&&selectedId.current===id)setError(err(e))});
   };
+  useEffect(()=>{if(requestedSession?.id)void selectSession(requestedSession.id)},[requestedSession?.id,requestedSession?.nonce]);
   const action=async(fn:()=>Promise<void>,message="")=>{
     if(busy)return;setBusy(true);setError("");setNotice("");
     try{await fn();if(message)setNotice(message);await list()}catch(e){setError(err(e))}finally{setBusy(false)}

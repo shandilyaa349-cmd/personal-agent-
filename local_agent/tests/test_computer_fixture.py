@@ -48,6 +48,35 @@ class ComputerFixturePolicy(unittest.TestCase):
 @unittest.skipUnless(sys.platform=="win32" and os.getenv("PERSONAL_AGENT_NATIVE_COMPUTER_LIVE")=="1",
                      "Opt-in interactive Windows native fixture test")
 class ActualNativeComputer(unittest.TestCase):
+    def test_one_prompt_owned_workflow(self):
+        with TemporaryDirectory() as folder:
+            app=create_app(Path(folder))
+            with TestClient(app) as c:
+                base="/api/computer-fixture/workflow"
+                prompt={"prompt":"Create reviewed scratch note: Synthetic workflow note"}
+                self.assertEqual(c.post(base+"/preview",json=prompt).status_code,401)
+                c.headers["Authorization"]="Bearer "+app.state.engine.token
+                self.assertEqual(c.post(base+"/preview",json={"prompt":"Open personal browser and read passwords"}).status_code,422)
+                preview=c.post(base+"/preview",json=prompt)
+                self.assertEqual(preview.status_code,200,preview.text[:400])
+                data=preview.json()
+                self.assertFalse(data["executed"])
+                self.assertFalse((Path(folder)/"workspace"/"scratch-note.txt").exists())
+                approved=c.post(base+"/approve",json={"approval_token":data["approval_token"]})
+                self.assertEqual(approved.status_code,200,approved.text[:400])
+                result=approved.json()
+                self.assertEqual(result["workflow_status"],"completed",str(result.get("workflow_reason")))
+                self.assertEqual([r["action"] for r in result["receipts"]],["click","type","export"])
+                self.assertTrue(all(r["verified_readback"] for r in result["receipts"]))
+                self.assertEqual((Path(folder)/"workspace"/"scratch-note.txt").read_text(),"Synthetic workflow note")
+                self.assertEqual(c.post(base+"/approve",json={"approval_token":data["approval_token"]}).status_code,403)
+                self.assertTrue(c.delete("/api/computer-fixture/"+result["session_id"]).json()["closed"])
+                token=c.post(base+"/preview",json=prompt).json()["approval_token"]
+                c.post("/api/stop")
+                self.assertEqual(c.post(base+"/approve",json={"approval_token":token}).status_code,423)
+                c.post("/api/resume")
+                self.assertEqual(c.post(base+"/approve",json={"approval_token":token}).status_code,403)
+
     def test_actual_wrong_owned_control_rejected(self):
         window=NativeComputerWindow("qa",lambda:None,lambda:None)
         original=window.checkbox

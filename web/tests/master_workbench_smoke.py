@@ -80,7 +80,9 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-master-workbench-") as w
             page.get_by_role("button",name="Return browser lease").click()
             expect(page.get_by_text("Owner lease returned. New fixture actions need explicit owner request.",exact=True)).to_be_visible()
             page.get_by_role("button",name="Close fixture").click()
-            expect(page.get_by_text("Controlled fixture closed.",exact=True)).to_be_visible()
+            # Revocation is immediate; the notice requires the real worker to exit.
+            expect(page.get_by_text("Controlled fixture closed.",exact=True)).to_be_visible(timeout=20000)
+            expect(page.get_by_role("button",name="Open live fixture")).to_be_enabled()
             assert page.evaluate("()=>localStorage.length+sessionStorage.length")==0
             if os.getenv("MASTER_BROWSER_SCREENSHOT"):
                 page.screenshot(path=os.environ["MASTER_BROWSER_SCREENSHOT"],full_page=True)

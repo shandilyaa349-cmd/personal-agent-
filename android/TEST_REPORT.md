@@ -48,3 +48,7 @@ See PHONE_SYNC_ACCEPTANCE.md. Candidate source and seven additional JVM plus one
 ## v0.9 voice consent, local transcript and Android fixture acceptance
 
 See VOICE_TRANSCRIPT_ACCEPTANCE.md. Added four JVM and four Android instrumentation test cases. The actual local Gradle attempt was blocked by absent Java and no authorized ADB devices; no emulator booted. Hosted compile/test and physical speech/calling/USB acceptance must be reported separately, with fixture-only flag on disposable emulator.
+
+## v0.10 exact phone encrypted-memory submission
+
+See REMOTE_MEMORY_TASK_ACCEPTANCE.md. Actual isolated real TLS server regression passed 15/15 (four new remote-memory tests), owner pairing UI typecheck passed. Android source, two JVM and two emulator-only instrumentation fixture tests added; physical ADB empty, local Java unavailable. Hosted disposable actual Android protocol runner configured, not yet verified at this revision.

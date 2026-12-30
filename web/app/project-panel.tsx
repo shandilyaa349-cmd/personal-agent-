@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import type {RequestFn} from "./workbench";
+import {ProjectResearchReportPanel} from "./project-research-report-panel";
 type Template={id:string;title:string;steps:{text:string}[];revision:number;enabled:boolean};
 type Project={id:string;title:string;description:string;memory_count:number;sessions:string[];templates:Template[]};
 type PMemory={id:string;text:string;source:"manual"|"session";session_id:string|null;message_id:string|null;created_at:string};
@@ -8,7 +9,7 @@ type Session={id:string;title:string;messages?:{id:string;role:string;text:strin
 type Notice={task_id:string;template_id:string;revision:number;status:string;result:string|null};
 const msg=(e:unknown)=>e instanceof Error?e.message:"Project request failed";
 const post=(b:unknown)=>({method:"POST",body:JSON.stringify(b)});
-export function ProjectPanel({token,request,stopped,onTasks}:{token:string;request:RequestFn;stopped:boolean;onTasks:()=>void}){
+export function ProjectPanel({token,request,stopped,onTasks,onProjectSelected}:{token:string;request:RequestFn;stopped:boolean;onTasks:()=>void;onProjectSelected?:(id:string)=>void}){
  const [projects,setProjects]=useState<Project[]>([]),[current,setCurrent]=useState<Project|null>(null),[name,setName]=useState(""),[description,setDescription]=useState(""),[mem,setMem]=useState<PMemory[]>([]),[query,setQuery]=useState(""),[memoryText,setMemoryText]=useState(""),[sessions,setSessions]=useState<Session[]>([]),[link,setLink]=useState(""),[sourceSession,setSourceSession]=useState(""),[sourceMessages,setSourceMessages]=useState<Session["messages"]>([]),[messageId,setMessageId]=useState(""),[templates,setTemplates]=useState<Template[]>([]),[templateTitle,setTemplateTitle]=useState(""),[steps,setSteps]=useState([""]),[editing,setEditing]=useState<Template|null>(null),[notices,setNotices]=useState<Notice[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState(""),[deleteId,setDeleteId]=useState("");
  const selected=useRef("");
  const loadList=async()=>{const [p,s]=await Promise.all([request<{projects:Project[]}>("/api/projects",token),request<{sessions:Session[]}>("/api/sessions",token)]);setProjects(p.projects);setSessions(s.sessions)};
@@ -18,7 +19,7 @@ export function ProjectPanel({token,request,stopped,onTasks}:{token:string;reque
   const [p,m,t,n]=await Promise.all([request<Project>(base(id),token),request<{memory:PMemory[]}>(base(id)+"/memory?q="+encodeURIComponent(q),token),request<{templates:Template[]}>(base(id)+"/templates",token),request<{notifications:Notice[]}>(base(id)+"/notifications",token)]);
   if(selected.current===id){setCurrent(p);setMem(m.memory);setTemplates(t.templates);setNotices(n.notifications)}
  };
- const choose=async(id:string)=>{selected.current=id;setCurrent(null);setMem([]);setTemplates([]);setNotices([]);setSourceSession("");setSourceMessages([]);setMessageId("");setLink("");setQuery("");setDeleteId("");setEditing(null);setTemplateTitle("");setSteps([""]);if(id)await load(id)};
+ const choose=async(id:string)=>{onProjectSelected?.(id);selected.current=id;setCurrent(null);setMem([]);setTemplates([]);setNotices([]);setSourceSession("");setSourceMessages([]);setMessageId("");setLink("");setQuery("");setDeleteId("");setEditing(null);setTemplateTitle("");setSteps([""]);if(id)await load(id)};
  const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError("");setNotice("");try{await fn()}catch(e){setError(msg(e))}finally{setBusy(false)}};
  const changeProject=()=>action(async()=>{const p=await request<Project>("/api/projects",token,post({title:name.trim(),description:description.trim()}));setName("");setDescription("");await loadList();await choose(p.id);setNotice("Project created. Memory retrieval stays within this project.")});
  const addMem=()=>action(async()=>{if(!current)return;await request(base(current.id)+"/memory",token,post({source:"manual",text:memoryText.trim()}));setMemoryText("");await load(current.id,query);setNotice("Project memory saved.")});
@@ -29,7 +30,7 @@ export function ProjectPanel({token,request,stopped,onTasks}:{token:string;reque
  {error&&<div role="alert" className="notice error">{error}</div>}{notice&&<div role="status" className="notice">{notice}</div>}
  <form className="profile-form" onSubmit={e=>{e.preventDefault();void changeProject()}}><label htmlFor="project-title">Project title</label><input id="project-title" value={name} maxLength={120} onChange={e=>setName(e.target.value)}/><label htmlFor="project-description">Description</label><textarea id="project-description" value={description} maxLength={1000} onChange={e=>setDescription(e.target.value)}/><button className="btn primary" disabled={busy||stopped||!name.trim()}>Create project</button></form>
  <label htmlFor="selected-project">Select project</label><select id="selected-project" value={current?.id??selected.current} disabled={busy} onChange={e=>void action(()=>choose(e.target.value))}><option value="">Choose project</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>
- {current&&<><article className="record"><h3>{current.title}</h3><p>{current.description}</p><p>{current.memory_count} project memories · {current.sessions.length} linked sessions</p>
+ {current&&<><ProjectResearchReportPanel key={current.id} projectId={current.id} token={token} request={request} stopped={stopped}/><article className="record"><h3>{current.title}</h3><p>{current.description}</p><p>{current.memory_count} project memories · {current.sessions.length} linked sessions</p>
  <button className="btn secondary small" disabled={busy} onClick={()=>void action(async()=>{await loadList();await load(current.id,query)})}>Refresh selected project</button></article>
  <label htmlFor="project-link-session">Link an existing conversation</label><select id="project-link-session" value={link} onChange={e=>setLink(e.target.value)} disabled={busy||stopped}><option value="">Choose session</option>{sessions.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}</select><button className="btn secondary" disabled={busy||stopped||!link} onClick={()=>void action(async()=>{await request(base(current.id)+"/sessions",token,post({session_id:link}));setLink("");await load(current.id,query)})}>Link explicit session</button>
  <label htmlFor="project-source-session">Copy from linked session</label><select id="project-source-session" value={sourceSession} onChange={e=>void action(async()=>{const sid=e.target.value;setSourceSession(sid);setMessageId("");setSourceMessages([]);if(sid)setSourceMessages((await request<Session>("/api/sessions/"+encodeURIComponent(sid),token)).messages??[])})} disabled={busy||stopped}><option value="">Choose linked session</option>{current.sessions.map(id=><option key={id} value={id}>{sessions.find(s=>s.id===id)?.title??id.slice(0,8)}</option>)}</select>

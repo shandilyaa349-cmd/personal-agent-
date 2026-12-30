@@ -83,6 +83,15 @@ class RenderedSessionTests(unittest.TestCase):
                 self.assertEqual(result.status_code,200)
                 self.assertNotEqual(result.json()["closing"], result.json()["closed"])
                 self.assertEqual(client.post(path + "/action",json={"action":"inspect"}).status_code,423)
+                self.assertEqual(client.delete(path + "wrong").status_code,404)
+                import time
+                deadline = time.monotonic() + 20
+                while result.json()["closing"] and time.monotonic() < deadline:
+                    result = client.delete(path)
+                    self.assertEqual(result.status_code,200)
+                self.assertTrue(result.json()["closed"])
+                self.assertFalse(result.json()["closing"])
+                self.assertTrue(client.delete(path).json()["closed"])
             finally:
                 bs.invalidate_sessions(app)
                 with bs._LOCK:

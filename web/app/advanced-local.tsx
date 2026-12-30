@@ -37,7 +37,7 @@ export function BrowserLivePanel({token,request,stopped}:Props){
  const [approval,setApproval]=useState<FixtureApproval|null>(null),[download,setDownload]=useState<FixtureDownload|null>(null);
  const current=useRef<string>(""),alive=useRef(false),generation=useRef(0);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;++generation.current;const id=current.current;if(id)void request("/api/browser-lab/session/"+encodeURIComponent(id),token,{method:"DELETE"}).catch(()=>{});current.current=""}},[token,request]);
- useEffect(()=>{if(stopped){++generation.current;setSession(null);setLease("");setApproval(null);setDownload(null);current.current=""}},[stopped]);
+ useEffect(()=>{if(stopped){++generation.current;setSession(null);setLease("");setApproval(null);setDownload(null);if(current.current)setNotice("Browser actions revoked by STOP; verify native shutdown.")}},[stopped]);
  const perform=async(fn:(version:number)=>Promise<void>)=>{if(busy)return;const version=generation.current;setBusy(true);setError("");setNotice("");try{await fn(version)}catch(e){if(alive.current&&version===generation.current)setError(err(e))}finally{if(alive.current)setBusy(false)}};
  const accept=(v:BrowserSnapshot,version:number)=>{if(!alive.current||version!==generation.current){void request("/api/browser-lab/session/"+encodeURIComponent(v.session_id),token,{method:"DELETE"}).catch(()=>{});return false}setSession(v);current.current=v.session_id;if(v.lease_token)setLease(v.lease_token);if(!v.owner_leased)setLease("");setApproval(v.approval??null);if(v.verified_download)setDownload(v.verified_download);return true};
  const start=()=>perform(async version=>{if(stopped)return;setDownload(null);accept(await request<BrowserSnapshot>("/api/browser-lab/session/start",token,post({})),version)});
@@ -53,7 +53,27 @@ export function BrowserLivePanel({token,request,stopped}:Props){
  });
  const takeover=()=>perform(async version=>{if(stopped||!current.current)return;if(accept(await request<BrowserSnapshot>(endpoint()+"/takeover",token,post({})),version))setNotice("Owner lease active; automation actions are denied.")});
  const giveBack=()=>perform(async version=>{if(!lease||!current.current)return;if(accept(await request<BrowserSnapshot>(endpoint()+"/return",token,post({lease_token:lease})),version)){setLease("");setNotice("Owner lease returned. New fixture actions need explicit owner request.")}});
- const close=()=>perform(async version=>{if(current.current)await request(endpoint(),token,{method:"DELETE"});if(version!==generation.current)return;setSession(null);setLease("");setApproval(null);setDownload(null);current.current="";setNotice("Controlled fixture closed.")});
+ const close=()=>perform(async version=>{
+   if(!current.current)return;
+   const id=current.current, path=endpoint();
+   // The backend immediately revokes every action. Do not report closed
+   // until the owned native browser worker has actually terminated.
+   let result=await request<{closed:boolean;closing:boolean;session_id:string}>(path,token,{method:"DELETE"});
+   if(result.session_id!==id)throw new Error("Unexpected browser close receipt.");
+   if(version!==generation.current)return;
+   setSession(null);setLease("");setApproval(null);setDownload(null);
+   const deadline=Date.now()+15000;
+   while(result.closing&&!result.closed&&Date.now()<deadline&&alive.current&&version===generation.current){
+     setNotice("Browser actions revoked; waiting for owned browser shutdown.");
+     await new Promise(resolve=>setTimeout(resolve,250));
+     if(!alive.current||version!==generation.current)return;
+     result=await request<{closed:boolean;closing:boolean;session_id:string}>(path,token,{method:"DELETE"});
+     if(result.session_id!==id)throw new Error("Unexpected browser close receipt.");
+   }
+   if(!alive.current||version!==generation.current)return;
+   if(result.closed){current.current="";setNotice("Controlled fixture closed.")}
+   else setNotice("Browser actions revoked; shutdown pending. Retry close before reopening.");
+ });
  const save=async()=>{
    if(!download||stopped)return;setError("");
    try{
@@ -66,9 +86,9 @@ export function BrowserLivePanel({token,request,stopped}:Props){
  };
  const png=session?.screenshot_png_base64;
  const atHome=session?.active_url==="https://fixture.personal-agent.invalid/";
- return <section className="panel"><div className="panel-title"><h2>Live controlled browser</h2><span className="tag">{lease?"Owner takeover":session?"Fixture active":"Closed"}</span></div><p>Actual isolated Chromium rendering of up to three owned synthetic tabs. The deny-only proxy and exact route allowlist block outside navigation. Form and download previews require separate one-time approval; no real external form, website login, arbitrary URL, account or filesystem access.</p>
+ return <section className="panel"><div className="panel-title"><h2>Live controlled browser</h2><span className="tag">{lease?"Owner takeover":session?"Fixture active":current.current?"Shutdown pending":stopped?"Stopped":"Closed"}</span></div><p>Actual isolated Chromium rendering of up to three owned synthetic tabs. The deny-only proxy and exact route allowlist block outside navigation. Form and download previews require separate one-time approval; no real external form, website login, arbitrary URL, account or filesystem access.</p>
  {error&&<div role="alert" className="notice error">{error}</div>}{notice&&<div role="status" className="notice">{notice}</div>}
- {!session&&<button className="btn primary" disabled={busy||stopped} onClick={()=>void start()}>Open live fixture</button>}
+ {!session&&(current.current?<button className="btn danger" disabled={busy} onClick={()=>void close()}>Retry close</button>:<button className="btn primary" disabled={busy||stopped} onClick={()=>void start()}>Open live fixture</button>)}
  {session&&<><div className="settings-actions" aria-label="Owned browser tabs">{(session.tabs??[]).map((tab,i)=><button className={tab.id===session.active_tab_id?"btn primary small":"btn secondary small"} key={tab.id} disabled={busy||stopped||tab.id===session.active_tab_id} onClick={()=>void action("switch_tab",tab.id)}>Tab {i+1}: {tab.title}</button>)}<button className="btn secondary small" disabled={busy||stopped||session.tabs.length>=3} onClick={()=>void action("new_tab")}>New owned tab</button><button className="btn secondary small" disabled={busy||stopped||session.tabs.length<=1} onClick={()=>void action("close_tab",session.active_tab_id)}>Close active tab</button></div>
  <div className="record"><h3>{session.title}</h3><p>{session.heading} · {session.mode??"Controlled local fixture"}</p><p className="fine prewrap">{session.active_url}</p><p className="fine">Field value: {session.field_value}</p>{session.form_receipt&&<p className="fine">Synthetic receipt: {session.form_receipt}</p>}{png&&png.length<=2500000&&/^[A-Za-z0-9+/=]+$/.test(png)&&<img alt="Actual controlled browser viewport" src={"data:image/png;base64,"+png} style={{maxWidth:"100%",height:"auto",borderRadius:8}}/>}</div>
  <label htmlFor="live-fixture-sample">Fixture sample text</label><input id="live-fixture-sample" maxLength={120} value={sample} onChange={e=>{setSample(e.target.value);setApproval(null)}} disabled={busy||stopped||!atHome}/>

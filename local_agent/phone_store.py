@@ -8,11 +8,14 @@ import json
 import re
 import secrets
 import time
+import uuid
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import HTTPException
+from .text_policy import safe_text
+from .engine import now
 
 PROTOCOL = "personal-agent-phone/v1"
 ENDPOINT = "https://127.0.0.1:18787"
@@ -21,6 +24,10 @@ REQUEST_TTL = 30
 MAX_READ_BYTES = 128 * 1024
 MAX_SYNC_BYTES = 512 * 1024
 SYNC_OPERATION = "__sync_v1__"
+TASK_SUBMIT = "__memory_submit_v1__"
+TASK_STATUS = "__memory_status_v1__"
+MEMORY_SCOPE = re.compile(r"^memory\.submit:[0-9a-f]{64}$")
+MAX_PHONE_SUBMISSIONS = 500
 ID = re.compile(r"^[0-9a-f]{32}$")
 SCOPE = re.compile(r"^(?:session|job|notification)\.read:[0-9a-f]{32}$")
 
@@ -69,6 +76,24 @@ def valid_scope(value):
     return value == "status.read" or isinstance(value, str) and bool(SCOPE.fullmatch(value))
 
 
+def valid_grant(value):
+    return valid_scope(value) or isinstance(value,str) and bool(MEMORY_SCOPE.fullmatch(value))
+
+
+def memory_scope(text):
+    # The approved text is literal data, never parsed as a command/workflow.
+    if (type(text) is not str or not 1<=len(text)<=500 or text!=text.strip()
+            or any(not ch.isprintable() for ch in text)
+            or re.search(r"(?i)(https?://|www\.|mailto:)", text)):
+        raise HTTPException(400,"Use exact non-sensitive single-line memory text")
+    try:
+        if safe_text(text)!=text:
+            raise ValueError("Not exact text")
+    except ValueError as exc:
+        raise HTTPException(400,"Use exact non-sensitive single-line memory text") from exc
+    return "memory.submit:"+hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 class PhoneStore:
     def __init__(self, engine, sessions, pin, clock=None):
         self.engine = engine
@@ -87,6 +112,9 @@ class PhoneStore:
             c.execute("""CREATE TABLE IF NOT EXISTS phone_challenges(
                 id TEXT PRIMARY KEY,device_id TEXT NOT NULL,operation TEXT NOT NULL,
                 message BLOB NOT NULL,expires INTEGER NOT NULL,deadline REAL NOT NULL)""")
+            c.execute("""CREATE TABLE IF NOT EXISTS phone_submissions(
+                device_id TEXT NOT NULL,scope TEXT NOT NULL,task_id TEXT UNIQUE NOT NULL,
+                verified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(device_id,scope))""")
             c.execute("""CREATE TRIGGER IF NOT EXISTS phone_stop
                  AFTER UPDATE OF value ON settings WHEN NEW.key='stopped' AND NEW.value=1
                  BEGIN DELETE FROM phone_offers; DELETE FROM phone_challenges; END""")
@@ -118,7 +146,7 @@ class PhoneStore:
                 "revoked": bool(row["revoked"])}
 
     def _exists(self,c,scope):
-        if scope=="status.read":
+        if scope=="status.read" or MEMORY_SCOPE.fullmatch(scope):
             return True
         kind,identifier=scope.split(":",1)
         table={"session.read":"chat_sessions","job.read":"tasks","notification.read":"events"}[kind]
@@ -148,7 +176,7 @@ class PhoneStore:
             return dict(row) if row else None
         return None
 
-    def offer(self, label, spki, fingerprint, scopes, confirm):
+    def offer(self, label, spki, fingerprint, scopes, confirm, memory_text=None):
         if confirm is not True:
             raise HTTPException(409,"Explicit owner fingerprint and scope confirmation required")
         try:
@@ -160,8 +188,11 @@ class PhoneStore:
         label = label.strip()
         if not label or len(label)>80 or any(ord(ch)<32 for ch in label):
             raise HTTPException(400,"Invalid phone label")
-        if not 1<=len(scopes)<=5 or len(set(scopes))!=len(scopes) or not all(valid_scope(x) for x in scopes):
-            raise HTTPException(400,"Only explicit phone read scopes supported")
+        if not 1<=len(scopes)<=5 or len(set(scopes))!=len(scopes) or not all(valid_grant(x) for x in scopes):
+            raise HTTPException(400,"Only explicit phone reads and one exact encrypted memory grant supported")
+        writes=[scope for scope in scopes if MEMORY_SCOPE.fullmatch(scope)]
+        if len(writes)>1 or (writes and memory_scope(memory_text)!=writes[0]) or (not writes and memory_text is not None):
+            raise HTTPException(400,"Owner must approve the exact memory text matching the one-use scope")
         scopes = sorted(scopes)
         with self.engine.tx() as c:
             self._check_stop(c)
@@ -360,3 +391,114 @@ class PhoneStore:
         if too_large:
             raise HTTPException(413,"Sync result too large; select fewer exact scopes")
         return response
+
+    def _submission(self,c,did,scope):
+        return c.execute("SELECT * FROM phone_submissions WHERE device_id=? AND scope=?",(did,scope)).fetchone()
+
+    def _task_receipt(self,c,did,scope):
+        submission=self._submission(c,did,scope)
+        if submission is None:
+            return {"scope":scope,"submitted":False}
+        task=c.execute("SELECT id,kind,status,created_at FROM tasks WHERE id=?",(submission["task_id"],)).fetchone()
+        # A previously executed note is never re-created if the owner deletes its task or memory.
+        return {"scope":scope,"submitted":True,"task_id":submission["task_id"],"kind":"remember",
+                "status":task["status"] if task is not None else "resource_unavailable",
+                "created_at":task["created_at"] if task is not None else None,
+                "content_sha256":scope.split(":",1)[1],
+                "verified_encrypted_readback":bool(task is not None and task["kind"]=="remember" and
+                    task["status"]=="completed" and submission["verified"])}
+
+    def task_challenge(self,did,scope,text=None,*,status=False):
+        if not isinstance(scope,str) or not MEMORY_SCOPE.fullmatch(scope):
+            raise HTTPException(403,"Exact memory grant required")
+        if not status and memory_scope(text)!=scope:
+            raise HTTPException(403,"Memory text does not match exact grant")
+        kind="task-status" if status else "task-submit"
+        marker=TASK_STATUS if status else TASK_SUBMIT
+        with self.engine.tx() as c:
+            self._check_stop(c)
+            self._prune(c)
+            device=self._active(c,did)
+            if scope not in json.loads(device["scopes"]):
+                raise HTTPException(403,"Phone memory grant not permitted")
+            if not status and self._submission(c,did,scope) is not None:
+                raise HTTPException(409,"Memory grant already spent; request its status")
+            if c.execute("SELECT COUNT(*) FROM phone_challenges WHERE device_id=?",(did,)).fetchone()[0]>=8:
+                raise HTTPException(429,"Pending phone proof limit")
+            cid=secrets.token_hex(16)
+            expires=int(self.clock())+REQUEST_TTL
+            msg=message(kind,device_id=did,challenge_id=cid,scope=scope,
+                        expires=expires,nonce=encode(secrets.token_bytes(32)),certificate_sha256=self.pin)
+            c.execute("INSERT INTO phone_challenges VALUES(?,?,?,?,?,?)",
+                (cid,did,marker,self.engine.enc(msg.decode("ascii")),expires,self.monotonic()+REQUEST_TTL))
+            return {"challenge_id":cid,"scope":scope,"message":encode(msg),"expires_at":expires}
+
+    def _task_proof(self,c,did,cid,signature,*,status):
+        self._check_stop(c)
+        self._prune(c)
+        device=self._active(c,did)
+        marker=TASK_STATUS if status else TASK_SUBMIT
+        row=c.execute("SELECT * FROM phone_challenges WHERE id=? AND device_id=? AND operation=?",
+                      (cid,did,marker)).fetchone()
+        if row is None:
+            raise HTTPException(401,"Phone task challenge unavailable")
+        signed=self.engine.dec(row["message"])
+        verify(device["public_key"],signed.encode("ascii"),signature)
+        claims=json.loads(signed)
+        scope=claims.get("scope")
+        if (claims.get("kind")!=("task-status" if status else "task-submit") or claims.get("protocol")!=PROTOCOL
+                or claims.get("device_id")!=did or claims.get("challenge_id")!=cid
+                or claims.get("certificate_sha256")!=self.pin or claims.get("expires")!=row["expires"]
+                or not isinstance(scope,str) or not MEMORY_SCOPE.fullmatch(scope)
+                or scope not in json.loads(device["scopes"])):
+            raise HTTPException(403,"Phone task proof not permitted")
+        return scope
+
+    def task_execute(self,did,cid,signature,text):
+        exact=memory_scope(text)
+        spent=False
+        with self.engine.tx() as c:
+            scope=self._task_proof(c,did,cid,signature,status=False)
+            if not secrets.compare_digest(exact,scope):
+                raise HTTPException(403,"Memory text does not match signed grant")
+            # Revocation, STOP, proof consumption, one-use grant, engine task,
+            # encrypted memory readback and receipt share a single transaction.
+            c.execute("DELETE FROM phone_challenges WHERE id=?",(cid,))
+            if self._submission(c,did,scope) is not None:
+                spent=True
+            else:
+                if c.execute("SELECT COUNT(*) FROM phone_submissions").fetchone()[0]>=MAX_PHONE_SUBMISSIONS:
+                    raise HTTPException(409,"Phone submission history limit")
+                task_id=uuid.uuid4().hex
+                digest=hmac.new(self.engine.key_material,("remember: "+text).encode("utf-8"),hashlib.sha256).hexdigest()
+                c.execute("""INSERT INTO tasks(id,text,payload,kind,status,result,created_at,due_at,idem,request_hash)
+                             VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (task_id,self.engine.enc("remember: "+text),self.engine.enc(text),"remember","pending",None,now(),None,None,digest))
+                c.execute("INSERT INTO phone_submissions VALUES(?,?,?,0)",(did,scope,task_id))
+                self.engine._event(c,"task_created","Authorized phone encrypted memory task created")
+                c.execute("SAVEPOINT phone_memory")
+                try:
+                    self.engine._execute(c,task_id)
+                    task=c.execute("SELECT kind,status FROM tasks WHERE id=?",(task_id,)).fetchone()
+                    stored=c.execute("SELECT text FROM memory WHERE id=?",(task_id,)).fetchone()
+                    if (task is None or task["kind"]!="remember" or task["status"]!="completed"
+                            or stored is None or not isinstance(stored["text"],bytes)
+                            or stored["text"]==text.encode("utf-8") or self.engine.dec(stored["text"])!=text):
+                        raise RuntimeError("Encrypted memory readback failed")
+                    c.execute("UPDATE phone_submissions SET verified=1 WHERE device_id=? AND scope=?",(did,scope))
+                    c.execute("RELEASE phone_memory")
+                except Exception:
+                    # Preserve the spent grant and failed job; roll back all partial action changes.
+                    c.execute("ROLLBACK TO phone_memory")
+                    c.execute("RELEASE phone_memory")
+                    self.engine._fail(c,task_id,"Encrypted memory write not verified")
+                receipt=self._task_receipt(c,did,scope)
+        if spent:
+            raise HTTPException(409,"Memory grant already spent; request its status")
+        return receipt
+
+    def task_status(self,did,cid,signature):
+        with self.engine.tx() as c:
+            scope=self._task_proof(c,did,cid,signature,status=True)
+            c.execute("DELETE FROM phone_challenges WHERE id=?",(cid,))
+            return self._task_receipt(c,did,scope)

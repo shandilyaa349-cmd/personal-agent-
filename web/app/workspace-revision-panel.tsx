@@ -7,13 +7,14 @@ type Preview={approval_id:string;root_path:string;expected_head_digest:string;ne
 type Search={matches:{path:string;size:number;excerpt:string}[];truncated:boolean;unverified_files_skipped:number};
 const errorText=(e:unknown)=>e instanceof Error?e.message:"Local request failed";
 const post=(body:unknown)=>({method:"POST",body:JSON.stringify(body)});
-export function WorkspaceRevisionPanel({token,request,stopped,onChanged}:{token:string;request:RequestFn;stopped:boolean;onChanged:()=>void}){
+export function WorkspaceRevisionPanel({token,request,stopped,onChanged,initialPath}:{token:string;request:RequestFn;stopped:boolean;onChanged:()=>void;initialPath?:string}){
  const [files,setFiles]=useState<FileRow[]>([]),[path,setPath]=useState(""),[history,setHistory]=useState<History|null>(null),[body,setBody]=useState(""),[restore,setRestore]=useState(0),[preview,setPreview]=useState<Preview|null>(null),[query,setQuery]=useState(""),[search,setSearch]=useState<Search|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const load=async()=>setFiles((await request<{workspace_files:FileRow[]}>("/api/workspace",token)).workspace_files);
  useEffect(()=>{void load().catch(e=>setError(errorText(e)))},[token,request]);
  useEffect(()=>{if(stopped)setPreview(null)},[stopped]);
  const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError("");setNotice("");try{await fn()}catch(e){setError(errorText(e))}finally{setBusy(false)}};
  const inspect=async(p:string)=>{if(!p)return;setHistory(null);setPreview(null);setRestore(0);setPath(p);const h=await request<History>("/api/workspace/revisions/history?path="+encodeURIComponent(p),token);setHistory(h);setBody(h.head_text)};
+ useEffect(()=>{if(initialPath)void action(()=>inspect(initialPath))},[initialPath]);
  const prepare=()=>action(async()=>{if(stopped||!history)return;setPreview(await request<Preview>("/api/workspace/revisions/preview",token,post({path:history.root_path,expected_head_digest:history.head.digest,...(restore?{restore_revision:restore}:{text:body})})))});
  const approve=()=>action(async()=>{if(stopped||!preview)return;const p=preview;setPreview(null);const r=await request<{path:string;revision:number;original_preserved:boolean}>("/api/workspace/revisions/approve",token,post({approval_id:p.approval_id,path:p.root_path,expected_head_digest:p.expected_head_digest,confirm:true}));await load();await inspect(p.root_path);onChanged();setNotice("Verified new immutable revision: "+r.path+". Original preserved.")});
  return <section className="panel"><div className="panel-title"><h2>Registered file revisions</h2><span className="tag">Copy-on-write</span></div><p>Only locally registered, checksum-verified text. Your original file is never overwritten. Preview changes, then approve creating a new immutable revision. Prior versions can be restored as another copy.</p>

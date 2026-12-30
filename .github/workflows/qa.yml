@@ -92,7 +92,7 @@ jobs:
           test -n "$apk"
           test "$(printf '%s\n' "$apk" | wc -l)" -eq 1
           "$sdk_root/build-tools/36.0.0/aapt2" dump badging "$apk" > android/app/build/outputs/apk/debug/ci-apk-badging.txt
-          grep -F "package: name='com.aman.personalagent.candidate.v09'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
+          grep -F "package: name='com.aman.personalagent.candidate.v10'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
           "$sdk_root/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" | tee android/app/build/outputs/apk/debug/ci-apk-signature.txt
           (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > ci-apk-sha256.txt)
           printf '%s\n' "$GITHUB_SHA" > android/app/build/outputs/apk/debug/ci-source-sha.txt
@@ -152,6 +152,9 @@ jobs:
           python web/tests/browser_journey_smoke.py
           python web/tests/conversation_extras_smoke.py
           python web/tests/capability_closure_smoke.py
+          python web/tests/workspace_shell_smoke.py
+          python web/tests/objective_workspace_smoke.py
+          python web/tests/stop_shutdown_smoke.py
 
   android-emulator:
     if: github.event_name != 'schedule'
@@ -159,6 +162,11 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install private bridge fixture dependencies
+        run: python -m pip install -r local_agent/requirements.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -178,9 +186,9 @@ jobs:
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          echo no | "$sdk_root/cmdline-tools/latest/bin/avdmanager" create avd --name personal-agent-v09-ci --package "system-images;android-36;google_apis;x86_64" --path "$ANDROID_AVD_HOME/personal-agent-v09-ci.avd" --force
-          test -f "$ANDROID_AVD_HOME/personal-agent-v09-ci.ini"
-          "$sdk_root/emulator/emulator" -list-avds | grep -Fx personal-agent-v09-ci
+          echo no | "$sdk_root/cmdline-tools/latest/bin/avdmanager" create avd --name personal-agent-v10-ci --package "system-images;android-36;google_apis;x86_64" --path "$ANDROID_AVD_HOME/personal-agent-v10-ci.avd" --force
+          test -f "$ANDROID_AVD_HOME/personal-agent-v10-ci.ini"
+          "$sdk_root/emulator/emulator" -list-avds | grep -Fx personal-agent-v10-ci
       - name: Run instrumentation on isolated hosted virtual Android
         working-directory: android
         shell: bash
@@ -188,7 +196,7 @@ jobs:
           set -euo pipefail
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           adb="$sdk_root/platform-tools/adb"
-          "$sdk_root/emulator/emulator" -avd personal-agent-v09-ci -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/personal-agent-emulator.log" 2>&1 &
+          "$sdk_root/emulator/emulator" -avd personal-agent-v10-ci -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/personal-agent-emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           deadline=$((SECONDS + 420))
@@ -212,6 +220,20 @@ jobs:
           print("Actual hosted emulator instrumentation:",counts)
           assert counts["tests"]>0 and counts["tests"]>counts["skipped"] and counts["failures"]==0 and counts["errors"]==0
           PY
+          # The ordinary instrumentation run may uninstall the test APK.
+          # Reinstall exactly the just-built signed candidate and its test APK,
+          # only onto the single known disposable emulator, never a physical device.
+          serial="$("$adb" devices | awk '$1 ~ /^emulator-[0-9]+$/ && $2=="device" {print $1}')"
+          [[ "$serial" =~ ^emulator-[0-9]+$ ]]
+          app_apk="app/build/outputs/apk/debug/app-debug.apk"
+          test_apk="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          test -f "$app_apk" && test -f "$test_apk"
+          "$sdk_root/build-tools/36.0.0/apksigner" verify "$app_apk"
+          "$sdk_root/build-tools/36.0.0/apksigner" verify "$test_apk"
+          "$sdk_root/build-tools/36.0.0/aapt2" dump badging "$app_apk" | grep -F "package: name='com.aman.personalagent.candidate.v10'"
+          "$adb" -s "$serial" install -r "$app_apk"
+          "$adb" -s "$serial" install -r -t "$test_apk"
+          python ../desktop/android_remote_task_fixture.py --serial "$serial" --confirm-disposable-fixture --evidence "$RUNNER_TEMP/android-remote-task-evidence.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -221,3 +243,4 @@ jobs:
             android/app/build/outputs/androidTest-results/connected
             android/app/build/reports/androidTests/connected
             ${{ runner.temp }}/personal-agent-emulator.log
+            ${{ runner.temp }}/android-remote-task-evidence.json

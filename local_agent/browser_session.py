@@ -375,7 +375,13 @@ def hand_back(session_id: str, payload: Lease, request: Request):
 
 @router.delete("/{session_id}")
 def close(session_id: str, request: Request):
-    session = _lookup(request, session_id)
-    invalidate_sessions(request.app)
-    session.thread.join(timeout=8)
-    return {"closed": not session.thread.is_alive(), "closing": session.thread.is_alive(), "session_id":session.id}
+    # Exact owner-scoped session cleanup is repeatable after STOP/expiry.
+    # Do not call usable(): that boundary must reject actions, not cleanup.
+    with _LOCK:
+        session = _LIVE.get(request.app)
+        if session is None or session.id != session_id:
+            raise HTTPException(404, "No matching owned fixture session.")
+        session.stop.set()
+    session.thread.join(timeout=1)
+    closed = not session.thread.is_alive()
+    return {"closed": closed, "closing": not closed, "session_id": session.id}

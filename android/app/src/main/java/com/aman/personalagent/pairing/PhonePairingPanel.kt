@@ -24,6 +24,9 @@ import java.util.concurrent.CancellationException
     var reviewed by remember { mutableStateOf<PhoneOffer?>(null) }
     var comparedPin by remember { mutableStateOf("") }
     var snapshot by remember { mutableStateOf<String?>(null) }
+    var remoteText by remember { mutableStateOf("") }
+    var remoteConfirmed by remember { mutableStateOf(false) }
+    var remoteReceipt by remember { mutableStateOf<PhoneTaskReceipt?>(null) }
     var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
     var synced by remember { mutableStateOf<Map<String,PhoneSyncItem>>(emptyMap()) }
     var status by remember { mutableStateOf("No desktop request made.") }
@@ -50,29 +53,29 @@ import java.util.concurrent.CancellationException
     LaunchedEffect(stopped) {
         if (stopped) {
             running?.cancel();client.cancel()
-            reviewed=null;rawOffer="";comparedPin="";snapshot=null;selection=emptySet();synced=emptyMap()
-            status="Stopped. No new reads; resume explicitly."
+            reviewed=null;rawOffer="";comparedPin="";snapshot=null;selection=emptySet();synced=emptyMap();remoteText="";remoteConfirmed=false;remoteReceipt=null
+            status="Stopped. No new reads or remote task submissions; resume explicitly."
         }
     }
-    fun action(block: suspend () -> Unit) {
+    fun action(remote: Boolean = false, block: suspend () -> Unit) {
         if (busy) return
         busy=true
         running=scope.launch {
             try { block() }
-            catch (e: CancellationException) { snapshot=null;synced=emptyMap();status="Request cancelled; transient snapshots cleared.";throw e }
+            catch (e: CancellationException) { snapshot=null;synced=emptyMap();remoteText="";remoteConfirmed=false;remoteReceipt=null;status=if(remote) "Request cancelled; desktop outcome not confirmed. Check own task status." else "Request cancelled; transient snapshots cleared.";throw e }
             catch (e: PhoneDenied) {
-                snapshot=null;synced=emptyMap()
+                snapshot=null;synced=emptyMap();remoteReceipt=null
                 status=when(e.code) {
                     401,403 -> "Desktop denied the device proof or exact scope. Check the grant or re-enroll."
-                    409,423 -> "Desktop or grant is stopped, unavailable, or already used."
-                    404 -> "Desktop does not support this request. Try an individually approved read only after reviewing the scope."
+                    409,423 -> if(remote) "Desktop/grant stopped or spent. Check own status; do not retry submit." else "Desktop or grant is stopped, unavailable, or already used."
+                    404 -> if(remote) "Desktop does not support this scoped task request." else "Desktop does not support this request. Try an individually approved read only after reviewing the scope."
                     413 -> "Selected sync exceeds the bounded response size. No partial result retained; select fewer scopes."
                     else -> "Desktop read/enrollment failed (HTTP ${e.code})."
                 }
             }
             catch (_: Exception) {
-                snapshot=null;synced=emptyMap()
-                status="Request not verified. Check the local USB bridge, expiry, TLS fingerprint and exact grant."
+                snapshot=null;synced=emptyMap();remoteReceipt=null
+                status=if(remote) "Remote outcome not confirmed. Query own task status; no automatic retry." else "Request not verified. Check the local USB bridge, expiry, TLS fingerprint and exact grant."
             } finally { busy=false }
         }
     }
@@ -121,7 +124,7 @@ import java.util.concurrent.CancellationException
                             val requested=comparedPin
                             grant=withContext(Dispatchers.IO){client.enroll(offer,requested)}
                             rawOffer="";reviewed=null;comparedPin=""
-                            status="Desktop enrollment verified. Read only an exact approved scope below."
+                            status="Desktop enrollment verified. Use only the exact owner-approved scopes below."
                         }
                     }) { Text("Authorize this exact paired device") }
                 }
@@ -129,8 +132,8 @@ import java.util.concurrent.CancellationException
 
             grant?.let { existing ->
                 Text("Paired grant (desktop may revoke): ${existing.deviceId}")
-                Text("Read-only. Each button requests a fresh signed challenge; results are not saved or acted on.")
-                existing.scopes.forEach { allowed ->
+                Text("Read-only sections below request fresh signed challenges; results are not saved or acted on.")
+                existing.scopes.filter(PhoneProtocol::scope).forEach { allowed ->
                     OutlinedButton(enabled=!stopped&&!busy,onClick={
                         snapshot=null;synced=emptyMap()
                         action {
@@ -141,7 +144,7 @@ import java.util.concurrent.CancellationException
                 }
                 snapshot?.let { value -> SelectionContainer { Text(value) } }
                 Text("One-time sync: select specific previously granted scopes. Only a manual button press requests them; no automatic polling or background sync. A follow-up sync may return unchanged results without message data.")
-                existing.scopes.forEach { allowed ->
+                existing.scopes.filter(PhoneProtocol::scope).forEach { allowed ->
                     androidx.compose.foundation.layout.Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                         Checkbox(checked=allowed in selection,enabled=!stopped&&!busy,onCheckedChange={ check ->
                             selection=if(check) selection+allowed else selection-allowed
@@ -165,12 +168,51 @@ import java.util.concurrent.CancellationException
                     result.snapshot?.let { value -> SelectionContainer { Text(value) } }
                 }
                 TextButton(enabled=!busy,onClick={snapshot=null;synced=emptyMap();selection=emptySet();client.cancel();status="Transient snapshots and cursors cleared."}) { Text("Clear snapshots and cursors") }
+                existing.scopes.singleOrNull(PhoneProtocol::memoryGrant)?.let { approvedScope ->
+                    Text("One exact encrypted memory task",style=MaterialTheme.typography.titleMedium)
+                    Text("Laptop owner authorized only one literal memory text by its SHA-256. Enter that same non-sensitive text, confirm it, then submit once. No arbitrary commands, files, programs, external tools or messages.")
+                    SelectionContainer { Text(approvedScope) }
+                    OutlinedTextField(value=remoteText,onValueChange={
+                        remoteText=it.take(500);remoteConfirmed=false
+                    },singleLine=true,enabled=!stopped&&!busy,label={Text("Exact owner-approved memory text")},modifier=Modifier.fillMaxWidth())
+                    val matches=runCatching { PhoneProtocol.memoryScope(remoteText)==approvedScope }.getOrDefault(false)
+                    androidx.compose.foundation.layout.Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(checked=remoteConfirmed,enabled=!stopped&&!busy&&matches,
+                            onCheckedChange={remoteConfirmed=it})
+                        Text("I reviewed this exact text and authorize writing it to the laptop encrypted memory once.")
+                    }
+                    Button(enabled=!stopped&&!busy&&matches&&remoteConfirmed&&remoteReceipt?.submitted!=true,onClick={
+                        val text=remoteText
+                        remoteText="";remoteConfirmed=false;remoteReceipt=null
+                        action(remote=true) {
+                            val result=withContext(Dispatchers.IO){client.submitMemory(existing,text)}
+                            remoteReceipt=result
+                            status=if(result.verified) "Laptop encrypted memory write and readback verified." else "Laptop reports ${result.status}; no verified completion."
+                        }
+                    }) { Text("Submit approved memory once") }
+                    OutlinedButton(enabled=!stopped&&!busy,onClick={
+                        action(remote=true) {
+                            val result=withContext(Dispatchers.IO){client.memoryStatus(existing,approvedScope)}
+                            remoteReceipt=result
+                            status=if(!result.submitted) "Laptop reports no task submitted for this grant."
+                                else if(result.verified) "Own laptop encrypted-memory task verified."
+                                else "Laptop task returned ${result.status}; no verified completion."
+                        }
+                    }) { Text("Check own laptop task status") }
+                    remoteReceipt?.let { receipt ->
+                        if(receipt.submitted) {
+                            Text("Task: ${receipt.taskId} • ${receipt.status}")
+                            Text(if(receipt.verified) "Exact encrypted readback verified on the laptop." else "No verified encrypted completion.")
+                        } else Text("No task submitted for this exact grant.")
+                    }
+                    Text("If submission is interrupted, query the status. Do not retry blindly. Desktop STOP or revocation refuses future proofs.")
+                }
                 Text("For a rotated/expired TLS pin or a revoked grant, revoke this device first on the trusted desktop, then remove this phone identity and enroll again.")
             }
             if (publicKey != null) {
                 OutlinedButton(enabled=!busy,onClick={confirmForget=true}) { Text("Remove local pairing identity") }
             }
-            if (busy) TextButton(onClick={running?.cancel();client.cancel();reviewed=null;comparedPin="";snapshot=null;synced=emptyMap();selection=emptySet();status="Cancellation requested."}) { Text("Cancel request") }
+            if (busy) TextButton(onClick={running?.cancel();client.cancel();reviewed=null;comparedPin="";snapshot=null;synced=emptyMap();selection=emptySet();remoteText="";remoteConfirmed=false;remoteReceipt=null;status="Cancellation requested. If you submitted a task, check its own status."}) { Text("Cancel request") }
         }
     }
     if (confirmForget) AlertDialog(
@@ -181,6 +223,7 @@ import java.util.concurrent.CancellationException
             action {
                 withContext(Dispatchers.IO){client.forget()}
                 publicKey=null;grant=null;reviewed=null;rawOffer="";comparedPin="";snapshot=null;synced=emptyMap();selection=emptySet()
+                remoteText="";remoteConfirmed=false;remoteReceipt=null
                 status="Local signing key and grant removed. Desktop revocation must be confirmed separately."
             }
         }) { Text("Remove identity") }},

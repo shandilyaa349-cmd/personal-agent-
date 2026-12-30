@@ -1,0 +1,5 @@
+# v0.10 initial hosted CI remediations
+
+Run 52803848468 exact source 9423e671d6ca8cfee9cf50a244ffeef4ad3b8639: core, web, windows-unit and Android package jobs passed. Browser-lab and Android-emulator failed. Browser 15/15 actual underlying browser backend tests passed; old stream session selector collided with new authenticated recent-session sidebar. Scope legacy test locators to main inbox without removing any assertion. Local rerun caught obsolete exact phone revocation UI notice (new scope includes submissions). Updated exact expected text while preserving actual TLS revoked challenge denial; all 12 browser smoke scripts then passed locally, including new workspace, project objective/code/PDF and STOP. First 4 passed in 1038 session, next 8 passed in 1050 session.
+
+Android normal API36 instrumentation suite 11 total, 9 passed, 2 explicit remote-fixture methods skipped without opt-in; zero errors/failures. New remote fixture runner failed before prepareIdentity due missing am instrument target. This is not remote task acceptance. Exact signed APK built; SHA256 54b880a7405d4eee297268497d6307e1a2416b34d44d6119d8330c30dff9fd71. Physical ADB empty, no claim.

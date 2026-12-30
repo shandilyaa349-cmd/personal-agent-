@@ -1,0 +1,74 @@
+[
+  {
+    "status": "failed",
+    "fetched_count": 0,
+    "requested_count": 1,
+    "sources": [
+      {
+        "url": "https://www.pythonanywhere.com/about/",
+        "status": "failed",
+        "note": "Source could not be fetched within approved limits"
+      }
+    ],
+    "outreach_sent": false,
+    "xlsx": {
+      "content_verified": true,
+      "sha256": "216d4df64b17fbf97c585603f8292c49da7843a6fe1c9b0ee0b649c502846087"
+    },
+    "pdf": {
+      "content_verified": true,
+      "sha256": "d1ef5e765379d6a751faa754648883f0c639c7a47190c8c0518fe5e7f762e976"
+    }
+  },
+  {
+    "company": "PythonAnywhere",
+    "status": "fetched",
+    "fetched_count": 2,
+    "requested_count": 2,
+    "sources": [
+      {
+        "url": "https://www.pythonanywhere.com/",
+        "status": "fetched",
+        "title": "Host, run, and code Python in the cloud: PythonAnywhere",
+        "excerpt_sha256": "21eeb9e6ac1b24b5138b45972f6b720e2395b7a0f539f283f06eb8c3b4784398",
+        "fetched_at_utc": "2026-12-30T17:31:20.631741+00:00",
+        "evidence": {
+          "start_offset": 477,
+          "end_offset": 621,
+          "matched_terms": [
+            "any"
+          ],
+          "relevance": "keyword_hit"
+        },
+        "email": null,
+        "phone": null,
+        "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified."
+      },
+      {
+        "url": "https://www.pythonanywhere.com/pricing/",
+        "status": "fetched",
+        "title": "Plans and pricing : PythonAnywhere",
+        "excerpt_sha256": "b19f94ca32d0f372cd69fab1b3d77f43b0b4c766b4275b99773356a4fecdb794",
+        "fetched_at_utc": "2026-12-30T17:31:21.761992+00:00",
+        "evidence": {
+          "start_offset": 192,
+          "end_offset": 452,
+          "matched_terms": [],
+          "relevance": "source_context_only"
+        },
+        "email": null,
+        "phone": null,
+        "note": "TLS fetched source only; claims, contacts and buyer demand not independently verified. Context only, no keyword hit."
+      }
+    ],
+    "outreach_sent": false,
+    "xlsx": {
+      "content_verified": true,
+      "sha256": "5875041a9494b632530adecb73455a57677da8368e4a5f7b6e02db266e2d0955"
+    },
+    "pdf": {
+      "content_verified": true,
+      "sha256": "edd430e9f6d56b2e9ca12b7238d08431cb6f771917f619eaf033d43d7cc2931a"
+    }
+  }
+]

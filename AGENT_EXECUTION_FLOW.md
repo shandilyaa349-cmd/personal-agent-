@@ -1,0 +1,3 @@
+# Personal Agent OS v0.10 - AGENT EXECUTION FLOW
+
+User prompt -> supported intent/typed plan -> validate exact scope, DAG, args -> durable awaiting approval -> owner approves hash -> claim bounded stage -> perform known local operation -> actual result check -> encrypted result/receipt -> dependent stage -> completed/failed/cancelled. Actual process restart: note completed before termination, subsequent checklist/report resumed, one note only, report DOCX SHA verified. Objective UI close/reopen and project isolation tested. Generic requests beyond supported grammar must fail closed or seek clarification, not fake success.

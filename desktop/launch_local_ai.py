@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import launch
 
 PORT = 8081
-PREVIEW_MODEL_PORT = 18083
+PREVIEW_MODEL_PORT = 18084
 ALIAS = "qwen-local"
 RUNTIME = (
     "https://github.com/ggml-org/llama.cpp/releases/download/b13815/llama-b13815-bin-win-cpu-x64.zip",

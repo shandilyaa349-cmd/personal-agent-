@@ -88,6 +88,144 @@ class PhoneBridgeTests(unittest.TestCase):
         return self.mobile.post("/api/phone/execute",json={"device_id":did,"challenge_id":packet["challenge_id"],
                               "signature":sign(key or self.key,packet)})
 
+    def memory_offer(self,text,key=None,extra_scopes=None):
+        raw=spki(key or self.key)
+        scope="memory.submit:"+hashlib.sha256(text.encode("utf-8")).hexdigest()
+        body={"label":"Synthetic remote task phone","public_key":encode(raw),
+              "fingerprint":hashlib.sha256(raw).hexdigest(),"scopes":[scope,*(extra_scopes or [])],
+              "confirm":True,"memory_text":text}
+        response=self.post("/api/phone-owner/offers",body)
+        self.assertEqual(response.status_code,200,response.text)
+        paired=self.pair(response.json(),key)
+        self.assertEqual(paired.status_code,200,paired.text)
+        self.assertNotIn(text,paired.text)
+        return scope,paired.json()["device_id"],body
+
+    def task_challenge(self,did,scope,text):
+        return self.mobile.post("/api/phone/task/challenge",json={"device_id":did,"scope":scope,"text":text})
+
+    def task_execute(self,did,packet,text,key=None):
+        return self.mobile.post("/api/phone/task/execute",json={"device_id":did,"challenge_id":packet["challenge_id"],
+            "signature":sign(key or self.key,packet),"text":text})
+
+    def task_status_challenge(self,did,scope):
+        return self.mobile.post("/api/phone/task/status/challenge",json={"device_id":did,"scope":scope})
+
+    def task_status(self,did,packet,key=None):
+        return self.mobile.post("/api/phone/task/status/execute",json={"device_id":did,"challenge_id":packet["challenge_id"],
+            "signature":sign(key or self.key,packet)})
+
+    def test_actual_remote_encrypted_memory_exact_grant_and_status_receipt(self):
+        text="Synthetic phone approved local memory"
+        scope,did,body=self.memory_offer(text,extra_scopes=["status.read"])
+        other=ec.generate_private_key(ec.SECP256R1())
+        other_scope,other_id,_=self.memory_offer(text,other)
+        self.assertEqual(other_scope,scope)
+        self.assertEqual(self.challenge(did,scope).status_code,403)
+        self.assertEqual(self.mobile.post("/api/phone/sync/challenge",json={"device_id":did,"reads":[{"operation":scope,"cursor":None}]}).status_code,403)
+        before=self.task_status(did,self.task_status_challenge(did,scope).json())
+        self.assertEqual(before.json(),{"scope":scope,"submitted":False})
+        self.assertEqual(self.task_challenge(did,scope,text+" changed").status_code,403)
+        packet=self.task_challenge(did,scope,text).json()
+        claims=json.loads(decode(packet["message"],1,4096))
+        self.assertEqual(claims["kind"],"task-submit")
+        self.assertEqual(claims["scope"],scope)
+        self.assertEqual(claims["certificate_sha256"],self.bridge.pin)
+        self.assertEqual(self.task_status(did,packet).status_code,401)
+        self.assertEqual(self.task_execute(did,packet,text+" changed").status_code,403)
+        self.assertEqual(self.task_execute(did,packet,text,other).status_code,401)
+        self.assertEqual(self.task_execute(other_id,packet,text,other).status_code,401)
+        result=self.task_execute(did,packet,text)
+        self.assertEqual(result.status_code,200,result.text)
+        receipt=result.json()
+        self.assertTrue(receipt["verified_encrypted_readback"])
+        self.assertEqual(receipt["status"],"completed")
+        self.assertEqual(receipt["content_sha256"],scope.split(":")[1])
+        self.assertNotIn(text,result.text)
+        self.assertNotIn(self.app.state.engine.token,result.text)
+        self.assertEqual(self.task_execute(did,packet,text).status_code,401)
+        self.assertEqual(self.task_challenge(did,scope,text).status_code,409)
+        status_packet=self.task_status_challenge(did,scope).json()
+        self.assertEqual(self.task_execute(did,status_packet,text).status_code,401)
+        readback=self.task_status(did,status_packet)
+        self.assertEqual(readback.json(),receipt)
+        self.assertEqual(self.task_status(did,status_packet).status_code,401)
+        self.assertEqual(self.task_status(other_id,self.task_status_challenge(other_id,scope).json(),other).json(),
+                         {"scope":scope,"submitted":False})
+        engine=self.app.state.engine
+        with engine.tx() as c:
+            memory=c.execute("SELECT * FROM memory WHERE id=?",(receipt["task_id"],)).fetchone()
+            self.assertIsNotNone(memory)
+            self.assertNotEqual(memory["text"],text.encode())
+            self.assertEqual(engine.dec(memory["text"]),text)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM phone_submissions").fetchone()[0],1)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM tasks WHERE id=? AND status='completed'",(receipt["task_id"],)).fetchone()[0],1)
+        self.assertEqual(self.challenge(did,"job.read:"+receipt["task_id"]).status_code,403)
+
+    def test_remote_owner_confirmation_and_expiry_stop_revocation(self):
+        text="Synthetic task never executed"
+        scope="memory.submit:"+hashlib.sha256(text.encode()).hexdigest()
+        raw=spki(self.key)
+        body={"label":"Synthetic","public_key":encode(raw),"fingerprint":hashlib.sha256(raw).hexdigest(),
+              "scopes":[scope],"confirm":True}
+        self.assertEqual(self.post("/api/phone-owner/offers",body).status_code,400)
+        self.assertEqual(self.post("/api/phone-owner/offers",{**body,"memory_text":text+" changed"}).status_code,400)
+        self.assertEqual(self.post("/api/phone-owner/offers",{**body,"memory_text":"password 1234"}).status_code,400)
+        self.assertEqual(self.post("/api/phone-owner/offers",{**body,"memory_text":text,"confirm":False}).status_code,409)
+        scope,did,_=self.memory_offer(text)
+        challenge=self.task_challenge(did,scope,text).json()
+        self.now+=REQUEST_TTL
+        self.assertEqual(self.task_execute(did,challenge,text).status_code,401)
+        challenge=self.task_challenge(did,scope,text).json()
+        status=self.task_status_challenge(did,scope).json()
+        self.post("/api/stop",{})
+        self.assertEqual(self.task_execute(did,challenge,text).status_code,409)
+        self.assertEqual(self.task_status(did,status).status_code,409)
+        self.post("/api/resume",{})
+        self.assertEqual(self.task_execute(did,challenge,text).status_code,401)
+        self.assertEqual(self.task_status(did,status).status_code,401)
+        challenge=self.task_challenge(did,scope,text).json()
+        status=self.task_status_challenge(did,scope).json()
+        self.assertEqual(self.owner.delete("/api/phone-owner/devices/"+did,headers=self.h).status_code,200)
+        self.assertEqual(self.task_execute(did,challenge,text).status_code,401)
+        self.assertEqual(self.task_status(did,status).status_code,401)
+        with self.app.state.engine.tx() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM phone_submissions").fetchone()[0],0)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM memory").fetchone()[0],0)
+
+    def test_remote_concurrent_different_nonces_only_one_actual_task(self):
+        text="Synthetic concurrent remote memory"
+        scope,did,_=self.memory_offer(text)
+        packets=[self.task_challenge(did,scope,text).json() for _ in range(2)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda packet:self.task_execute(did,packet,text).status_code,packets))
+        self.assertEqual(sorted(results),[200,409])
+        self.assertEqual(self.task_execute(did,packets[0],text).status_code,401)
+        self.assertEqual(self.task_execute(did,packets[1],text).status_code,401)
+        with self.app.state.engine.tx() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM phone_submissions").fetchone()[0],1)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM memory").fetchone()[0],1)
+
+    def test_remote_failed_readback_rolls_back_partial_write_and_spends_grant(self):
+        from unittest.mock import patch
+        text="Synthetic failed encrypted readback"
+        scope,did,_=self.memory_offer(text)
+        packet=self.task_challenge(did,scope,text).json()
+        engine=self.app.state.engine
+        def wrong(c,task_id):
+            c.execute("INSERT INTO memory(id,text,created_at,updated_at) VALUES(?,?,?,?)",
+                      (task_id,engine.enc("Different fixture"),"test","test"))
+            c.execute("UPDATE tasks SET status='completed' WHERE id=?",(task_id,))
+        with patch.object(engine,"_execute",side_effect=wrong):
+            response=self.task_execute(did,packet,text)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()["status"],"failed")
+        self.assertFalse(response.json()["verified_encrypted_readback"])
+        self.assertEqual(self.task_challenge(did,scope,text).status_code,409)
+        with engine.tx() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM memory").fetchone()[0],0)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM phone_submissions").fetchone()[0],1)
+
     def test_actual_tls_pin_and_proof_then_replay(self):
         self.assertEqual(PORT,18787)
         self.assertEqual(ENDPOINT,"https://127.0.0.1:18787")

@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-v04-browser-") as data:
             expect(page.get_by_label("Task instruction")).to_have_value("Note: Synthetic session idea")
             page.get_by_role("button",name="Inbox",exact=True).click()
             page.get_by_label("Find conversations").fill("Renamed synthetic")
-            page.get_by_role("button",name="Renamed synthetic session",exact=False).click()
+            page.locator("main").get_by_role("button",name="Renamed synthetic session",exact=False).click()
             page.get_by_text("Note: Synthetic session idea",exact=True).wait_for()
             page.get_by_role("button",name="Archive",exact=True).click()
             page.get_by_role("button",name="Unarchive",exact=True).wait_for()

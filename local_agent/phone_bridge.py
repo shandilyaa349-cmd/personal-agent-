@@ -30,7 +30,8 @@ from .security_headers import PrivateAPIHeaders
 PORT = 18787
 MAX_BODY = 4096
 BODY_TIMEOUT = 3
-PATHS = {"/api/phone/pair", "/api/phone/challenge", "/api/phone/execute", "/api/phone/sync/challenge", "/api/phone/sync/execute"}
+PATHS = {"/api/phone/pair", "/api/phone/challenge", "/api/phone/execute", "/api/phone/sync/challenge", "/api/phone/sync/execute", "/api/phone/task/challenge", "/api/phone/task/execute",
+         "/api/phone/task/status/challenge", "/api/phone/task/status/execute"}
 
 
 class LocalTLSBoundary:
@@ -122,6 +123,7 @@ class Offer(BaseModel):
     fingerprint:str=Field(pattern=r"^[0-9a-f]{64}$")
     scopes:list[str]=Field(min_length=1,max_length=5)
     confirm:StrictBool
+    memory_text:str|None=Field(default=None,min_length=1,max_length=500)
 
 
 class Proof(BaseModel):
@@ -133,7 +135,7 @@ class Proof(BaseModel):
 class Challenge(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     device_id:str=Field(pattern=r"^[0-9a-f]{32}$")
-    operation:str=Field(min_length=1,max_length=60)
+    operation:str=Field(min_length=1,max_length=92)
 
 
 class Execution(BaseModel):
@@ -143,9 +145,23 @@ class Execution(BaseModel):
     signature:str=Field(min_length=11,max_length=96,pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class TaskStatusChallenge(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    device_id:str=Field(pattern=r"^[0-9a-f]{32}$")
+    scope:str=Field(pattern=r"^memory\.submit:[0-9a-f]{64}$")
+
+
+class TaskChallenge(TaskStatusChallenge):
+    text:str=Field(min_length=1,max_length=500)
+
+
+class TaskExecution(Execution):
+    text:str=Field(min_length=1,max_length=500)
+
+
 class SyncRead(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
-    operation:str=Field(min_length=1,max_length=60)
+    operation:str=Field(min_length=1,max_length=92)
     cursor:str|None=Field(pattern=r"^[0-9a-f]{64}$")
 
 
@@ -223,6 +239,17 @@ class PhoneBridge:
         @app.post("/api/phone/sync/execute")
         def sync_execute(req:Execution):
             return self.store.sync_execute(req.device_id,req.challenge_id,req.signature)
+        @app.post("/api/phone/task/challenge")
+        def task_challenge(req:TaskChallenge): return self.store.task_challenge(req.device_id,req.scope,req.text)
+
+        @app.post("/api/phone/task/execute")
+        def task_execute(req:TaskExecution): return self.store.task_execute(req.device_id,req.challenge_id,req.signature,req.text)
+
+        @app.post("/api/phone/task/status/challenge")
+        def task_status_challenge(req:TaskStatusChallenge): return self.store.task_challenge(req.device_id,req.scope,status=True)
+
+        @app.post("/api/phone/task/status/execute")
+        def task_status(req:Execution): return self.store.task_status(req.device_id,req.challenge_id,req.signature)
         return app
 
     def _run(self):
@@ -309,7 +336,7 @@ def install_phone_owner(app, bridge, owner_auth):
             "certificate_sha256":None,"transport":"disabled","requires_fresh_pairing":True}
 
     @router.post("/offers")
-    def offer(req:Offer): return store().offer(req.label,req.public_key,req.fingerprint,req.scopes,req.confirm)
+    def offer(req:Offer): return store().offer(req.label,req.public_key,req.fingerprint,req.scopes,req.confirm,req.memory_text)
 
     @router.get("/devices")
     def devices(): return store().devices()

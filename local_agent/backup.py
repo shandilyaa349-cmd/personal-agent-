@@ -44,8 +44,8 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "chat_session_meta","chat_attachments","chat_message_attachments",
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
            "projects","project_sessions","project_memories","project_templates","project_template_runs",
-           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","phone_devices","phone_offers","phone_challenges","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","connector_manifests"}
-_AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges"}
+           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","connector_manifests","objective_runs","objective_steps"}
+_AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
 
@@ -236,6 +236,17 @@ def _validate_db(db):
         raise BackupError("Backup database schema is unsupported")
     if db.execute("PRAGMA integrity_check").fetchall()!=[("ok",)]:
         raise BackupError("Backup database integrity check failed")
+    if "coding_intent_workflows" in m._table_names(db):
+        from .coding_intent import verify_artifact_record
+        try:
+            previews=db.execute("SELECT id,workspace_id,result,artifact,sha256 FROM coding_intent_workflows LIMIT 101").fetchall()
+            if len(previews)>100:raise ValueError("Too many generated previews")
+            for row in previews:
+                if not db.execute("SELECT 1 FROM coding_workbenches WHERE id=?",(row[1],)).fetchone():
+                    raise ValueError("Missing registered coding workspace")
+                verify_artifact_record(*row)
+        except (sqlite3.Error,ValueError,TypeError,KeyError,OSError):
+            raise BackupError("Generated preview backup integrity failed") from None
 
 
 def _disable(db):
@@ -254,6 +265,7 @@ def _disable(db):
         db.execute("UPDATE specialist_runs SET state='cancelled' WHERE state='running'")
         db.execute("UPDATE specialist_runs SET lease_token=NULL,lease_until=NULL")
     _cancel_autonomous(db,tables)
+    _cancel_objectives(db,tables)
     if "event_watches" in tables:db.execute("UPDATE event_watches SET state='disabled'")
     if "connector_manifests" in tables:db.execute("UPDATE connector_manifests SET enabled=0,state_revision=state_revision+1")
     if "local_review_epoch" in tables:
@@ -269,6 +281,42 @@ def _cancel_autonomous(db,tables):
     if "autonomous_steps" in tables:
         db.execute("UPDATE autonomous_steps SET state='cancelled' WHERE state NOT IN ('completed','failed','cancelled')")
         db.execute("UPDATE autonomous_steps SET lease_token=NULL,lease_until=NULL")
+
+def _cancel_objectives(db,tables):
+    if "objective_runs" in tables:
+        db.execute("UPDATE objective_runs SET state='cancelled' WHERE state NOT IN ('completed','failed','cancelled')")
+    if "objective_steps" in tables:
+        db.execute("UPDATE objective_steps SET state='cancelled' WHERE state NOT IN ('completed','failed','cancelled')")
+        db.execute("UPDATE objective_steps SET lease_token=NULL,lease_until=NULL")
+
+def _redact_objective_memory(db,tables,root,scope):
+    """Remove cached direct memory copies, not independently supplied task history."""
+    if "objective_steps" not in tables:return 0
+    cipher=Fernet(_read(root/"memory.key",1024));removed=0
+    rows=db.execute("SELECT run_id,step_id,state,result FROM objective_steps WHERE tool='memory' AND result IS NOT NULL").fetchall()
+    for run_id,step_id,state,encrypted in rows:
+        try:
+            receipt=json.loads(cipher.decrypt(encrypted))
+            if not isinstance(receipt,dict):raise ValueError("receipt")
+            if "memory" not in receipt:
+                if state=="completed":raise ValueError("missing memory")
+                continue
+            items=receipt["memory"]
+            if not isinstance(items,list) or any(not isinstance(item,dict) or item.get("source") not in ("manual","session") for item in items):raise ValueError("memory lineage")
+            retained=[] if scope=="memory" else [item for item in items if item.get("source")=="manual" and not item.get("session_id") and not item.get("message_id")]
+            delta=len(items)-len(retained)
+            if not delta:continue
+            count=receipt.get("redacted_cached_entries",0)
+            if type(count) is not int or count<0:raise ValueError("redaction counter")
+            receipt["memory"]=retained;receipt["redacted_cached_entries"]=count+delta
+            receipt["cached_count"]=len(retained);receipt["last_redaction_scope"]=scope
+            receipt["redaction_notice"]="Direct cached memory entries removed by selective reset; matched_count is historical."
+            db.execute("UPDATE objective_steps SET result=? WHERE run_id=? AND step_id=?",(cipher.encrypt(json.dumps(receipt,ensure_ascii=False).encode()),run_id,step_id))
+            removed+=delta
+        except (InvalidToken,ValueError,TypeError,KeyError):
+            raise BackupError("Objective cached memory lineage integrity check failed") from None
+    return removed
+
 
 def _snapshot(root, marker):
     with contextlib.closing(m._db_read(root)) as source:
@@ -510,10 +558,10 @@ def preview_selective(root,scope,*,clock=time.time):
         token=secrets.token_urlsafe(32)
         m._atomic(meta/"selective.json",{"root_id":marker["id"],"scope":scope,"digest":_hash(token.encode()),
                                       "backup_sha256":receipt["sha256"],"expires":clock()+300})
-        scope_notice=("Global/project memory and all project fact versions are removed; documents and other data remain."
-                      if scope=="memory" else "Conversation history and session-linked fact histories are removed; independent project facts and document indexes remain.")
+        scope_notice=("Global/project memory, direct objective cached memory results and all project fact versions are removed; documents and other data remain."
+                      if scope=="memory" else "Conversation history, session-linked objective cached memory entries and session-linked fact histories are removed; independent project facts, saved project-memory copies and document indexes remain.")
         return {"root_id":marker["id"],"scope":scope,"challenge":token,"backup_sha256":receipt["sha256"],
-                "notice":"Logical selected data deletion only. "+scope_notice+" Task history and unrelated data are retained."}
+                "notice":"Logical selected data deletion only. "+scope_notice+" Task history, generated files, prior backups and unrelated data are retained."}
 
 
 def confirm_selective(root,root_id,scope,token,*,clock=time.time):
@@ -536,12 +584,25 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
                 raise BackupError("Recorded in-flight specialist work")
             if "autonomous_steps" in tables and c.execute("SELECT 1 FROM autonomous_steps WHERE state='running' LIMIT 1").fetchone():
                 raise BackupError("Recorded in-flight autonomous work")
+            if "objective_steps" in tables and c.execute("SELECT 1 FROM objective_steps WHERE state='running' LIMIT 1").fetchone():
+                raise BackupError("Recorded in-flight objective work")
             _cancel_autonomous(c,tables)
+            _cancel_objectives(c,tables)
+            redacted_cached_entries=_redact_objective_memory(c,tables,root,scope)
             c.execute("INSERT OR REPLACE INTO settings VALUES ('stopped',1)")
             if scope=="memory":
                 count=c.execute("DELETE FROM memory").rowcount
                 if "project_memories" in tables: count+=c.execute("DELETE FROM project_memories").rowcount
                 if "project_fact_versions" in tables: count+=c.execute("DELETE FROM project_fact_versions").rowcount
+                # Exact phone memory submission grants must not silently repopulate
+                # erased memory after resume. Keep spent history locally but revoke
+                # the originating device and remove outstanding enrollment/challenges.
+                if "phone_devices" in tables:
+                    for did,scopes in c.execute("SELECT id,scopes FROM phone_devices").fetchall():
+                        if any(v.startswith("memory.submit:") for v in json.loads(scopes)):
+                            c.execute("UPDATE phone_devices SET revoked=1 WHERE id=?",(did,))
+                for table in ("phone_offers","phone_challenges"):
+                    if table in tables:c.execute(f"DELETE FROM {table}")
             else:
                 count=c.execute("DELETE FROM chat_messages").rowcount if "chat_messages" in tables else 0
                 for table in ("chat_session_meta","chat_attachments","chat_message_attachments"):
@@ -574,7 +635,7 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
                 for table in ("pairing_offers","device_challenges","phone_offers","phone_challenges"):
                     if table in tables: c.execute(f"DELETE FROM {table}")
             if "local_review_epoch" in tables: c.execute("UPDATE local_review_epoch SET epoch=epoch+1")
-        return {"scope":scope,"deleted":count,"stopped":True,"history_retained":True}
+        return {"scope":scope,"deleted":count,"redacted_cached_entries":redacted_cached_entries,"stopped":True,"history_retained":True}
 
 
 def _hidden(confirm=False):

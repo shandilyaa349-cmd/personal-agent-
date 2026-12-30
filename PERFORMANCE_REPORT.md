@@ -1,2 +1,3 @@
-# Performance v0.9
-Actual local terminal client acceptance one pass in ~7s incl spawned commands. Actual native generated coding backup/restore + scope suite 6/6 in 10.343s after isolated-index fix. Actual resource process-age correction verified. Historical v0.8 model planning 3.344s/package startup 5.694s not new v0.9 evidence; live selected attachment model blocked measured RAM, synthetic SSE clearly distinguished. Final exact packaged v0.9 startup/metrics/sizes and CI pending.
+# Personal Agent OS v0.10 - PERFORMANCE REPORT
+
+Existing resource metrics and bounded CPU/worker timeout limits retained. Qwen attachment inference was previously blocked by available RAM; no fresh live v0.10 model acceptance or load benchmark asserted. Capture final actual packaged startup/timing/RSS after building exact candidate.

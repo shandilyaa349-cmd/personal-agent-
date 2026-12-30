@@ -40,6 +40,20 @@ class Execute(Empty):
     approval_token: str=Field(min_length=1,max_length=80)
 
 
+class WorkflowPreview(Empty):
+    prompt: str=Field(min_length=1,max_length=160)
+
+
+def _workflow_text(prompt):
+    prefix="create reviewed scratch note: "
+    if not prompt.lower().startswith(prefix):
+        raise HTTPException(422,"Supported objective: Create reviewed scratch note: <non-sensitive text>.")
+    try:
+        return exact_text(prompt[len(prefix):])
+    except ValueError:
+        raise HTTPException(422,"Only bounded non-sensitive scratch note text is accepted.") from None
+
+
 class Return(Empty):
     lease_token: str=Field(min_length=1,max_length=80)
     confirm_reset: bool=Field(strict=True)
@@ -152,6 +166,26 @@ class Session:
         self._active()
         if kind=="observe":
             return self._observe(native)
+        if kind=="reviewed_workflow":
+            # The owner explicitly approved the exact app, click, text and export
+            # before launch. Re-observe and verify every action using existing
+            # one-use control gates, never accepting a model-supplied target.
+            if not native.state()["proof"].get("dedicated_process"):
+                raise HTTPException(422,"Dedicated Scratch Note required.")
+            result=self._observe(native)
+            for action,target,text in (("click","checkbox",None),("type","editor",payload),("export","editor",None)):
+                native.pump()
+                self._active()
+                result=self._observe(native)
+                planned=self._dispatch(native,"plan",Plan(observation_nonce=result["observation_nonce"],action=action,target=target,text=text))
+                result=self._dispatch(native,"execute",Execute(approval_token=planned["approval_token"]))
+                if result.get("recovery_required") or not (result.get("receipt") or {}).get("verified_readback"):
+                    return {**result,"workflow_status":"not_completed","workflow_reason":"A stage did not produce verified readback."}
+                if action=="click" and result["checked"] is not True:
+                    return {**result,"workflow_status":"not_completed","workflow_reason":"Reviewed checkbox state not confirmed."}
+                if action=="type" and result["text"].splitlines()[0]!=payload:
+                    return {**result,"workflow_status":"not_completed","workflow_reason":"Typed first line mismatch."}
+            return {**result,"workflow_status":"completed","workflow_reason":"All three owned operations independently verified."}
         if kind=="plan":
             value=_typed(payload)
             current=native.state()
@@ -282,7 +316,7 @@ class Session:
             result=queue.Queue(maxsize=1)
             self.jobs.put_nowait((kind,payload,result))
             try:
-                response=result.get(timeout=8)
+                response=result.get(timeout=24 if kind=="reviewed_workflow" else 8)
             except queue.Empty:
                 self.stop.set()
                 raise HTTPException(504,"Native action outcome not confirmed; fixture stopping.") from None
@@ -300,6 +334,37 @@ class Manager:
         self.lock=threading.Lock()
         self.current=None
         self.launch_approval=None
+        self.workflow_approval=None
+
+    def preview_workflow(self,payload):
+        text=_workflow_text(payload.prompt)
+        with self.lock:
+            if self.engine.stopped():
+                raise HTTPException(423,"Emergency STOP active.")
+            if self.current and not self.current.done.is_set():
+                raise HTTPException(409,"Close the existing native fixture first.")
+            token=secrets.token_urlsafe(32)
+            self.workflow_approval=(token,text,time.monotonic()+60)
+            return {"approval_token":token,"expires_seconds":60,"application_id":"owned_scratch_note",
+                    "text":text,"actions":["launch_owned_scratch","click_owned_checkbox","type_exact_text","create_only_export"],
+                    "export_path":"scratch-note.txt","executed":False,"scope":"dedicated_owned_application_only"}
+
+    def approve_workflow(self,payload):
+        from .scratch_application import ScratchApplication
+        with self.lock:
+            plan=self.workflow_approval
+            if self.engine.stopped():
+                raise HTTPException(423,"Emergency STOP active.")
+            if plan is None or plan[2]<=time.monotonic() or not _match(payload.approval_token,plan[0]):
+                raise HTTPException(403,"Workflow approval invalid, expired or used.")
+            self.workflow_approval=None
+            current=self._allocate(ScratchApplication)
+        self._await_start(current)
+        try:
+            return current.call("reviewed_workflow",plan[1])
+        except HTTPException:
+            current.stop.set()
+            raise
 
     def preview_launch(self,payload):
         with self.lock:
@@ -360,6 +425,7 @@ class Manager:
     def stop(self):
         with self.lock:
             self.launch_approval=None
+            self.workflow_approval=None
             current=self.current
         if current:
             current.stop.set()
@@ -370,6 +436,12 @@ class Manager:
 def install_computer(app,engine,auth):
     manager=Manager(engine)
     guard=[Depends(auth)]
+    @app.post("/api/computer-fixture/workflow/preview",dependencies=guard)
+    def preview_workflow(payload:WorkflowPreview):
+        return manager.preview_workflow(payload)
+    @app.post("/api/computer-fixture/workflow/approve",dependencies=guard)
+    def approve_workflow(payload:Execute):
+        return manager.approve_workflow(payload)
     @app.post("/api/computer-fixture/launch/preview",dependencies=guard)
     def preview_launch(payload:Launch):
         return manager.preview_launch(payload)
