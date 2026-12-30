@@ -26,3 +26,20 @@ main{max-width:1550px;padding:28px 32px}.hero{padding:27px 34px;background:radia
 select{display:block;width:100%;background:#141620;color:var(--text);border:1px solid #3d4050;border-radius:10px;padding:12px;font:inherit}select:focus-visible{outline:3px solid var(--mint);outline-offset:2px}.registry-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.registry-grid .record{margin:0}.registry-grid .record-head{align-items:start;flex-wrap:wrap}.registry-grid .record p{margin:7px 0}@media(max-width:800px){.registry-grid{grid-template-columns:1fr}}
 
 .memory-check{display:flex;gap:8px;align-items:center;margin:12px 0;font-size:13px;color:var(--muted)}.memory-check input{width:16px;height:16px;accent-color:var(--mint)}
+
+/* Keep the full dashboard usable at phone widths across platform system fonts.
+   Wrap content rather than hiding an overflowing viewport. */
+.preview-output{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;overflow:auto;font:inherit;font-size:13px}
+@media(max-width:800px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  main,.panel,.record,.sidebar,.sidebar nav,.sidebar nav button,.panel-title,.top,.top-controls{min-width:0;max-width:100%}
+  .sidebar nav button{white-space:normal;overflow-wrap:anywhere;gap:3px;justify-content:center;flex-wrap:wrap;text-align:center;line-height:1.25}
+  .panel-title,.record-head,.record-foot,.top{flex-wrap:wrap}
+  .btn,.settings-actions button,.record button,.examples button{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .settings-actions>*{min-width:0;max-width:100%}
+  .notice,.panel p,.panel h2,.panel h3,.panel h4,.panel label,.tag{overflow-wrap:anywhere}
+  .panel img,.record img{max-width:100%;height:auto}
+  .panel pre,.panel textarea,.panel input,.panel select{min-width:0;max-width:100%;overflow-wrap:anywhere}
+  .capability-list li{flex-wrap:wrap;min-width:0}
+  .capability-list .chip{white-space:normal}
+}

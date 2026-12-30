@@ -1,0 +1,37 @@
+
+"use client";
+import {useCallback,useEffect,useRef,useState} from "react";
+import type {RequestFn} from "./workbench";
+type Tool="create_note"|"checklist_builder"|"artifact_verifier";
+type Step={id:string;tool:Tool;args:Record<string,unknown>;depends_on:string[];state?:string;attempts?:number;result?:unknown};
+type Run={id:string;title:string;plan_hash:string;status:string;steps:Step[]};
+type Draft={tool:Tool;value:string};
+type Proposal={steps:Step[];source:string;executed:boolean};
+const terminal=new Set(["completed","failed","cancelled","blocked"]);
+const show=(v:unknown)=>v==null?"":typeof v==="string"?v:JSON.stringify(v,null,2);
+export function AutonomousPanel({token,request,stopped}:{token:string;request:RequestFn;stopped:boolean}){
+ const [title,setTitle]=useState(""); const [goal,setGoal]=useState(""); const [drafts,setDrafts]=useState<Draft[]>([{tool:"create_note",value:""}]);
+ const [proposal,setProposal]=useState<Proposal|null>(null);const [runs,setRuns]=useState<Run[]>([]);const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [notice,setNotice]=useState("");const [approve,setApprove]=useState<Run|null>(null);
+ const mounted=useRef(false); const active=useRef(false);
+ const refresh=useCallback(async()=>{if(active.current)return;active.current=true;try{const result=await request<Run[]|{runs:Run[]}>("/api/autonomous/runs",token);if(mounted.current)setRuns(Array.isArray(result)?result:result.runs)}catch(e){if(mounted.current)setError(e instanceof Error?e.message:"Could not load runs")}finally{active.current=false}},[token,request]);
+ useEffect(()=>{mounted.current=true;void refresh();const t=window.setInterval(()=>void refresh(),2000);return()=>{mounted.current=false;window.clearInterval(t)}},[refresh]);
+ useEffect(()=>{if(stopped){setApprove(null);setProposal(null)}},[stopped]);
+ const action=async(fn:()=>Promise<void>)=>{setBusy(true);setError("");setNotice("");try{await fn();await refresh()}catch(e){setError(e instanceof Error?e.message:"Request rejected")}finally{setBusy(false)}};
+ const post=<T,>(path:string,body:unknown)=>request<T>(path,token,{method:"POST",body:JSON.stringify(body)});
+ const manualPlan=()=>{const steps=drafts.map((row,index)=>({id:"step"+(index+1),tool:row.tool,args:row.tool==="create_note"?{text:row.value.trim()}:row.tool==="checklist_builder"?{items:row.value.split("\n").map(v=>v.trim()).filter(Boolean)}:{artifact_id:row.value.trim()},depends_on:index?["step"+index]:[]}));setProposal({steps,source:"owner-authored",executed:false});setNotice("Review exact typed steps before queuing.")};
+ return <section className="panel"><div className="panel-title"><h2>Autonomous task runner</h2><span className="tag">Local, permission gated</span></div>
+ <p>Ask the configured local model for a plan, or build a reviewed typed plan. No step executes until you approve the exact stored plan. Only the listed local tools are allowed.</p>
+ {error&&<div className="notice error" role="alert">{error}</div>}{notice&&<div className="notice" role="status">{notice}</div>}
+ <label>Run title<input value={title} onChange={e=>{setTitle(e.target.value);setProposal(null)}} maxLength={120} disabled={busy||stopped}/></label>
+ <label>Goal for local model<textarea value={goal} onChange={e=>{setGoal(e.target.value);setProposal(null)}} maxLength={2000} disabled={busy||stopped}/></label>
+ <button className="btn secondary" disabled={busy||stopped||!goal.trim()} onClick={()=>void action(async()=>{const p=await post<Proposal>("/api/autonomous/plan",{text:goal.trim()});if(p.executed!==false)throw new Error("Unexpected plan response");setProposal(p);setNotice("Model proposal received. Nothing executed.")})}>Generate local model proposal</button>
+ <details open><summary>Manual typed steps (ordered dependency chain)</summary>
+ {drafts.map((row,index)=><div className="record" key={index}><label>Tool {index+1}<select value={row.tool} disabled={busy||stopped} onChange={e=>{setProposal(null);setDrafts(old=>old.map((r,i)=>i===index?{tool:e.target.value as Tool,value:""}:r))}}><option value="create_note">Create local note</option><option value="checklist_builder">Build checklist</option><option value="artifact_verifier">Verify registered artifact ID</option></select></label><label>Exact input {index+1}<textarea value={row.value} maxLength={2000} disabled={busy||stopped} onChange={e=>{setProposal(null);setDrafts(old=>old.map((r,i)=>i===index?{...r,value:e.target.value}:r))}}/></label><button className="btn secondary small" disabled={busy||stopped||drafts.length===1} onClick={()=>{setProposal(null);setDrafts(old=>old.filter((_,i)=>i!==index))}}>Remove step {index+1}</button></div>)}
+ <div className="settings-actions"><button className="btn secondary small" disabled={busy||stopped||drafts.length>=8} onClick={()=>{setProposal(null);setDrafts(old=>[...old,{tool:"create_note",value:""}])}}>Add dependent step</button><button className="btn secondary" disabled={busy||stopped||drafts.some(r=>!r.value.trim())} onClick={manualPlan}>Preview manual plan</button></div></details>
+ {proposal&&<div className="record"><h3>Exact proposed plan</h3><p>Source: {proposal.source}. No execution yet.</p><pre className="preview-output">{show(proposal.steps)}</pre><button className="btn" disabled={busy||stopped||!title.trim()} onClick={()=>void action(async()=>{await post<Run>("/api/autonomous/runs",{title:title.trim(),steps:proposal.steps,idempotency_key:crypto.randomUUID()});setProposal(null);setNotice("Plan queued for explicit approval. No tools executed yet.")})}>Queue reviewed plan</button></div>}
+ <div className="panel-title"><h3>Durable task runs</h3><button className="btn secondary small" onClick={()=>void refresh()}>Refresh task runs</button></div>
+ {runs.length===0&&<p>No autonomous task runs yet.</p>}
+ {runs.map(r=><article className="record" key={r.id}><h3>{r.title}</h3><p>Status: <strong>{r.status}</strong></p><p className="fine">Exact plan hash: {r.plan_hash}</p>{r.steps.map(s=><div className="record" key={s.id}><h4>{s.id} · {s.tool}</h4><p>Depends on: {s.depends_on.join(", ")||"None"} · State: {s.state??"planned"} · Attempts: {s.attempts??0}</p><pre className="preview-output">{show(s.args)}</pre>{s.result!=null&&<pre className="preview-output">{show(s.result)}</pre>}</div>)}{["awaiting_approval","pending_approval","proposed"].includes(r.status)&&<button className="btn" disabled={busy||stopped} onClick={()=>setApprove(r)}>Review exact approval</button>}{!terminal.has(r.status)&&<button className="btn danger small" disabled={busy} onClick={()=>void action(async()=>{await post("/api/autonomous/runs/"+r.id+"/cancel",{});setApprove(null);setNotice("Cancellation requested; check actual task receipt.")})}>Cancel run</button>}</article>)}
+ {approve&&<div className="record" role="alertdialog" aria-label="Approve exact autonomous task plan"><h3>Approve exact plan: {approve.title}</h3><p>Only these local tools and dependencies will run. Changes require a new plan.</p><pre className="preview-output">{show(approve.steps.map(({id,tool,args,depends_on})=>({id,tool,args,depends_on})))}</pre><button className="btn" disabled={busy||stopped} onClick={()=>void action(async()=>{await post("/api/autonomous/runs/"+approve.id+"/approve",{plan_hash:approve.plan_hash});setApprove(null);setNotice("Exact plan approved. Execution results appear as they are verified.")})}>Confirm exact autonomous approval</button><button className="btn secondary" disabled={busy} onClick={()=>setApprove(null)}>Not now</button></div>}
+ </section>
+}

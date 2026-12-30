@@ -314,7 +314,7 @@ def _pause_and_revoke(root):
         tables = _table_names(conn)
         # Later local specialist workers may persist leases independently of
         # ordinary tasks. Never wipe an uncertain in-flight record.
-        for table in ("specialist_jobs", "specialist_runs"):
+        for table in ("specialist_jobs", "specialist_runs", "autonomous_runs", "autonomous_steps"):
             if table not in tables:
                 continue
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -328,7 +328,7 @@ def _pause_and_revoke(root):
             for field in fields:
                 query = f"SELECT 1 FROM {table} WHERE lower({field}) IN ('running','leased','claimed','executing','dispatching','in_progress','active') LIMIT 1"
                 if conn.execute(query).fetchone():
-                    raise MaintenanceError("In-flight specialist lease; reset refused pending manual investigation")
+                    raise MaintenanceError("In-flight worker lease; reset refused pending manual investigation")
         if "settings" in tables:
             conn.execute("UPDATE settings SET value=1 WHERE key='stopped'")
         if "tasks" in tables:

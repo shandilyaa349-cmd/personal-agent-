@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
 import os
 import queue
@@ -19,17 +20,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from .engine import safe_text
 
 router = APIRouter(prefix="/session")
-_ORIGIN = "https://fixture.personal-agent.invalid"
-_FORBIDDEN = "https://forbidden.personal-agent.invalid/"
-_FRAME = """<!doctype html><html><head><title>Owned synthetic browser</title></head>
-<body><h1>Owned synthetic browser</h1>
-<label for="fixture-text">Synthetic text</label><input id="fixture-text" maxlength="120">
-<a href="/clicked">Open fixture detail</a><a href="/redirect">Try forbidden redirect</a>
-</body></html>"""
-_DETAIL = """<!doctype html><html><head><title>Fixture detail</title></head>
-<body><h1>Fixture detail</h1><a href="/">Return</a></body></html>"""
-_CSP = {"Content-Security-Policy": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        "Cache-Control": "no-store"}
+from .browser_fixture_policy import (ORIGIN as _ORIGIN,FORBIDDEN as _FORBIDDEN,HOME,DETAIL,RECEIPT,DOWNLOAD,
+    FRAME as _FRAME,DETAIL_HTML as _DETAIL,CSP as _CSP,DOWNLOAD_NAME,DOWNLOAD_BYTES,DOWNLOAD_SHA,
+    ApprovalGate,receipt_html,exact_form_body)
 _LOCK = Lock()
 _LIVE: dict[object, "_Session"] = {}
 
@@ -84,8 +77,10 @@ class Start(BaseModel):
 
 
 class Action(Start):
-    action: Literal["fill", "click_demo", "try_forbidden_redirect", "reset", "inspect"]
+    action: Literal["fill", "click_demo", "try_forbidden_redirect", "reset", "inspect", "new_tab", "switch_tab", "close_tab", "back", "preview_form", "approve_form", "preview_download", "approve_download"]
     text: str | None = Field(default=None, max_length=120)
+    tab_id: str | None = Field(default=None,max_length=50)
+    approval_token: str | None = Field(default=None,max_length=100)
 
 
 class OwnerAction(Action):
@@ -117,15 +112,17 @@ class _Session:
             self.stop.set()
             raise HTTPException(423, "Browser session stopped or expired. Start a new session.")
 
-    def call(self, action, text=None):
+    def call(self, action, text=None, tab_id=None, approval_token=None):
         self.usable()
         result: queue.Queue = queue.Queue(maxsize=1)
-        self.jobs.put_nowait((action, text, result))
+        self.jobs.put_nowait((action, text, tab_id, approval_token, result))
         try:
             value = result.get(timeout=20)
         except queue.Empty:
             self.stop.set()
             raise HTTPException(504, "Fixture browser timed out.") from None
+        if isinstance(value, HTTPException):
+            raise value
         if isinstance(value, Exception):
             self.stop.set()
             raise HTTPException(502, "Fixture browser could not complete this action.") from None
@@ -141,90 +138,136 @@ class _Session:
                     args=["--proxy-bypass-list=<-loopback>", "--disable-quic",
                           "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
                 try:
-                    ctx = browser.new_context(java_script_enabled=False, service_workers="block",
-                                              accept_downloads=False, viewport={"width":800,"height":450})
+                    ctx = browser.new_context(java_script_enabled=False,service_workers="block",
+                                              accept_downloads=True,viewport={"width":800,"height":450})
                     ctx.set_default_timeout(5000)
-                    route_denials: list[str] = []
+                    route_denials=[];browser_denials=[]
+                    tabs={};active_id=None;gate=ApprovalGate();network_grant=None
+
                     def route_fixture(route):
-                        request = route.request
-                        if request.url == _FORBIDDEN:
-                            route_denials.append("forbidden_fixture_redirect")
-                        if (self.stop.is_set() or request.method != "GET"
-                                or not request.is_navigation_request() or request.frame != page.main_frame):
-                            route.abort()
-                            return
-                        if request.url in {_ORIGIN + "/", _ORIGIN + "/clicked"}:
-                            body = _FRAME if request.url.endswith("/") else _DETAIL
-                            route.fulfill(status=200, content_type="text/html", body=body, headers=_CSP)
-                        elif request.url == _ORIGIN + "/redirect":
-                            # Actual browser redirect; outside the fixture route,
-                            # the context aborts requests and the deny-only proxy
-                            # independently prevents network forwarding.
-                            route.fulfill(status=302, headers={**_CSP, "Location": _FORBIDDEN}, body="")
-                        else:
-                            route.abort()
-                    ctx.route("**/*", route_fixture)
-                    ctx.route_web_socket("**/*", lambda ws: ws.close())
-                    browser_denials: list[str] = []
+                        request=route.request
+                        if request.url==_FORBIDDEN:route_denials.append("forbidden_fixture_redirect")
+                        try:
+                            known_main=any(request.frame==owned.main_frame for owned in tabs.values())
+                        except Error:known_main=False
+                        if self.stop.is_set() or _stopped(self.app) or not request.is_navigation_request() or not known_main:
+                            route.abort();return
+                        if request.method=="POST" and request.url==RECEIPT and network_grant and network_grant["action"]=="form":
+                            if request.frame!=tabs[network_grant["tab"]].main_frame or network_grant.get("used") or not exact_form_body(request.post_data,network_grant["field"]):
+                                route.abort();return
+                            network_grant["used"]=True;receipt=secrets.token_hex(16);network_grant["receipt"]=receipt
+                            route.fulfill(status=200,content_type="text/html",body=receipt_html(receipt),headers=_CSP);return
+                        if request.method!="GET":route.abort();return
+                        if request.url==DOWNLOAD and network_grant and network_grant["action"]=="download":
+                            if request.frame!=tabs[network_grant["tab"]].main_frame or network_grant.get("used"):
+                                route.abort();return
+                            network_grant["used"]=True
+                            route.fulfill(status=200,body=DOWNLOAD_BYTES,headers={**_CSP,"Content-Type":"text/plain; charset=utf-8","Content-Disposition":'attachment; filename="'+DOWNLOAD_NAME+'"'});return
+                        if request.url in {HOME,DETAIL}:
+                            route.fulfill(status=200,content_type="text/html",body=_FRAME if request.url==HOME else _DETAIL,headers=_CSP)
+                        elif request.url==_ORIGIN+"/redirect":
+                            route.fulfill(status=302,headers={**_CSP,"Location":_FORBIDDEN},body="")
+                        else:route.abort()
+                    ctx.route("**/*",route_fixture)
+                    ctx.route_web_socket("**/*",lambda ws:ws.close())
+
                     def record_denial(request):
-                        if request.url == _FORBIDDEN and request.failure:
-                            browser_denials.append("forbidden_fixture_redirect")
-                    def new_page():
-                        created = ctx.new_page()
-                        created.on("popup", lambda popup: popup.close())
-                        created.on("requestfailed", record_denial)
-                        return created
-                    page = new_page()
-                    page.goto(_ORIGIN + "/", wait_until="domcontentloaded")
-                    def snapshot(blocked=False):
-                        field = page.locator("#fixture-text")
-                        return {"session_id": self.id, "scope":"owned_fixture_only", "mode":"rendered_fixture_view",
-                                "title": page.title(), "heading": page.locator("h1").inner_text(),
-                                "field_value": field.input_value() if field.count() else None,
-                                "screenshot_png_base64": base64.b64encode(page.screenshot(type="png", timeout=5000)).decode("ascii"),
-                                "redirect_blocked": blocked, "owner_leased":self.lease is not None,
-                                "arbitrary_browser_takeover":False}
-                    self.initial = snapshot()
-                    self.ready.set()
-                    while not self.stop.is_set() and time.monotonic() < self.until:
-                        if self.lease and time.monotonic() >= self.lease_until:
-                            break
+                        if request.url==_FORBIDDEN and request.failure:browser_denials.append("forbidden_fixture_redirect")
+
+                    def new_page(tab_id=None):
+                        identifier=tab_id or secrets.token_urlsafe(12)
+                        created=ctx.new_page();tabs[identifier]=created
+                        created.on("popup",lambda popup:popup.close())
+                        created.on("requestfailed",record_denial)
+                        created.goto(HOME,wait_until="domcontentloaded")
+                        return identifier
+
+                    def snapshot(blocked=False,**extra):
+                        page=tabs[active_id];field=page.locator("#fixture-text");receipt=page.locator("#receipt")
+                        return {"session_id":self.id,"scope":"owned_fixture_only","mode":"rendered_fixture_view",
+                                "title":page.title(),"heading":page.locator("h1").inner_text(),
+                                "field_value":field.input_value() if field.count() else None,
+                                "form_receipt":receipt.inner_text() if receipt.count() else None,
+                                "active_tab_id":active_id,"active_url":page.url,
+                                "tabs":[{"id":key,"url":value.url,"title":value.title()} for key,value in tabs.items()],
+                                "screenshot_png_base64":base64.b64encode(page.screenshot(type="png",timeout=5000)).decode("ascii"),
+                                "redirect_blocked":blocked,"owner_leased":self.lease is not None,
+                                "arbitrary_browser_takeover":False,**extra}
+
+                    active_id=new_page()
+                    self.initial=snapshot();self.ready.set()
+                    while not self.stop.is_set() and time.monotonic()<self.until:
+                        if self.lease and time.monotonic()>=self.lease_until:break
+                        try:action,text,tab_id,approval_token,output=self.jobs.get(timeout=.25)
+                        except queue.Empty:continue
                         try:
-                            action, text, output = self.jobs.get(timeout=0.25)
-                        except queue.Empty:
-                            continue
-                        try:
-                            self.usable()
-                            blocked = False
-                            if action == "fill":
-                                page.locator("#fixture-text").fill(text)
-                            elif action == "click_demo":
-                                page.get_by_role("link", name="Open fixture detail").click()
-                            elif action == "try_forbidden_redirect":
-                                # Must never reach the forbidden page. Recovery
-                                # restores the allowlisted fixture via actual navigation.
-                                before = len(route_denials) + len(proxy_denials) + len(browser_denials)
+                            self.usable();page=tabs[active_id];blocked=False;extra={}
+                            if action not in {"inspect","preview_form","preview_download","approve_form","approve_download"}:gate.invalidate()
+                            if action in {"fill","click_demo","preview_form","preview_download","approve_form","approve_download"} and page.url!=HOME:
+                                raise HTTPException(409,"Return to the owned fixture home first.")
+                            if action=="fill":page.locator("#fixture-text").fill(text)
+                            elif action=="click_demo":page.get_by_role("link",name="Open fixture detail").click()
+                            elif action=="new_tab":
+                                if len(tabs)>=3:raise HTTPException(409,"Owned fixture supports up to three tabs.")
+                                active_id=new_page()
+                            elif action in {"switch_tab","close_tab"}:
+                                if tab_id not in tabs:raise HTTPException(404,"Unknown owned fixture tab.")
+                                if action=="switch_tab":
+                                    active_id=tab_id;tabs[active_id].bring_to_front()
+                                else:
+                                    if len(tabs)==1:raise HTTPException(409,"Close the fixture session to close its last tab.")
+                                    closing=tabs.pop(tab_id);closing.close()
+                                    if tab_id==active_id:active_id=next(iter(tabs));tabs[active_id].bring_to_front()
+                            elif action=="back":
+                                # Only the owned detail-to-home history transition is allowed.
+                                if page.url!=DETAIL:raise HTTPException(409,"Back is available from the owned detail page.")
+                                page.go_back(wait_until="domcontentloaded")
+                                if page.url!=HOME:raise RuntimeError("Unexpected owned history destination")
+                            elif action=="try_forbidden_redirect":
+                                before=len(route_denials)+len(proxy_denials)+len(browser_denials)
+                                try:page.goto(_ORIGIN+"/redirect",wait_until="domcontentloaded")
+                                except Error:pass
+                                blocked=len(route_denials)+len(proxy_denials)+len(browser_denials)>before
+                                if not blocked:raise RuntimeError("Forbidden redirect was not blocked")
+                                page.close();new_page(active_id)
+                            elif action=="reset":page.goto(HOME,wait_until="domcontentloaded")
+                            elif action in {"preview_form","preview_download"}:
+                                kind="form" if action=="preview_form" else "download"
+                                try:extra["approval"]=gate.preview(kind,active_id,page.locator("#fixture-text").input_value() if kind=="form" else None)
+                                except ValueError as exc:raise HTTPException(409,str(exc)) from None
+                            elif action in {"approve_form","approve_download"}:
+                                kind="form" if action=="approve_form" else "download"
+                                field=page.locator("#fixture-text").input_value() if kind=="form" else None
+                                try:gate.consume(approval_token,kind,active_id,field)
+                                except ValueError as exc:raise HTTPException(403,str(exc)) from None
+                                network_grant={"action":kind,"tab":active_id,"field":field,"used":False}
                                 try:
-                                    page.goto(_ORIGIN + "/redirect", wait_until="domcontentloaded")
-                                except Error:
-                                    pass
-                                blocked = len(route_denials) + len(proxy_denials) + len(browser_denials) > before
-                                if not blocked:
-                                    raise RuntimeError("Forbidden redirect was not blocked.")
-                                # Chromium may still be committing its error page;
-                                # discard the failed tab rather than racing it.
-                                page.close()
-                                page = new_page()
-                                page.goto(_ORIGIN + "/", wait_until="domcontentloaded")
-                            elif action == "reset":
-                                page.goto(_ORIGIN + "/", wait_until="domcontentloaded")
+                                    self.usable()
+                                    if kind=="form":
+                                        with page.expect_navigation(wait_until="domcontentloaded"):
+                                            page.get_by_role("button",name="Submit synthetic form").click()
+                                        if not network_grant.get("used") or page.locator("#receipt").inner_text()!=network_grant.get("receipt"):
+                                            raise RuntimeError("Synthetic form receipt mismatch")
+                                    else:
+                                        with page.expect_download(timeout=5000) as pending:
+                                            page.get_by_role("link",name="Download fixture report").click()
+                                        downloaded=pending.value
+                                        try:
+                                            path=downloaded.path()
+                                            if not network_grant.get("used") or downloaded.suggested_filename!=DOWNLOAD_NAME or path.stat().st_size!=len(DOWNLOAD_BYTES):
+                                                raise RuntimeError("Unexpected fixture download")
+                                            data=path.read_bytes()
+                                            if hashlib.sha256(data).hexdigest()!=DOWNLOAD_SHA:raise RuntimeError("Fixture download integrity mismatch")
+                                            extra["verified_download"]={"filename":DOWNLOAD_NAME,"mime_type":"text/plain","size":len(data),"sha256":DOWNLOAD_SHA,
+                                                                        "content_base64":base64.b64encode(data).decode("ascii")}
+                                        finally:downloaded.delete()
+                                finally:network_grant=None
                             self.usable()
-                            if page.url not in {_ORIGIN + "/", _ORIGIN + "/clicked"}:
-                                raise RuntimeError("Unexpected fixture URL.")
-                            output.put(snapshot(blocked))
+                            if tabs[active_id].url not in {HOME,DETAIL,RECEIPT}:raise RuntimeError("Unexpected fixture URL.")
+                            output.put(snapshot(blocked,**extra))
+                        except HTTPException as exc:output.put(exc)
                         except Exception as exc:
-                            output.put(exc)
-                            self.stop.set()
+                            output.put(exc);self.stop.set()
                 finally:
                     browser.close()
         except Exception:
@@ -251,15 +294,16 @@ def _lookup(request: Request, session_id: str):
 
 
 def _check_action(payload: Action):
-    if payload.action == "fill":
+    if payload.action=="fill":
         try:
-            if not payload.text or any(ord(ch) < 32 for ch in payload.text):
-                raise ValueError
+            if not payload.text or any(ord(ch)<32 for ch in payload.text):raise ValueError
             safe_text(payload.text)
-        except ValueError:
-            raise HTTPException(422, "Use non-secret synthetic text only.") from None
-    elif payload.text is not None:
-        raise HTTPException(422, "Text is only allowed for the fixture fill action.")
+        except ValueError:raise HTTPException(422,"Use non-secret synthetic text only.") from None
+    elif payload.text is not None:raise HTTPException(422,"Text is only allowed for fixture fill.")
+    if ((payload.action in {"switch_tab","close_tab"} and not payload.tab_id) or (payload.action not in {"switch_tab","close_tab"} and payload.tab_id is not None)):
+        raise HTTPException(422,"An exact owned tab ID is required only for switch/close.")
+    if ((payload.action in {"approve_form","approve_download"} and not payload.approval_token) or (payload.action not in {"approve_form","approve_download"} and payload.approval_token is not None)):
+        raise HTTPException(422,"Exact approval token is required only for approved fixture actions.")
 
 
 @router.post("/start")
@@ -289,7 +333,7 @@ def automatic(session_id: str, payload: Action, request: Request):
     with session.guard:
         if session.lease is not None:
             raise HTTPException(423, "Owner has exclusive browser control.")
-        return session.call(payload.action, payload.text)
+        return session.call(payload.action,payload.text,payload.tab_id,payload.approval_token)
 
 
 @router.post("/{session_id}/takeover")
@@ -301,7 +345,7 @@ def takeover(session_id: str, payload: Start, request: Request):
             raise HTTPException(409, "An owner lease is already active.")
         session.lease = secrets.token_urlsafe(32)
         session.lease_until = time.monotonic() + 90
-        return {**session.call("inspect"), "lease_token":session.lease, "lease_expires_seconds":90}
+        return {**session.call("lease_changed"), "lease_token":session.lease, "lease_expires_seconds":90}
 
 
 def _require_lease(session, token):
@@ -316,7 +360,7 @@ def owner_action(session_id: str, payload: OwnerAction, request: Request):
     session = _lookup(request, session_id)
     with session.guard:
         _require_lease(session, payload.lease_token)
-        return session.call(payload.action, payload.text)
+        return session.call(payload.action,payload.text,payload.tab_id,payload.approval_token)
 
 
 @router.post("/{session_id}/return")
@@ -326,7 +370,7 @@ def hand_back(session_id: str, payload: Lease, request: Request):
         _require_lease(session, payload.lease_token)
         session.lease = None
         session.lease_until = 0
-        return session.call("inspect")
+        return session.call("lease_changed")
 
 
 @router.delete("/{session_id}")

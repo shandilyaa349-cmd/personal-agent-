@@ -1,6 +1,7 @@
 """Explicit opt-in TLS-only localhost phone listener, independent of owner API."""
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hashlib
 import ipaddress
@@ -19,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 import uvicorn
 
@@ -28,7 +29,8 @@ from .security_headers import PrivateAPIHeaders
 
 PORT = 18787
 MAX_BODY = 4096
-PATHS = {"/api/phone/pair", "/api/phone/challenge", "/api/phone/execute"}
+BODY_TIMEOUT = 3
+PATHS = {"/api/phone/pair", "/api/phone/challenge", "/api/phone/execute", "/api/phone/sync/challenge", "/api/phone/sync/execute"}
 
 
 class LocalTLSBoundary:
@@ -41,8 +43,13 @@ class LocalTLSBoundary:
             return
         if scope["type"] != "http":
             return
-        async def reject(status, detail):
-            await JSONResponse(status_code=status, content={"detail":detail})(scope,receive,send)
+        async def reject(status, detail, *, close=False):
+            # Uvicorn may close a partial TLS upload immediately after headers;
+            # send an intentionally empty rejection for incomplete request bodies.
+            # Header-only policy denials retain the ordinary complete JSON reply.
+            response=Response(status_code=status,headers={"Connection":"close"}) if close else JSONResponse(
+                status_code=status,content={"detail":detail})
+            await response(scope,receive,send)
         pairs=scope.get("headers",[])
         headers=dict(pairs)
         if (scope.get("scheme")!="https" or (scope.get("client") or ("",0))[0]!="127.0.0.1" or
@@ -65,16 +72,46 @@ class LocalTLSBoundary:
         if headers.get(b"content-type",b"").split(b";",1)[0].strip()!=b"application/json":
             await reject(415,"JSON required")
             return
-        # Even if an intermediary misreports length, never pass a large body.
-        seen=0
+        if headers.get(b"content-encoding",b"identity").lower()!=b"identity":
+            await reject(415,"Encoded request bodies unsupported")
+            return
+        # Read the entire tiny body within one absolute deadline. Do not let
+        # a partial/slow request hold a request slot or reach an auth handler.
+        expected=int(length)
+        body=bytearray()
+        deadline=time.monotonic()+BODY_TIMEOUT
+        while True:
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                await reject(408,"Phone request body timed out",close=True)
+                return
+            try:
+                packet=await asyncio.wait_for(receive(),timeout=remaining)
+            except asyncio.TimeoutError:
+                await reject(408,"Phone request body timed out",close=True)
+                return
+            if packet.get("type")=="http.disconnect":
+                return
+            if packet.get("type")!="http.request":
+                await reject(400,"Invalid phone request body",close=True)
+                return
+            chunk=packet.get("body",b"")
+            if len(body)+len(chunk)>expected or len(body)+len(chunk)>MAX_BODY:
+                await reject(413,"Invalid request size",close=True)
+                return
+            body.extend(chunk)
+            if not packet.get("more_body",False):
+                break
+        if len(body)!=expected:
+            await reject(400,"Invalid phone request length",close=True)
+            return
+        delivered=False
         async def bounded_receive():
-            nonlocal seen
-            packet=await receive()
-            if packet.get("type")=="http.request":
-                seen+=len(packet.get("body",b""))
-                if seen>MAX_BODY or seen>int(length):
-                    return {"type":"http.disconnect"}
-            return packet
+            nonlocal delivered
+            if delivered:
+                return {"type":"http.disconnect"}
+            delivered=True
+            return {"type":"http.request","body":bytes(body),"more_body":False}
         await self.app(scope,bounded_receive,send)
 
 
@@ -104,6 +141,18 @@ class Execution(BaseModel):
     device_id:str=Field(pattern=r"^[0-9a-f]{32}$")
     challenge_id:str=Field(pattern=r"^[0-9a-f]{32}$")
     signature:str=Field(min_length=11,max_length=96,pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class SyncRead(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    operation:str=Field(min_length=1,max_length=60)
+    cursor:str|None=Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class SyncChallenge(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    device_id:str=Field(pattern=r"^[0-9a-f]{32}$")
+    reads:list[SyncRead]=Field(min_length=1,max_length=5)
 
 
 def generate_identity():
@@ -166,6 +215,14 @@ class PhoneBridge:
 
         @app.post("/api/phone/execute")
         def execute(req:Execution): return self.store.execute(req.device_id,req.challenge_id,req.signature)
+
+        @app.post("/api/phone/sync/challenge")
+        def sync_challenge(req:SyncChallenge):
+            return self.store.sync_challenge(req.device_id,[read.model_dump() for read in req.reads])
+
+        @app.post("/api/phone/sync/execute")
+        def sync_execute(req:Execution):
+            return self.store.sync_execute(req.device_id,req.challenge_id,req.signature)
         return app
 
     def _run(self):

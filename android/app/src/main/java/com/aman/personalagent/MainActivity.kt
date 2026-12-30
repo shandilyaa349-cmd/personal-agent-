@@ -72,6 +72,8 @@ class MainActivity : ComponentActivity() {
     @Volatile private var foreground = false
     @Volatile private var phoneFocus = false
     private var pairingEpoch by mutableIntStateOf(0)
+    private var reviewEpoch by mutableIntStateOf(0)
+    private var permissionStatus by mutableStateOf<String?>(null)
     private var qrData by mutableStateOf<String?>(null)
     private var qrStatus by mutableStateOf<String?>(null)
     private var qrRequested = false
@@ -107,9 +109,23 @@ class MainActivity : ComponentActivity() {
         voice = null
         previous?.close()
     }
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
-    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
-    private val roleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refresh++ }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) CommunicationTasks.setEnabled(this,false)
+        permissionStatus=PermissionGate.notificationNotice(granted)
+        refresh++
+    }
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // Permission results never start speech. The owner must explicitly tap again.
+        if (!granted) releaseVoice()
+        permissionStatus=PermissionGate.microphoneNotice(granted)
+        refresh++
+    }
+    private val roleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val granted=CallBridge.hasRole(this)
+        if (!granted && !CallBridge.routeAvailable(this)) CallBridge.setEnabled(this,false)
+        permissionStatus=PermissionGate.screeningNotice(granted)
+        refresh++
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -120,9 +136,17 @@ class MainActivity : ComponentActivity() {
             )) { Dashboard() }
         }
     }
-    override fun onResume() { super.onResume(); foreground = true; phoneFocus=hasWindowFocus(); refresh++ }
+    override fun onResume() {
+        super.onResume()
+        foreground=true;phoneFocus=hasWindowFocus()
+        NotificationBridge.reconcileSystemPermission(this)
+        if(!CallBridge.routeAvailable(this)) CallBridge.setEnabled(this,false)
+        if(CommunicationTasks.enabled(this) && !CommunicationTasks.notificationsAllowed(this)) CommunicationTasks.setEnabled(this,false)
+        refresh++
+    }
     override fun onPause() {
         foreground = false
+        reviewEpoch++
         releaseVoice()
         releasePhonePairing()
         super.onPause()
@@ -142,9 +166,12 @@ class MainActivity : ComponentActivity() {
         val memory by LocalMemory.dao(this).recent().collectAsStateWithLifecycle(initialValue = emptyList())
         val reminders by LocalMemory.dao(this).reminders().collectAsStateWithLifecycle(initialValue = emptyList())
         var enabled by remember(refresh) { mutableStateOf(NotificationBridge.isEnabled(this)) }
+        val listenerGranted=remember(refresh){NotificationBridge.systemGranted(this)}
+        val notificationDeliveryGranted=remember(refresh){androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()}
         var rememberMessages by remember(refresh) { mutableStateOf(LocalMemory.enabled(this)) }
         var callEnabled by remember(refresh) { mutableStateOf(CallBridge.isEnabled(this)) }
         var tasksEnabled by remember(refresh) { mutableStateOf(CommunicationTasks.enabled(this)) }
+        var summaryScheduling by remember { mutableStateOf(false) }
         var tab by remember { mutableIntStateOf(4) }
         val entries by LocalMemory.dao(this).entries().collectAsStateWithLifecycle(initialValue=emptyList())
         var command by remember { mutableStateOf("") }
@@ -198,12 +225,17 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(documentStatus) { documentStatus?.let { status=it; documentStatus=null } }
+        LaunchedEffect(permissionStatus) { permissionStatus?.let { status=it;permissionStatus=null } }
+        LaunchedEffect(reviewEpoch) {
+            // Backgrounding invalidates any open reply/device-action approval; a fresh review is required.
+            selected=null;draft="";confirmSend=false;deviceAction=null
+        }
         deviceAction?.let { action ->
             AlertDialog(onDismissRequest={deviceAction=null}, title={Text("Approve this action?")},
                 text={Text(DeviceActionRouter.describe(action))},
                 confirmButton={Button(onClick={
                     deviceAction=null
-                    if (stopped || agentPrefs.getBoolean("stopped",false)) status="Stopped; no action taken."
+                    if (!foreground || stopped || agentPrefs.getBoolean("stopped",false)) status="Inactive or stopped; no action taken."
                     else when(action) {
                         is DeviceAction.Document -> {
                             pendingDocument=action.text
@@ -256,7 +288,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { confirmSend = false }, title = { Text("Approve this reply?") },
                 text = { Text("To: ${target.title}\n\n$approvedText\n\nOnly the exact active notification reply action may be used.") },
                 confirmButton = { Button(onClick = {
-                    val result = NotificationBridge.sendApproved(this, target.id, approvedText)
+                    val result = if (foreground && !stopped) NotificationBridge.sendApproved(this, target.id, approvedText) else SendResult.STOPPED
                     status = when (result) {
                         SendResult.DISPATCHED -> "Reply action accepted by Android; delivery is not confirmed."
                         else -> "Reply not dispatched: ${result.name.lowercase().replace('_', ' ')}. Open WhatsApp to reply manually."
@@ -532,10 +564,19 @@ class MainActivity : ComponentActivity() {
                         item {
                             SettingCard("1 · Notification access", "Android's notification access is broad. This app filters to supported personal WhatsApp messages and permitted missed-call signals. Grant in system Settings, then explicitly enable monitoring.") {
                                 Button(onClick = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("Open notification settings") }
-                                Row(verticalAlignment = Alignment.CenterVertically) { Text("Monitor notifications", Modifier.weight(1f)); Switch(enabled, enabled = !stopped, onCheckedChange = { NotificationBridge.setEnabled(this@MainActivity, it); enabled = it }) }
+                                Text(if(listenerGranted) "System notification-listener access granted; monitoring is separate consent." else "System notification-listener access not granted. Monitoring stays off.")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Monitor notifications", Modifier.weight(1f))
+                                    Switch(enabled, enabled = !stopped && listenerGranted, onCheckedChange = {
+                                        enabled = NotificationBridge.setEnabled(this@MainActivity, it)
+                                        if(!CallBridge.routeAvailable(this@MainActivity)) { CallBridge.setEnabled(this@MainActivity,false); callEnabled=false }
+                                        status=if(enabled) "Notification monitoring enabled by owner." else "Notification monitoring off or unavailable."
+                                    })
+                                }
                                 OutlinedButton(onClick = {
                                     NotificationBridge.revokeAllConversations(this@MainActivity)
                                     enabled = false; selected = null; draft = ""; confirmSend = false
+                                    if(!CallBridge.routeAvailable(this@MainActivity)) { CallBridge.setEnabled(this@MainActivity,false); callEnabled=false }
                                     status = "All conversation permissions revoked. Retained encrypted records can be erased separately."
                                 }) { Text("Revoke all conversation permissions") }
                             }
@@ -549,13 +590,23 @@ class MainActivity : ComponentActivity() {
                         item {
                             SettingCard("3 · Call screening", "Requires user-chosen Android call-screening role. Does not replace the phone dialer. No calls are blocked.") {
                                 Button(enabled = !stopped, onClick = { CallBridge.roleRequest(this@MainActivity)?.let { roleRequest.launch(it) } ?: run { status = "Screening role unavailable or already held." } }) { Text("Request screening role") }
-                                Row(verticalAlignment = Alignment.CenterVertically) { Text("Observe supported calls", Modifier.weight(1f)); Switch(callEnabled, enabled = !stopped, onCheckedChange = { CallBridge.setEnabled(this@MainActivity, it); callEnabled = it }) }
+                                Text(if(CallBridge.routeAvailable(this@MainActivity)) "Supported route available; observation needs your consent." else "No permitted screening or notification route; call observation remains off.")
+                                Row(verticalAlignment = Alignment.CenterVertically) { Text("Observe supported calls", Modifier.weight(1f)); Switch(callEnabled, enabled = !stopped && CallBridge.routeAvailable(this@MainActivity), onCheckedChange = { callEnabled=CallBridge.setEnabled(this@MainActivity, it); status=if(callEnabled) "Call metadata observation enabled." else "Call observation off or unavailable." }) }
                             }
                         }
                         item {
                             SettingCard("4 · Daily reminders", "Approximately every 24 hours; Android may defer WorkManager while idle. Requires notification permission.") {
-                                if (Build.VERSION.SDK_INT >= 33) OutlinedButton(onClick = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Grant notification permission") }
-                                Button(onClick = { CommunicationTasks.scheduleSummary(this@MainActivity); tasksEnabled = true; status = "Daily review worker scheduled; local memory must be enabled for counts." }, enabled = rememberMessages && !stopped) { Text("Schedule daily review") }
+                                if (Build.VERSION.SDK_INT >= 33) OutlinedButton(enabled=!stopped, onClick = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Grant notification permission") }
+                                Text(if(notificationDeliveryGranted) "Notification delivery granted." else "Notifications are disabled; no review will be scheduled.")
+                                Button(onClick = {
+                                    summaryScheduling=true
+                                    scope.launch {
+                                        val accepted=runCatching { withContext(Dispatchers.IO) { CommunicationTasks.scheduleSummary(this@MainActivity) } }.isSuccess
+                                        summaryScheduling=false
+                                        tasksEnabled=CommunicationTasks.enabled(this@MainActivity)
+                                        status=if(accepted && tasksEnabled) "Daily review worker scheduled; actual OS delivery not yet confirmed." else "Daily review not scheduled; permission or enqueue failed."
+                                    }
+                                }, enabled = rememberMessages && !stopped && notificationDeliveryGranted && !summaryScheduling) { Text("Schedule daily review") }
                                 if (tasksEnabled) TextButton(onClick = { CommunicationTasks.setEnabled(this@MainActivity, false); tasksEnabled = false; status = "Scheduled reminders paused." }) { Text("Pause reminders") }
                             }
                         }

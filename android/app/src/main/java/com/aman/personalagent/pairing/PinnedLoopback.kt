@@ -58,7 +58,8 @@ internal class PhoneDenied(val code: Int): Exception("Desktop refused the read o
 
 internal object PinnedLoopback {
     enum class Route(val path: String) {
-        PAIR("/api/phone/pair"), CHALLENGE("/api/phone/challenge"), EXECUTE("/api/phone/execute")
+        PAIR("/api/phone/pair"), CHALLENGE("/api/phone/challenge"), EXECUTE("/api/phone/execute"),
+        SYNC_CHALLENGE("/api/phone/sync/challenge"), SYNC_EXECUTE("/api/phone/sync/execute")
     }
 
     fun post(route: Route, pin: String, body: JSONObject,
@@ -98,7 +99,8 @@ internal object PinnedLoopback {
                     checkpoint()
                     val count = source.read(buffer)
                     if (count < 0) break
-                    require(content.size() + count <= 128 * 1024)
+                    val maxResponse = if(route == Route.SYNC_EXECUTE) 512 * 1024 else 128 * 1024
+                    require(content.size() + count <= maxResponse)
                     content.write(buffer,0,count)
                 }
             }

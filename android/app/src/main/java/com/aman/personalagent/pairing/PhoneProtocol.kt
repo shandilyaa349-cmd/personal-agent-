@@ -3,6 +3,9 @@ package com.aman.personalagent.pairing
 import java.security.MessageDigest
 import java.util.Base64
 
+internal data class PhoneRead(val operation: String, val cursor: String?)
+internal data class PhoneSyncItem(val operation: String, val cursor: String, val changed: Boolean, val snapshot: String?)
+
 /** Protocol validation independent of Android/UI. No user-defined destinations or operations. */
 internal object PhoneProtocol {
     const val NAME = "personal-agent-phone/v1"
@@ -44,6 +47,41 @@ internal object PhoneProtocol {
         require(id(device) && id(challenge) && scope(operation) && this.nonce(nonce) && fingerprint(certificate) && expires > 0)
         return ("{\"certificate_sha256\":\"$certificate\",\"challenge_id\":\"$challenge\",\"device_id\":\"$device\",\"expires\":$expires," +
             "\"kind\":\"request\",\"nonce\":\"$nonce\",\"operation\":\"$operation\",\"protocol\":\"$NAME\"}").toByteArray(Charsets.US_ASCII)
+    }
+
+    fun reads(value: List<PhoneRead>): Boolean =
+        scopes(value.map { it.operation }) && value.all { it.cursor == null || fingerprint(it.cursor) }
+
+    fun syncBytes(device: String, challenge: String, reads: List<PhoneRead>, expires: Long, nonce: String, certificate: String): ByteArray {
+        require(id(device) && id(challenge) && this.reads(reads) && this.nonce(nonce) && fingerprint(certificate) && expires > 0)
+        val entries = reads.joinToString(",") {
+            val cursor = it.cursor?.let { value -> "\"$value\"" } ?: "null"
+            "{\"cursor\":$cursor,\"operation\":\"${it.operation}\"}"
+        }
+        return ("{\"certificate_sha256\":\"$certificate\",\"challenge_id\":\"$challenge\",\"device_id\":\"$device\",\"expires\":$expires," +
+            "\"kind\":\"sync\",\"nonce\":\"$nonce\",\"protocol\":\"$NAME\",\"reads\":[$entries]}").toByteArray(Charsets.US_ASCII)
+    }
+
+    fun verifySync(raw: ByteArray, device: String, challenge: String, reads: List<PhoneRead>,
+                   expires: Long, nonce: String, certificate: String, current: Long) {
+        require(validExpiry(expires,current,60) && raw.contentEquals(syncBytes(device,challenge,reads,expires,nonce,certificate)))
+    }
+
+    /** No cursor advancement or stale-content reuse unless the whole exact batch validates. */
+    fun mergeSync(reads: List<PhoneRead>, returned: List<PhoneSyncItem>, retained: Map<String,PhoneSyncItem>): Map<String,PhoneSyncItem> {
+        require(this.reads(reads) && returned.map { it.operation } == reads.map { it.operation })
+        return reads.zip(returned).associate { (read,item) ->
+            require(fingerprint(item.cursor))
+            if (item.changed) {
+                require(item.snapshot != null && read.cursor != item.cursor)
+                item.operation to item
+            } else {
+                val previous = requireNotNull(retained[item.operation])
+                require(read.cursor != null && item.cursor == read.cursor && previous.cursor == read.cursor &&
+                    previous.snapshot != null && item.snapshot == null)
+                item.operation to item.copy(snapshot=previous.snapshot)
+            }
+        }
     }
 
     fun verifyPair(raw: ByteArray, offerId: String, fingerprint: String, scopes: List<String>,

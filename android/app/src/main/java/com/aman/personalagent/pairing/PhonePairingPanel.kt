@@ -24,6 +24,8 @@ import java.util.concurrent.CancellationException
     var reviewed by remember { mutableStateOf<PhoneOffer?>(null) }
     var comparedPin by remember { mutableStateOf("") }
     var snapshot by remember { mutableStateOf<String?>(null) }
+    var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var synced by remember { mutableStateOf<Map<String,PhoneSyncItem>>(emptyMap()) }
     var status by remember { mutableStateOf("No desktop request made.") }
     var busy by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf<Job?>(null) }
@@ -48,7 +50,7 @@ import java.util.concurrent.CancellationException
     LaunchedEffect(stopped) {
         if (stopped) {
             running?.cancel();client.cancel()
-            reviewed=null;rawOffer="";comparedPin="";snapshot=null
+            reviewed=null;rawOffer="";comparedPin="";snapshot=null;selection=emptySet();synced=emptyMap()
             status="Stopped. No new reads; resume explicitly."
         }
     }
@@ -57,15 +59,19 @@ import java.util.concurrent.CancellationException
         busy=true
         running=scope.launch {
             try { block() }
-            catch (e: CancellationException) { status="Request cancelled.";throw e }
+            catch (e: CancellationException) { snapshot=null;synced=emptyMap();status="Request cancelled; transient snapshots cleared.";throw e }
             catch (e: PhoneDenied) {
+                snapshot=null;synced=emptyMap()
                 status=when(e.code) {
                     401,403 -> "Desktop denied the device proof or exact scope. Check the grant or re-enroll."
                     409,423 -> "Desktop or grant is stopped, unavailable, or already used."
+                    404 -> "Desktop does not support this request. Try an individually approved read only after reviewing the scope."
+                    413 -> "Selected sync exceeds the bounded response size. No partial result retained; select fewer scopes."
                     else -> "Desktop read/enrollment failed (HTTP ${e.code})."
                 }
             }
             catch (_: Exception) {
+                snapshot=null;synced=emptyMap()
                 status="Request not verified. Check the local USB bridge, expiry, TLS fingerprint and exact grant."
             } finally { busy=false }
         }
@@ -126,7 +132,7 @@ import java.util.concurrent.CancellationException
                 Text("Read-only. Each button requests a fresh signed challenge; results are not saved or acted on.")
                 existing.scopes.forEach { allowed ->
                     OutlinedButton(enabled=!stopped&&!busy,onClick={
-                        snapshot=null
+                        snapshot=null;synced=emptyMap()
                         action {
                             snapshot=withContext(Dispatchers.IO){client.snapshot(existing,allowed)}
                             status="Verified scoped snapshot. Read-only; no action executed."
@@ -134,13 +140,37 @@ import java.util.concurrent.CancellationException
                     }) { Text("Read $allowed") }
                 }
                 snapshot?.let { value -> SelectionContainer { Text(value) } }
-                TextButton(enabled=!busy,onClick={snapshot=null;client.cancel();status="Read cancelled; displayed snapshot cleared."}) { Text("Clear snapshot") }
+                Text("One-time sync: select specific previously granted scopes. Only a manual button press requests them; no automatic polling or background sync. A follow-up sync may return unchanged results without message data.")
+                existing.scopes.forEach { allowed ->
+                    androidx.compose.foundation.layout.Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(checked=allowed in selection,enabled=!stopped&&!busy,onCheckedChange={ check ->
+                            selection=if(check) selection+allowed else selection-allowed
+                            synced=synced.filterKeys { it in selection }
+                        })
+                        Text(allowed)
+                    }
+                }
+                Button(enabled=!stopped&&!busy&&selection.isNotEmpty(),onClick={
+                    val operations=selection.toList().sorted()
+                    val retained=synced.filterKeys { it in selection }
+                    snapshot=null
+                    action {
+                        val result=withContext(Dispatchers.IO){client.sync(existing,operations,retained)}
+                        synced=result
+                        status="Verified one-time sync: "+result.size+" scoped snapshots; "+result.values.count { it.changed }+" changed. No action executed."
+                    }
+                }) { Text("Sync selected scopes once") }
+                synced.values.forEach { result ->
+                    Text(result.operation+" • "+(if(result.changed) "changed" else "unchanged (in-memory prior result)"))
+                    result.snapshot?.let { value -> SelectionContainer { Text(value) } }
+                }
+                TextButton(enabled=!busy,onClick={snapshot=null;synced=emptyMap();selection=emptySet();client.cancel();status="Transient snapshots and cursors cleared."}) { Text("Clear snapshots and cursors") }
                 Text("For a rotated/expired TLS pin or a revoked grant, revoke this device first on the trusted desktop, then remove this phone identity and enroll again.")
             }
             if (publicKey != null) {
                 OutlinedButton(enabled=!busy,onClick={confirmForget=true}) { Text("Remove local pairing identity") }
             }
-            if (busy) TextButton(onClick={running?.cancel();client.cancel();reviewed=null;comparedPin="";snapshot=null;status="Cancellation requested."}) { Text("Cancel request") }
+            if (busy) TextButton(onClick={running?.cancel();client.cancel();reviewed=null;comparedPin="";snapshot=null;synced=emptyMap();selection=emptySet();status="Cancellation requested."}) { Text("Cancel request") }
         }
     }
     if (confirmForget) AlertDialog(
@@ -150,7 +180,7 @@ import java.util.concurrent.CancellationException
             confirmForget=false
             action {
                 withContext(Dispatchers.IO){client.forget()}
-                publicKey=null;grant=null;reviewed=null;rawOffer="";comparedPin="";snapshot=null
+                publicKey=null;grant=null;reviewed=null;rawOffer="";comparedPin="";snapshot=null;synced=emptyMap();selection=emptySet()
                 status="Local signing key and grant removed. Desktop revocation must be confirmed separately."
             }
         }) { Text("Remove identity") }},

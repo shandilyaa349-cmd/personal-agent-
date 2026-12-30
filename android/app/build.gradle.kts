@@ -12,8 +12,8 @@ android {
         applicationId = "com.aman.personalagent"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
         manifestPlaceholders["appLabel"] = "Personal Agent"
         manifestPlaceholders["screeningLabel"] = "Personal call screening"
         manifestPlaceholders["listenerLabel"] = "Permitted WhatsApp notifications"
@@ -28,11 +28,11 @@ android {
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     buildTypes {
         debug {
-            applicationIdSuffix = ".candidate"
+            applicationIdSuffix = ".candidate.v08"
             versionNameSuffix = "-candidate"
-            manifestPlaceholders["appLabel"] = "Personal Agent Candidate"
-            manifestPlaceholders["screeningLabel"] = "Candidate call screening"
-            manifestPlaceholders["listenerLabel"] = "Candidate permitted WhatsApp notifications"
+            manifestPlaceholders["appLabel"] = "Personal Agent Candidate v0.8"
+            manifestPlaceholders["screeningLabel"] = "Candidate v0.8 call screening"
+            manifestPlaceholders["listenerLabel"] = "Candidate v0.8 permitted WhatsApp notifications"
         }
         release { isMinifyEnabled = false }
     }

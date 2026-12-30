@@ -40,6 +40,10 @@ def _png(width, height, bgra):
             + chunk(b"IDAT", zlib.compress(b"".join(rows),6)) + chunk(b"IEND", b""))
 
 
+class NoChange(OSError):
+    """Known bounded action had no verified state change; no success receipt."""
+
+
 class NativeComputerWindow(NativeOwnedWindow):
     def __init__(self, ident, on_takeover, on_close):
         super().__init__(ident, on_takeover, on_close)
@@ -192,6 +196,8 @@ class NativeComputerWindow(NativeOwnedWindow):
             self.u.SendMessageW(self._control("checkbox"),BM_CLICK,0,0)
         elif action=="scroll":
             self.u.SendMessageW(self._control("editor"),EM_LINESCROLL,0,value)
+        elif action=="navigate" and value in ("top","bottom"):
+            self.u.SendMessageW(self._control("editor"),EM_LINESCROLL,0,-40 if value=="top" else 40)
         else:
             raise OSError("Action outside fixture scope.")
         self.u.UpdateWindow(self.parent)
@@ -201,7 +207,10 @@ class NativeComputerWindow(NativeOwnedWindow):
         elif action=="click":
             verified=after["checked"]!=before["checked"]
         else:
-            verified=(after["first_visible_line"]-before["first_visible_line"])*value>0
+            step=value if action=="scroll" else (-40 if value=="top" else 40)
+            verified=(after["first_visible_line"]-before["first_visible_line"])*step>0
+        if not verified and action in ("scroll","navigate") and before==after:
+            raise NoChange("Fixture already at requested scroll boundary.")
         if not verified:
             raise OSError("Native action readback did not verify a change.")
         return after

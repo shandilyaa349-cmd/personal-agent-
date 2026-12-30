@@ -9,6 +9,11 @@ import platform
 import shutil
 import stat
 import time
+import threading
+
+_STARTED_MONOTONIC = time.monotonic()
+_SAMPLE_LOCK = threading.Lock()
+_PREVIOUS_CPU = None
 
 MAX_SCAN_ENTRIES = 5_000
 SCAN_SECONDS = 0.5
@@ -103,6 +108,65 @@ def measure_workspace(root: Path, *, clock=time.monotonic, limit=MAX_SCAN_ENTRIE
             "scope": "app-owned data directory; metadata only; links and hardlinks excluded"}
 
 
+
+def process_usage():
+    """Current backend process only; not host total or child/model RSS."""
+    global _PREVIOUS_CPU
+    now=time.monotonic()
+    cpu=time.process_time()
+    with _SAMPLE_LOCK:
+        previous=_PREVIOUS_CPU
+        _PREVIOUS_CPU=(now,cpu)
+    cpu_percent=None
+    if previous and now-previous[0]>=.05:
+        cpu_percent=round(max(0.0,(cpu-previous[1])/(now-previous[0])*100),2)
+    current=peak=None
+    source="unavailable"
+    try:
+        if os.name=="nt":
+            class Counters(ctypes.Structure):
+                _fields_=[("cb",ctypes.c_ulong),("PageFaultCount",ctypes.c_ulong)]+[
+                    (n,ctypes.c_size_t) for n in ("PeakWorkingSetSize","WorkingSetSize","QuotaPeakPagedPoolUsage","QuotaPagedPoolUsage","QuotaPeakNonPagedPoolUsage","QuotaNonPagedPoolUsage","PagefileUsage","PeakPagefileUsage")]
+            kernel=ctypes.windll.kernel32
+            kernel.GetCurrentProcess.restype=ctypes.c_void_p
+            psapi=ctypes.windll.psapi
+            psapi.GetProcessMemoryInfo.argtypes=[ctypes.c_void_p,ctypes.POINTER(Counters),ctypes.c_ulong]
+            value=Counters();value.cb=ctypes.sizeof(value)
+            if psapi.GetProcessMemoryInfo(kernel.GetCurrentProcess(),ctypes.byref(value),value.cb):
+                current=int(value.WorkingSetSize);peak=int(value.PeakWorkingSetSize)
+                source="Windows process working set"
+        else:
+            import resource
+            peak=int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+            if platform.system()!="Darwin":peak*=1024
+            if platform.system()=="Linux":
+                current=int(Path("/proc/self/statm").read_text().split()[1])*os.sysconf("SC_PAGE_SIZE")
+            source="OS self-process resident memory"
+    except (OSError,AttributeError,ValueError,IndexError,ImportError):
+        pass
+    return {"current_rss_bytes":current,"peak_rss_bytes":peak,"memory_source":source,
+            "cpu_seconds":round(cpu,4),"cpu_percent_interval_one_core":cpu_percent,
+            "uptime_seconds":round(now-_STARTED_MONOTONIC,3),
+            "scope":"backend process only; does not include local model server, browser children or whole host"}
+
+
+def model_cache(root):
+    """Measure only the known app-managed local model cache; no external paths."""
+    base=root/"models"
+    model=base/"qwen2.5-0.5b-instruct-q4_k_m.gguf"
+    try:
+        if not base.exists():return {"known_model_bytes":0,"status":"not in this app-managed cache"}
+        d=base.lstat()
+        if _is_link(d) or not stat.S_ISDIR(d.st_mode) or base.resolve()!=base:
+            return {"known_model_bytes":None,"status":"unsafe cache path refused"}
+        if not model.exists():return {"known_model_bytes":0,"status":"not in this app-managed cache"}
+        m=model.lstat()
+        if _is_link(m) or not stat.S_ISREG(m.st_mode) or m.st_nlink!=1 or model.resolve()!=model:
+            return {"known_model_bytes":None,"status":"unsafe model path refused"}
+        return {"known_model_bytes":m.st_size,"status":"metadata only; integrity checked separately by launcher"}
+    except OSError:
+        return {"known_model_bytes":None,"status":"unavailable"}
+
 def collect_resources(root: Path):
     root = root.resolve()
     try:
@@ -118,9 +182,11 @@ def collect_resources(root: Path):
         "memory": system_memory(),
         "workspace_volume": disk_data,
         "workspace": measure_workspace(root),
+        "process": process_usage(),
+        "model_cache": model_cache(root),
         "enforced_quota": None,
         "configured_limits": {"local_model_stream_max_tokens": 128, "stream_output_chars": 2000,
                               "stream_timeout_seconds": 45, "research_response_bytes": 262144},
         "note": "OS-visible resources and mounted volume capacity are not guaranteed per-agent quotas. "
-                "Configured limits are application boundaries, not VM or GPU allocations. No files were read."
+                "Configured limits are application boundaries, not VM or GPU allocations. No user file contents were read."
     }

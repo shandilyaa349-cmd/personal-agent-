@@ -1,0 +1,2 @@
+# Initial actual regression failure
+251 run, 240 pass, 10 skips, 1 failure: dedicated scratch app launch 503. Root cause isolated child imported FastAPI via desktop_editor and engine even though child environment deliberately strips PYTHONPATH. Extracted unchanged text policy to stdlib-only module; added isolated -I import regression. Retest 7/7 actual native/fixture checks passed. Full rerun underway.

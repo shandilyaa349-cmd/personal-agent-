@@ -35,15 +35,7 @@ def private_file(path: Path, contents: bytes) -> bytes:
         os.chmod(path, 0o600)
     return path.read_bytes()
 
-SECRET = re.compile(r"(?iu)\b(?:otp|password|passcode|cvv|cvc|private key|api[ _-]?key|bank account|card number|seed phrase|verification code|upi pin|credentials)\b|ओटीपी|पासवर्ड|पिन|\b(?:\d[ -]?){9,}\b")
-
-def safe_text(text: str, *, allow_id: bool=False) -> str:
-    text = text.strip()
-    if any(0xD800 <= ord(ch) <= 0xDFFF or (ord(ch)<32 and ch not in "\n\r\t") or ord(ch)==127 for ch in text):
-        raise ValueError("Invalid text characters")
-    if not text or len(text) > 2000 or (not allow_id and SECRET.search(text)) or (not allow_id and re.search(r"(?<!\d)(?:\d[ -]?){4,}(?!\d)", text)):
-        raise ValueError("Empty, oversized or potentially sensitive text; do not store credentials.")
-    return text
+from .text_policy import SECRET, safe_text
 
 COMPOUND_SEPARATOR=re.compile(r"(?i)(?:[,;]\s*(?:then|phir)\b|\band\s+then\b|\bphir\b)")
 def normalize_command(text: str) -> str:
@@ -56,7 +48,7 @@ def commands_from_text(text: str) -> list[str]:
     s=text.strip()
     if s.lower().startswith("workflow:"):
         return [normalize_command(v) for v in s[9:].split(";")]
-    if re.match(r"(?i)^(document|email draft|workspace create|workspace read|mail read|research sources)\s*:",s):
+    if re.match(r"(?i)^(document|email draft|pdf|spreadsheet|xlsx|presentation|pptx|workspace create|workspace read|mail read|research sources)\s*:",s):
         return [s]
     parts=COMPOUND_SEPARATOR.split(s)
     return [normalize_command(v) for v in parts]
@@ -84,9 +76,15 @@ def plan(text: str) -> tuple[str, str, str | None]:
     m = re.fullmatch(r"(?i)delete memory ([a-f0-9]{32})", s)
     if m:
         return "delete_memory", m.group(1).lower(), None
-    m = re.fullmatch(r"(?is)(document|email draft)\s*:\s*([^\n]{1,160})\n(.+)",s)
+    m = re.fullmatch(r"(?is)(document|email draft|pdf|spreadsheet|xlsx|presentation|pptx)\s*:\s*([^\n]{1,160})\n(.+)",s)
     if m:
-        return m.group(1).lower().replace(" ","_"), json.dumps({"title":safe_text(m.group(2)),"body":safe_text(m.group(3))}),None
+        kind=m.group(1).lower().replace(" ","_")
+        kind={"xlsx":"spreadsheet","pptx":"presentation"}.get(kind,kind)
+        title,body=safe_text(m.group(2)),safe_text(m.group(3))
+        if kind in ("pdf","spreadsheet","presentation"):
+            from .office_formats import validate_input
+            validate_input(kind,title,body)
+        return kind, json.dumps({"title":title,"body":body}),None
     m = re.fullmatch(r"(?i)research\s*:\s*(https?://\S{1,1500})",s)
     if m:
         from .research import validate_public_url
@@ -125,9 +123,9 @@ def plan(text: str) -> tuple[str, str, str | None]:
         target=dt.datetime.now(UTC).replace(hour=hour,minute=minute,second=0,microsecond=0)
         if target<=dt.datetime.now(UTC): target+=dt.timedelta(days=1)
         return "daily_briefing",f"{hour:02}:{minute:02}",target.isoformat(timespec="seconds")
-    raise ValueError("Unsupported command. Use remember, list memories, note, reminder, delete memory ID, document, email draft, research, open app, workspace list/read/create, mail inbox/read, research sources, or daily briefing at HH:MM UTC.")
+    raise ValueError("Unsupported command. Use remember, list memories, note, reminder, delete memory ID, document, pdf, spreadsheet, presentation, email draft, research, open app, workspace list/read/create, mail inbox/read, research sources, or daily briefing at HH:MM UTC.")
 
-APPROVAL_KINDS={"delete_memory","desktop_action","research","research_multiple","workspace_list","workspace_read","workspace_create","mail_inbox","mail_read"}
+APPROVAL_KINDS={"pdf","spreadsheet","presentation","delete_memory","desktop_action","research","research_multiple","workspace_list","workspace_read","workspace_create","mail_inbox","mail_read"}
 EXTERNAL_KINDS={"desktop_action","research","research_multiple"}
 RECURRING_KINDS={"list_memory","workspace_list","workspace_read","note","document","email_draft"}
 MAX_GOAL_RUNS=31
@@ -244,6 +242,9 @@ class Engine:
         if kind=="workspace_list": return "App-owned registered workspace files"
         if kind=="workspace_read": return "workspace/"+payload
         if kind=="workspace_create": return "workspace/"+json.loads(payload)["path"]+" (create only; no overwrite)"
+        if kind in ("pdf","spreadsheet","presentation"):
+            extension={"pdf":"PDF","spreadsheet":"XLSX","presentation":"PPTX"}[kind]
+            return "Create private local "+extension+" artifact: "+json.loads(payload)["title"]+" (no overwrite or external action)"
         if kind=="desktop_action":
             return {"open_notepad":"Windows Notepad","open_calculator":"Windows Calculator","open_workspace":"Private generated artifacts folder","open_paint":"Windows Paint","open_charmap":"Windows Character Map","open_files":"Private text workspace folder"}[payload]
         return None
@@ -531,7 +532,9 @@ class Engine:
                     tmp.unlink(missing_ok=True)
                 if path.read_bytes()!=data: raise RuntimeError("Note verification failed")
             result="Note written: notes/"+path.name
-        elif kind in ("document","email_draft"):
+        elif kind in ("document","email_draft","pdf","spreadsheet","presentation"):
+            if kind in ("pdf","spreadsheet","presentation") and r["status"]!="approved":
+                raise RuntimeError("Approval required")
             from . import artifacts
             content=json.loads(payload)
             info=artifacts.create_artifact(self.root,task_id,kind,content["title"],content["body"])

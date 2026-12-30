@@ -43,3 +43,12 @@ Real Windows combined regression 227 run, 218 pass, 9 platform skip, no failures
 
 ## Hosted verification and separate native package
 [Full hosted CI](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52781637754) on d095bb0a5e864d2e8fcd34affba86e1a35a460bf succeeded in all five jobs including new browser workbench and Android unit/lint/build. Native packaged Windows acceptance PASS (fresh synthetic root, bundled runtime, local dashboard/auth, actual approved DOCX verified, STOP/resume). Debug APK independently matched actual hosted checksum/signature report, but no Android hardware acceptance; no full cross-device chain or authenticated account test.
+
+## v0.8
+v0.8 actual independent Windows HTTP autonomous dependent chain restart (exact note once), actual dedicated application process/navigation/export/STOP, real TLS delta sync, actual Chrome owned tabs/exact form/download and approved IANA public HTTPS, actual new generated Office file bytes independently reopened. These are bounded slices; complete cross-device physical, authenticated external account and unconstrained autonomous chain remain partial. Integrated candidate E2E and hosted CI pending in this record.
+
+## Actual isolated local model evidence
+Actual isolated Qwen 2.5 0.5B Q4_K_M llama.cpp model proposal on loopback 18082 produced two typed dependent steps; no action before approved exact plan, both verified completed once. Measured startup 3.078s, plan 3.344s, reviewed execution 0.797s. Note 43 bytes digest verified; checklist returned Read/Review rather than requested Review/Water: structural execution PASS, semantic adherence partial, not general intelligence. Separate process stopped; existing stable 8081 remained listening. See qa-evidence/v08-model-acceptance.json.
+
+## Corrective acceptance evidence
+Actual 7 dashboard workflows passed on Windows across integrated retests, plus dedicated app UI. Actual local-model reviewed plan/execute loop passed structural scope, synthetic client TLS batch passed, Office documents reopened separately. Physical Android/user-authenticated external account and full open-ended autonomous tool chain still unverified.

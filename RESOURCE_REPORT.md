@@ -62,3 +62,6 @@ Sample UTC 2026-12-30T15:31:43.435815+00:00. Actual owner-authenticated API aggr
   "note": "OS-visible resources and mounted volume capacity are not guaranteed per-agent quotas. Configured limits are application boundaries, not VM or GPU allocations. No files were read."
 }
 ```
+
+## v0.8
+v0.8 actual owner-only backend RSS/peak, CPU interval, process uptime, model-cache metadata and specialist/typed-run aggregate counters. Actual focused resource tests passed except OS symlink guard. Full native package measurements pending. See PERFORMANCE_REPORT.md.
