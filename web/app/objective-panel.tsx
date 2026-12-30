@@ -3,13 +3,14 @@ import {useEffect,useRef,useState} from "react";
 import type {RequestFn} from "./workbench";
 
 type Step={id:string;role:string;args:unknown;depends_on:string[];state:string;attempts:number;result:unknown};
-type Objective={id:string;project_id:string|null;source:string;plan_hash:string;state:string;status:string;created_at:string;updated_at:string;title:string;prompt:string;steps:Step[];progress:{completed:number;total:number;failed:number}};
+type Objective={id:string;project_id:string|null;source:string;plan_hash:string;state:string;status:string;created_at:string;updated_at:string;title:string;prompt:string|null;steps:Step[];progress:{completed:number;total:number;failed:number}};
 type Project={id:string;title:string};
 const message=(error:unknown)=>error instanceof Error?error.message:"Objective request failed.";
 const post=(payload:unknown)=>({method:"POST",body:JSON.stringify(payload)});
 const terminal=new Set(["completed","failed","cancelled"]);
-export function ObjectivePanel({token,request,stopped}:{token:string;request:RequestFn;stopped:boolean}){
+export function ObjectivePanel({token,request,stopped,selectedObjectiveId}:{token:string;request:RequestFn;stopped:boolean;selectedObjectiveId?:string|null}){
  const [objectives,setObjectives]=useState<Objective[]>([]),[projects,setProjects]=useState<Project[]>([]),[project,setProject]=useState(""),[prompt,setPrompt]=useState(""),[title,setTitle]=useState(""),[selected,setSelected]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState(""),[confirm,setConfirm]=useState(false);
+ useEffect(()=>{if(selectedObjectiveId){setSelected(selectedObjectiveId);setConfirm(false)}},[selectedObjectiveId]);
  const active=useRef(true),idempotency=useRef("");
  const refresh=async()=>{const data=await request<{objectives:Objective[]}>("/api/objectives",token);if(active.current)setObjectives(data.objectives)};
  useEffect(()=>{active.current=true;let live=true;
@@ -26,8 +27,8 @@ export function ObjectivePanel({token,request,stopped}:{token:string;request:Req
   <p>Preview a bounded plan, review the exact actions, then let the local worker run. Closing this panel does not cancel a queued task. The worker requires the local service to remain available; unsupported requests cannot secretly gain tool permissions.</p>
   <form className="profile-form" onSubmit={event=>{event.preventDefault();void preview()}}>
    <label htmlFor="objective-project">Project scope</label><select id="objective-project" value={project} onChange={e=>{setProject(e.target.value);idempotency.current=""}} disabled={busy||stopped}><option value="">General local workspace</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>
-   <label htmlFor="objective-title">Objective title (optional)</label><input id="objective-title" maxLength={160} value={title} onChange={e=>{setTitle(e.target.value);idempotency.current=""}} disabled={busy||stopped}/>
-   <label htmlFor="objective-prompt">What should the agent do?</label><textarea id="objective-prompt" value={prompt} maxLength={4000} onChange={e=>{setPrompt(e.target.value);idempotency.current=""}} rows={4} disabled={busy||stopped} placeholder="Describe the requested local workflow"/>
+   <label htmlFor="objective-title">Objective title (optional)</label><input id="objective-title" maxLength={120} value={title} onChange={e=>{setTitle(e.target.value);idempotency.current=""}} disabled={busy||stopped}/>
+   <label htmlFor="objective-prompt">What should the agent do?</label><textarea id="objective-prompt" value={prompt} maxLength={1500} onChange={e=>{setPrompt(e.target.value);idempotency.current=""}} rows={4} disabled={busy||stopped} placeholder="Describe the requested local workflow"/>
    <button type="button" className="btn secondary" disabled={busy||stopped} onClick={()=>{setPrompt("workflow: note: Prepare report; checklist: Review|Check evidence");idempotency.current=""}}>Use bounded local workflow example</button>
    <button className="btn primary" disabled={busy||stopped||!prompt.trim()}>Preview objective plan</button>
   </form>
