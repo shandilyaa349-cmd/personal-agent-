@@ -1,0 +1,214 @@
+test_auth (test_agent.AgentTests.test_auth) ... ok
+test_delete_confirmation (test_agent.AgentTests.test_delete_confirmation) ... ok
+test_deletion_requires_approval (test_agent.AgentTests.test_deletion_requires_approval) ... ok
+test_idempotent (test_agent.AgentTests.test_idempotent) ... ok
+test_model_endpoint_is_opt_in_and_non_executing (test_agent.AgentTests.test_model_endpoint_is_opt_in_and_non_executing) ... ok
+test_note_memory_and_restart (test_agent.AgentTests.test_note_memory_and_restart) ... ok
+test_real_lifespan_scheduler (test_agent.AgentTests.test_real_lifespan_scheduler) ... ok
+test_reject_unknown_and_sensitive (test_agent.AgentTests.test_reject_unknown_and_sensitive) ... ok
+test_reminder_recovers_after_restart (test_agent.AgentTests.test_reminder_recovers_after_restart) ... ok
+test_search_cancel (test_agent.AgentTests.test_search_cancel) ... ok
+test_stop_reminder_and_resume (test_agent.AgentTests.test_stop_reminder_and_resume) ... ok
+test_document_real_ooxml (test_artifacts.ArtifactTests.test_document_real_ooxml) ... ok
+test_email_real_mime_draft (test_artifacts.ArtifactTests.test_email_real_mime_draft) ... ok
+test_idempotency_and_no_overwrite_for_both (test_artifacts.ArtifactTests.test_idempotency_and_no_overwrite_for_both) ... ok
+test_reject_nonregular_file_without_blocking (test_artifacts.ArtifactTests.test_reject_nonregular_file_without_blocking) ... skipped 'FIFO unsupported'
+test_reject_symlink_target_and_parent (test_artifacts.ArtifactTests.test_reject_symlink_target_and_parent) ... skipped 'symlinks are unavailable'
+test_reject_validation (test_artifacts.ArtifactTests.test_reject_validation) ... ok
+test_actual_render_fill_and_approved_submit (test_browser_lab.BrowserLabTests.test_actual_render_fill_and_approved_submit) ... ok
+test_approval_challenge_is_exact_one_time_and_expiring (test_browser_lab.BrowserLabTests.test_approval_challenge_is_exact_one_time_and_expiring) ... ok
+test_browser_api_denies_wrong_approval_url_and_stop (test_browser_lab.BrowserLabTests.test_browser_api_denies_wrong_approval_url_and_stop) ... ok
+test_denied_approval_does_not_import_optional_browser (test_browser_lab.BrowserLabTests.test_denied_approval_does_not_import_optional_browser) ... ok
+test_fixture_server_rejects_unauthenticated_access (test_browser_lab.BrowserLabTests.test_fixture_server_rejects_unauthenticated_access) ... ok
+test_fixture_server_requires_approval_and_honors_stop (test_browser_lab.BrowserLabTests.test_fixture_server_requires_approval_and_honors_stop) ... ok
+test_fixture_server_returns_one_real_synthetic_receipt (test_browser_lab.BrowserLabTests.test_fixture_server_returns_one_real_synthetic_receipt) ... ok
+test_status_fails_closed_when_browser_unavailable (test_browser_lab.BrowserLabTests.test_status_fails_closed_when_browser_unavailable) ... ok
+test_ambiguous_and_nonpublic_syntax_denied (test_browser_navigation.ScopedNavigationTests.test_ambiguous_and_nonpublic_syntax_denied) ... ok
+test_expired_token_and_stop (test_browser_navigation.ScopedNavigationTests.test_expired_token_and_stop) ... ok
+test_inert_single_document_and_redirect_download_rejection (test_browser_navigation.ScopedNavigationTests.test_inert_single_document_and_redirect_download_rejection) ... ok
+test_mixed_public_private_dns_aborts_before_connect (test_browser_navigation.ScopedNavigationTests.test_mixed_public_private_dns_aborts_before_connect) ... ok
+test_no_network_before_approval_and_exact_scope (test_browser_navigation.ScopedNavigationTests.test_no_network_before_approval_and_exact_scope) ... ok
+test_actual_fixture_render_owner_lease_redirect_and_stop (test_browser_session.RenderedSessionTests.test_actual_fixture_render_owner_lease_redirect_and_stop) ... ok
+test_explicit_close_lifecycle (test_browser_session.RenderedSessionTests.test_explicit_close_lifecycle) ... ok
+test_missing_browser_and_extra_field_rejected (test_browser_session.SessionPolicyTests.test_missing_browser_and_extra_field_rejected) ... ok
+test_proxy_denies_any_forwarding (test_browser_session.SessionPolicyTests.test_proxy_denies_any_forwarding) ... ok
+test_registry_truthful (test_capability_registry.RegistryTests.test_registry_truthful) ... ok
+test_skills_all_valid_and_not_executed (test_capability_registry.RegistryTests.test_skills_all_valid_and_not_executed) ... ok
+test_title_cannot_control_output_path (test_capability_registry.RegistryTests.test_title_cannot_control_output_path) ... ok
+test_unknown_skill (test_capability_registry.RegistryTests.test_unknown_skill) ... ok
+test_unsafe_input_rejected (test_capability_registry.RegistryTests.test_unsafe_input_rejected) ... ok
+test_auth_and_no_cache_through_actual_app (test_connector_access.ActualAppConnectorBoundaryTests.test_auth_and_no_cache_through_actual_app) ... ok
+test_exact_owner_approval_and_replay (test_connector_access.ConnectorAccessTests.test_exact_owner_approval_and_replay) ... ok
+test_no_credentials_in_metadata_or_http_schema (test_connector_access.ConnectorAccessTests.test_no_credentials_in_metadata_or_http_schema) ... ok
+test_stop_and_revocation (test_connector_access.ConnectorAccessTests.test_stop_and_revocation) ... ok
+test_wrong_repository_and_expiration (test_connector_access.ConnectorAccessTests.test_wrong_repository_and_expiration) ... ok
+test_encrypted_storage_redacted_metadata_restart_and_revoke (test_credential_vault.VaultTests.test_encrypted_storage_redacted_metadata_restart_and_revoke) ... ok
+test_exact_approval_scope_account_and_replay (test_credential_vault.VaultTests.test_exact_approval_scope_account_and_replay) ... ok
+test_expiry_and_scope_metadata_tampering (test_credential_vault.VaultTests.test_expiry_and_scope_metadata_tampering) ... ok
+test_production_non_windows_fails_closed (test_credential_vault.VaultTests.test_production_non_windows_fails_closed) ... skipped 'Unsupported-platform test'
+test_real_windows_dpapi_roundtrip_and_reopen (test_credential_vault.VaultTests.test_real_windows_dpapi_roundtrip_and_reopen) ... ok
+test_concurrent_window_denied (test_desktop_editor.EditorRoutes.test_concurrent_window_denied) ... ok
+test_exact_scope_and_one_use (test_desktop_editor.EditorRoutes.test_exact_scope_and_one_use) ... ok
+test_expiry_and_close (test_desktop_editor.EditorRoutes.test_expiry_and_close) ... ok
+test_native_manual_takeover_revokes_input (test_desktop_editor.EditorRoutes.test_native_manual_takeover_revokes_input) ... ok
+test_required_auth_and_no_unknown_fields (test_desktop_editor.EditorRoutes.test_required_auth_and_no_unknown_fields) ... ok
+test_stop_closes_and_revokes_approval_after_resume (test_desktop_editor.EditorRoutes.test_stop_closes_and_revokes_approval_after_resume) ... ok
+test_atomic_one_use_and_bounded_outstanding_challenges (test_device_pairing.PairingTests.test_atomic_one_use_and_bounded_outstanding_challenges) ... ok
+test_cross_device_challenge_and_stop (test_device_pairing.PairingTests.test_cross_device_challenge_and_stop) ... ok
+test_expired_cancelled_and_revoked_proofs (test_device_pairing.PairingTests.test_expired_cancelled_and_revoked_proofs) ... ok
+test_key_bound_enrollment_and_request_replay_denied (test_device_pairing.PairingTests.test_key_bound_enrollment_and_request_replay_denied) ... ok
+test_real_loopback_http_transport (test_device_pairing.PairingTests.test_real_loopback_http_transport) ... ok
+test_requires_owner_and_same_loopback_origin (test_device_pairing.PairingTests.test_requires_owner_and_same_loopback_origin) ... ok
+test_restart_persists_grants_but_invalidates_pending (test_device_pairing.PairingTests.test_restart_persists_grants_but_invalidates_pending) ... ok
+test_scope_and_session_boundary (test_device_pairing.PairingTests.test_scope_and_session_boundary) ... ok
+test_exact_grant_read_only_and_revocation (test_github_readonly.GitHubReadonlyTests.test_exact_grant_read_only_and_revocation) ... ok
+test_path_and_unknown_grant_rejected_before_request (test_github_readonly.GitHubReadonlyTests.test_path_and_unknown_grant_rejected_before_request) ... ok
+test_public_mode_never_sends_authorization_and_rejects_private (test_github_readonly.GitHubReadonlyTests.test_public_mode_never_sends_authorization_and_rejects_private) ... ok
+test_redirect_and_nonmatching_resource_denied (test_github_readonly.GitHubReadonlyTests.test_redirect_and_nonmatching_resource_denied) ... ok
+test_config (test_llama.LlamaTests.test_config) ... ok
+test_key_required_and_bounded (test_llama.LlamaTests.test_key_required_and_bounded) ... ok
+test_mock_transport (test_llama.LlamaTests.test_mock_transport) ... ok
+test_no_redirect_followed (test_llama.LlamaTests.test_no_redirect_followed) ... ok
+test_provider_selection_and_no_action (test_llama.LlamaTests.test_provider_selection_and_no_action) ... ok
+test_reject_bad_response_and_tools (test_llama.LlamaTests.test_reject_bad_response_and_tools) ... ok
+test_schema_planning_mode_only (test_llama.LlamaTests.test_schema_planning_mode_only) ... ok
+test_actual_read_and_header (test_local_mail.LocalInboxTests.test_actual_read_and_header) ... ok
+test_hardlink_rejected (test_local_mail.LocalInboxTests.test_hardlink_rejected) ... ok
+test_html_attachment_never_opened (test_local_mail.LocalInboxTests.test_html_attachment_never_opened) ... ok
+test_limit (test_local_mail.LocalInboxTests.test_limit) ... ok
+test_list_uses_direct_lstat_not_direntry_stat (test_local_mail.LocalInboxTests.test_list_uses_direct_lstat_not_direntry_stat) ... ok
+test_missing_folder_auto_create (test_local_mail.LocalInboxTests.test_missing_folder_auto_create) ... ok
+test_name_rejections (test_local_mail.LocalInboxTests.test_name_rejections) ... ok
+test_oversized_and_nonregular (test_local_mail.LocalInboxTests.test_oversized_and_nonregular) ... ok
+test_sensitive_redaction (test_local_mail.LocalInboxTests.test_sensitive_redaction) ... ok
+test_symlink_and_root_symlink (test_local_mail.LocalInboxTests.test_symlink_and_root_symlink) ... skipped 'Symlink creation may require Windows developer mode'
+test_active_runtime_and_unknown_directory_refused (test_maintenance.MaintenanceTests.test_active_runtime_and_unknown_directory_refused) ... ok
+test_actual_server_termination_reset_and_restart (test_maintenance.MaintenanceTests.test_actual_server_termination_reset_and_restart) ... ok
+test_exact_reset_replay_and_fresh_stopped_runtime (test_maintenance.MaintenanceTests.test_exact_reset_replay_and_fresh_stopped_runtime) ... ok
+test_export_verified_registered_text_excludes_credentials (test_maintenance.MaintenanceTests.test_export_verified_registered_text_excludes_credentials) ... ok
+test_hardlink_reset_and_tampered_export_refused (test_maintenance.MaintenanceTests.test_hardlink_reset_and_tampered_export_refused) ... ok
+test_interrupted_reset_blocks_runtime_and_exact_recovery (test_maintenance.MaintenanceTests.test_interrupted_reset_blocks_runtime_and_exact_recovery) ... ok
+test_recorded_in_flight_work_refuses_and_preserves_data (test_maintenance.MaintenanceTests.test_recorded_in_flight_work_refuses_and_preserves_data) ... ok
+test_reset_expiry_and_ordinary_root_refused (test_maintenance.MaintenanceTests.test_reset_expiry_and_ordinary_root_refused) ... ok
+test_specialist_persisted_running_lease_refused (test_maintenance.MaintenanceTests.test_specialist_persisted_running_lease_refused) ... ok
+test_failed_cleanup_stays_stopped_until_retry (test_master_control.MasterStopTests.test_failed_cleanup_stays_stopped_until_retry) ... ok
+test_resume_waits_for_pending_stop_cleanup (test_master_control.MasterStopTests.test_resume_waits_for_pending_stop_cleanup) ... ok
+test_actual_stdio_discover_and_approved_call (test_mcp_local.LocalMCPTests.test_actual_stdio_discover_and_approved_call) ... ok
+test_cancelled_stdio_child_is_reaped (test_mcp_local.LocalMCPTests.test_cancelled_stdio_child_is_reaped) ... ok
+test_exact_approval_auth_scope_and_schema (test_mcp_local.LocalMCPTests.test_exact_approval_auth_scope_and_schema) ... ok
+test_real_fixed_child_no_ambient_secrets_stop_and_schema_change (test_mcp_local.LocalMCPTests.test_real_fixed_child_no_ambient_secrets_stop_and_schema_change) ... ok
+test_reviewed_skill_immutable_version_preview_and_restart (test_mcp_local.LocalMCPTests.test_reviewed_skill_immutable_version_preview_and_restart) ... ok
+test_skill_rejects_code_wrong_approval_and_extra_steps (test_mcp_local.LocalMCPTests.test_skill_rejects_code_wrong_approval_and_extra_steps) ... ok
+test_stdio_separate_server_protocol_denies_pre_init_and_invalid_tool (test_mcp_local.LocalMCPTests.test_stdio_separate_server_protocol_denies_pre_init_and_invalid_tool) ... ok
+test_stop_restart_and_expiry_invalidates_approval (test_mcp_local.LocalMCPTests.test_stop_restart_and_expiry_invalidates_approval) ... ok
+test_additive_legacy_migration_preserves_encrypted_text (test_memory_controls.MemoryControlsTests.test_additive_legacy_migration_preserves_encrypted_text) ... ok
+test_auth_and_verified_provenance (test_memory_controls.MemoryControlsTests.test_auth_and_verified_provenance) ... ok
+test_disable_excludes_active_retrieval_but_allows_inspection (test_memory_controls.MemoryControlsTests.test_disable_excludes_active_retrieval_but_allows_inspection) ... ok
+test_edit_confirmation_cas_and_encryption (test_memory_controls.MemoryControlsTests.test_edit_confirmation_cas_and_encryption) ... ok
+test_stop_guard_and_strict_request (test_memory_controls.MemoryControlsTests.test_stop_guard_and_strict_request) ... ok
+test_cloud_model_rejected (test_ollama.OllamaTests.test_cloud_model_rejected) ... ok
+test_config_opt_in_only (test_ollama.OllamaTests.test_config_opt_in_only) ... ok
+test_http_adapter_mock_only (test_ollama.OllamaTests.test_http_adapter_mock_only) ... ok
+test_malformed_response (test_ollama.OllamaTests.test_malformed_response) ... ok
+test_no_sensitive_data (test_ollama.OllamaTests.test_no_sensitive_data) ... ok
+test_schema_planning_mode_only (test_ollama.OllamaTests.test_schema_planning_mode_only) ... ok
+test_body_bounds (test_research.ResearchTests.test_body_bounds) ... ok
+test_chunked (test_research.ResearchTests.test_chunked) ... ok
+test_download_blocked (test_research.ResearchTests.test_download_blocked) ... ok
+test_expired_deadline (test_research.ResearchTests.test_expired_deadline) ... ok
+test_pins_numeric_ip_with_hostname_tls (test_research.ResearchTests.test_pins_numeric_ip_with_hostname_tls) ... ok
+test_private_dns_and_mixed_replies_blocked (test_research.ResearchTests.test_private_dns_and_mixed_replies_blocked) ... ok
+test_real_socket_deadline_and_status (test_research.ResearchTests.test_real_socket_deadline_and_status) ... ok
+test_real_socket_http_fixture (test_research.ResearchTests.test_real_socket_http_fixture) ... ok
+test_redirect_not_followed (test_research.ResearchTests.test_redirect_not_followed) ... ok
+test_success_and_untrusted_excerpt (test_research.ResearchTests.test_success_and_untrusted_excerpt) ... ok
+test_syntax_no_dns (test_research.ResearchTests.test_syntax_no_dns) ... ok
+test_unsafe_urls (test_research.ResearchTests.test_unsafe_urls) ... ok
+test_exhausted_time_budget_does_not_attempt_requests (test_research_multiple.ResearchMultipleTests.test_exhausted_time_budget_does_not_attempt_requests) ... ok
+test_partial_failure_preserves_real_source_and_redirect_denial (test_research_multiple.ResearchMultipleTests.test_partial_failure_preserves_real_source_and_redirect_denial) ... ok
+test_stop_after_first_request_prevents_later_dns (test_research_multiple.ResearchMultipleTests.test_stop_after_first_request_prevents_later_dns) ... ok
+test_stop_before_single_source_dns (test_research_multiple.ResearchMultipleTests.test_stop_before_single_source_dns) ... ok
+test_stop_during_dns_prevents_connection (test_research_multiple.ResearchMultipleTests.test_stop_during_dns_prevents_connection) ... ok
+test_total_failure_explicit (test_research_multiple.ResearchMultipleTests.test_total_failure_explicit) ... ok
+test_two_real_socket_sources_with_citations (test_research_multiple.ResearchMultipleTests.test_two_real_socket_sources_with_citations) ... ok
+test_validates_all_before_network (test_research_multiple.ResearchMultipleTests.test_validates_all_before_network) ... ok
+test_bounded_scan_does_not_follow_link (test_resource_report.ResourceTests.test_bounded_scan_does_not_follow_link) ... skipped 'Symbolic link privilege unavailable'
+test_entry_limit_reports_incomplete (test_resource_report.ResourceTests.test_entry_limit_reports_incomplete) ... ok
+test_owner_only_actual_app (test_resource_report.ResourceTests.test_owner_only_actual_app) ... ok
+test_real_runtime_and_aggregate (test_resource_report.ResourceTests.test_real_runtime_and_aggregate) ... ok
+test_auth_profile_stop_and_validation (test_sessions.SessionTests.test_auth_profile_stop_and_validation) ... ok
+test_failed_provider_keeps_user_message (test_sessions.SessionTests.test_failed_provider_keeps_user_message) ... ok
+test_history_restart_archive_search_delete (test_sessions.SessionTests.test_history_restart_archive_search_delete) ... ok
+test_scoped_model_context_and_no_tools (test_sessions.SessionTests.test_scoped_model_context_and_no_tools) ... ok
+test_actual_roles_auth_idempotency (test_specialists.SpecialistTests.test_actual_roles_auth_idempotency) ... ok
+test_expired_lease_recovery_no_duplicate (test_specialists.SpecialistTests.test_expired_lease_recovery_no_duplicate) ... ok
+test_future_cancel (test_specialists.SpecialistTests.test_future_cancel) ... ok
+test_two_roles_concurrent_and_stop_latched (test_specialists.SpecialistTests.test_two_roles_concurrent_and_stop_latched) ... ok
+test_adapter_real_protocol_fixture (test_stream.StreamTests.test_adapter_real_protocol_fixture) ... ok
+test_explicit_cancel_and_incomplete_result (test_stream.StreamTests.test_explicit_cancel_and_incomplete_result) ... ok
+test_llama_protocol_fixture (test_stream.StreamTests.test_llama_protocol_fixture) ... ok
+test_no_model (test_stream.StreamTests.test_no_model) ... ok
+test_stop_resume_latched_and_compatibility (test_stream.StreamTests.test_stop_resume_latched_and_compatibility) ... ok
+test_stream_success_and_auth (test_stream.StreamTests.test_stream_success_and_auth) ... ok
+test_goal_failure_disables_recurrence (test_v03.V03Tests.test_goal_failure_disables_recurrence) ... ok
+test_goal_repeat_quota (test_v03.V03Tests.test_goal_repeat_quota) ... ok
+test_local_mail_real_untrusted_approval (test_v03.V03Tests.test_local_mail_real_untrusted_approval) ... ok
+test_mail_large_list_truncated_valid_json (test_v03.V03Tests.test_mail_large_list_truncated_valid_json) ... ok
+test_multi_source_research_approval_and_partial_result (test_v03.V03Tests.test_multi_source_research_approval_and_partial_result) ... ok
+test_multistep_goal_approval_stop_restart_history (test_v03.V03Tests.test_multistep_goal_approval_stop_restart_history) ... ok
+test_recurring_goal_real_run_coalesces_and_cancel (test_v03.V03Tests.test_recurring_goal_real_run_coalesces_and_cancel) ... ok
+test_stop_during_multisource_prevents_next_dispatch (test_v03.V03Tests.test_stop_during_multisource_prevents_next_dispatch) ... ok
+test_workspace_real_create_read_list_and_no_overwrite (test_v03.V03Tests.test_workspace_real_create_read_list_and_no_overwrite) ... ok
+test_workspace_unsafe_paths_unregistered_and_links (test_v03.V03Tests.test_workspace_unsafe_paths_unregistered_and_links) ... ok
+test_noninteractive_and_declined_dont_ask_for_secret (test_vault_cli.VaultCliTests.test_noninteractive_and_declined_dont_ask_for_secret) ... ok
+test_owner_exact_grant_hidden_input_and_revoke (test_vault_cli.VaultCliTests.test_owner_exact_grant_hidden_input_and_revoke) ... ok
+test_additive_migration_preserves_baseline_data (test_workflows.WorkflowTests.test_additive_migration_preserves_baseline_data) ... ok
+test_artifact_download_auth_and_integrity (test_workflows.WorkflowTests.test_artifact_download_auth_and_integrity) ... ok
+test_compound_instruction_exact_preview_and_approval (test_workflows.WorkflowTests.test_compound_instruction_exact_preview_and_approval) ... ok
+test_daily_briefing_missed_runs_coalesce_and_cancel (test_workflows.WorkflowTests.test_daily_briefing_missed_runs_coalesce_and_cancel) ... ok
+test_explicit_workflow_cancel_and_model_plan (test_workflows.WorkflowTests.test_explicit_workflow_cancel_and_model_plan) ... ok
+test_external_approval_mock_transport_and_failure (test_workflows.WorkflowTests.test_external_approval_mock_transport_and_failure) ... ok
+test_interrupted_external_not_replayed (test_workflows.WorkflowTests.test_interrupted_external_not_replayed) ... ok
+test_lone_surrogate_rejected (test_workflows.WorkflowTests.test_lone_surrogate_rejected) ... ok
+test_unsupported_compound_rejected_and_document_body_literal (test_workflows.WorkflowTests.test_unsupported_compound_rejected_and_document_body_literal) ... ok
+test_workflow_preview_pause_restart_and_idempotency (test_workflows.WorkflowTests.test_workflow_preview_pause_restart_and_idempotency) ... ok
+test_mock_calculator (test_desktop_actions.TestDesktopActions.test_mock_calculator) ... ok
+test_mock_charmap_fixed_binary (test_desktop_actions.TestDesktopActions.test_mock_charmap_fixed_binary) ... ok
+test_mock_files_exact_path (test_desktop_actions.TestDesktopActions.test_mock_files_exact_path) ... ok
+test_mock_missing_system_binary (test_desktop_actions.TestDesktopActions.test_mock_missing_system_binary) ... ok
+test_mock_nonzero_exit_is_failed (test_desktop_actions.TestDesktopActions.test_mock_nonzero_exit_is_failed) ... ok
+test_mock_notepad (test_desktop_actions.TestDesktopActions.test_mock_notepad) ... ok
+test_mock_paint_fixed_binary (test_desktop_actions.TestDesktopActions.test_mock_paint_fixed_binary) ... ok
+test_mock_workspace_exact_path (test_desktop_actions.TestDesktopActions.test_mock_workspace_exact_path) ... ok
+test_root_symlink_rejected (test_desktop_actions.TestDesktopActions.test_root_symlink_rejected) ... skipped 'file-system symlink unavailable'
+test_unknown_never_dispatches (test_desktop_actions.TestDesktopActions.test_unknown_never_dispatches) ... ok
+test_unsupported_non_windows_is_real_platform_gate (test_desktop_actions.TestDesktopActions.test_unsupported_non_windows_is_real_platform_gate) ... skipped 'Real non-Windows gate only'
+test_workspace_reparse_flag_rejected (test_desktop_actions.TestDesktopActions.test_workspace_reparse_flag_rejected) ... ok
+test_workspace_symlink_escape (test_desktop_actions.TestDesktopActions.test_workspace_symlink_escape) ... skipped 'file-system symlink unavailable'
+test_loopback_only (test_launcher.LauncherTests.test_loopback_only) ... ok
+test_never_stop_unowned_server (test_launcher.LauncherTests.test_never_stop_unowned_server) ... ok
+test_readiness_stops_if_child_exited (test_launcher.LauncherTests.test_readiness_stops_if_child_exited) ... ok
+test_refuse_occupied_port (test_launcher.LauncherTests.test_refuse_occupied_port) ... ok
+test_stop_owned_process (test_launcher.LauncherTests.test_stop_owned_process) ... ok
+test_checksum_failure_retains_original (test_local_ai_launcher.LocalAiTests.test_checksum_failure_retains_original) ... ok
+test_download_validates_before_promotion (test_local_ai_launcher.LocalAiTests.test_download_validates_before_promotion) ... ok
+test_isolated_python_explicit_import_path (test_local_ai_launcher.LocalAiTests.test_isolated_python_explicit_import_path) ... ok
+test_module_launch_command_has_explicit_package (test_local_ai_launcher.LocalAiTests.test_module_launch_command_has_explicit_package) ... skipped 'No launch on Windows in automated unit tests'
+test_runtime_exact_server (test_local_ai_launcher.LocalAiTests.test_runtime_exact_server) ... ok
+test_runtime_extract_rejects_bad_path (test_local_ai_launcher.LocalAiTests.test_runtime_extract_rejects_bad_path) ... ok
+
+----------------------------------------------------------------------
+Ran 198 tests in 42.592s
+
+OK (skipped=9)
+
+SUMMARY run=198 pass=189 skipped=9 failures=0 errors=0
+SKIP test_artifacts.ArtifactTests.test_reject_nonregular_file_without_blocking: FIFO unsupported
+SKIP test_artifacts.ArtifactTests.test_reject_symlink_target_and_parent: symlinks are unavailable
+SKIP test_credential_vault.VaultTests.test_production_non_windows_fails_closed: Unsupported-platform test
+SKIP test_local_mail.LocalInboxTests.test_symlink_and_root_symlink: Symlink creation may require Windows developer mode
+SKIP test_resource_report.ResourceTests.test_bounded_scan_does_not_follow_link: Symbolic link privilege unavailable
+SKIP test_desktop_actions.TestDesktopActions.test_root_symlink_rejected: file-system symlink unavailable
+SKIP test_desktop_actions.TestDesktopActions.test_unsupported_non_windows_is_real_platform_gate: Real non-Windows gate only
+SKIP test_desktop_actions.TestDesktopActions.test_workspace_symlink_escape: file-system symlink unavailable
+SKIP test_local_ai_launcher.LocalAiTests.test_module_launch_command_has_explicit_package: No launch on Windows in automated unit tests

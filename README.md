@@ -51,3 +51,11 @@ Full desktop mouse/keyboard automation, general authenticated browser form compl
 ## v0.4 workbench development batch
 
 Existing workflows plus persistent encrypted sessions, profile, connector/skill registry and synthetic Chromium Browser Lab with exact approval. [Full 86-capability matrix](FEATURE_STATUS.md), [phase report](docs/PHASE_01_REPORT.md) and [CI remediation](docs/CI_REMEDIATION.md). Native v0.3.1 remains live and separate until user accepts v0.4. Browser Lab Playwright/Chromium optional, not in standard portable archive. External accounts unconfigured. See current evidence, not claims of full product parity.
+
+## v0.5 secure development candidate (30 December 2026)
+
+Actual local Qwen streaming and cancellation, tested installable local PWA shell, exact scoped public URL reader, DPAPI credential vault, public GitHub metadata read and local Ed25519 pairing/owner revoke. No public API port, general shell, unrestricted files or authenticated external account setup. Android privacy hardening source is not yet compiled or tested on a physical device. See [acceptance report](docs/SECURE_V05_ACCEPTANCE.md), [credential vault](docs/CREDENTIAL_VAULT.md), and [local pairing boundaries](docs/DEVICE_PAIRING.md).
+
+## v0.6 master-spec development
+
+The new source adds actual local resource diagnostics, bounded specialists, reviewed local MCP and declarative skill import, owner-visible controlled Chromium lease, narrowly scoped Win32 editor, memory provenance/edit/disable, and offline registered export/disposable reset. See [feature ledger](FEATURE_STATUS.md), [architecture](ARCHITECTURE.md), [resources](RESOURCE_REPORT.md), [security boundary](SECURITY_BOUNDARY.md), [live tests](LIVE_TEST_REPORT.md), [reset recovery](RESET_RECOVERY.md) and [release report](RELEASE_REPORT.md). No production install, public API bind, remote phone transport, arbitrary terminal or unrestricted filesystem. Actual phone acceptance and real authenticated external account remain blocked.

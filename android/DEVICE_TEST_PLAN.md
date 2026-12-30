@@ -47,3 +47,32 @@ Do not call the product complete based on the JVM policy tests alone. For each d
 - Approve maps query; confirm chosen compatible maps app opens to the text query. Check no Android location permission is requested by Personal Agent.
 - Enable STOP and verify shortcuts are disabled and pending device actions dismissed; resume only manually.
 - Check narrow displays, large text, screen readers, orientation changes and keyboard navigation on physical hardware.
+
+## v0.4 Android voice/call acceptance gate (physical device)
+
+No physical device acceptance is granted by source or unit tests. On an owner-authorized
+test phone, first record model/OS/build; do not use real messages, real contacts, or real calls
+unless a consenting test setup is separately approved. The following checks refine the prior checklist:
+
+- Fresh explicit microphone tap in Agent and Setup, permission denied: no microphone or online fallback.
+- Permission granted, Airplane mode and installed on-device model: one synthetic voice command
+  recognized or clear unsupported/language-model error. User reviews device action before execution.
+- Tap cancel during recognition; device microphone indicator goes off and late results do not
+  change command input. Repeat by leaving focus, locking screen, pressing Home, opening an
+  overlay, pressing STOP and rotating the screen.
+- No speech result by 15 seconds: recognition cancelled, indicator off; no continuous listening.
+- Test TTS with the fixed non-sensitive phrase and installed offline voice; cancel mid-speech,
+  press STOP, background/lock device and reopen; no late playback or stale completion.
+  If offline voice unavailable, display failure without online fallback.
+- STOP disables both Setup voice controls and role-request button; Resume is explicit and does
+  not reactivate consented communication settings. Role request is only user initiated.
+- Inspect the ACTION_DIAL with the synthetic number through preview, cancel without touching Call.
+  Call screening role is optional; every actual supported Telecom call is allowed unchanged.
+  No call audio capture, automatic dialing, blocking, answering or recording is implemented.
+- The app itself has no INTERNET or CALL_PHONE permission. Manual external-browser handoff is
+  not an agent network boundary; the system browser controls redirects outside the app.
+
+First run trusted synthetic instrumentation (connectedDebugAndroidTest) after owner has
+enabled USB debugging and authorized this computer. This checks closed speech and dialer intent
+construction without speaking or launching a call. It is not a substitute for the human-entered
+airplane-mode, lifecycle, platform role and permission checks above.

@@ -4,13 +4,17 @@ import contextlib
 import os
 import json
 import secrets
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import Response, JSONResponse
+from fastapi.responses import Response, JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
+from .model_stream import model_stream
+import time
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, ConfigDict
 from .engine import Engine, commands_from_text
@@ -41,15 +45,42 @@ class SessionTitle(BaseModel):
 class SessionArchive(BaseModel):
     model_config = ConfigDict(extra="forbid")
     archived: bool
+class MemoryEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1,max_length=2000)
+    expected_revision: int = Field(ge=1, strict=True)
+    confirm: bool = Field(strict=True)
+class MemoryEnabled(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+    expected_revision: int = Field(ge=1, strict=True)
+    confirm: bool = Field(strict=True)
+
 class ProfileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(max_length=80)
     language: str = Field(max_length=20)
     timezone: str = Field(max_length=120)
 
+class SpecialistRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: str = Field(max_length=40)
+    items: list[str] | None = Field(default=None,max_length=20)
+    artifact_id: str | None = Field(default=None,max_length=32)
+    delay_seconds: int = Field(default=0,ge=0,le=86400)
+    interval_seconds: int | None = Field(default=None,ge=60,le=86400)
+    max_runs: int = Field(default=1,ge=1,le=10)
+    idempotency_key: str | None = Field(default=None,max_length=100)
+
 def create_app(root: Path | None = None) -> FastAPI:
     engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
     sessions=SessionStore(engine)
+    control_lock=threading.RLock()
+    stop_incomplete=False
+    from .specialists import Specialists
+    specialists=Specialists(engine)
+    from .connector_access import ConnectorAccess
+    connector_access=ConnectorAccess(engine)
     @contextlib.asynccontextmanager
     async def lifespan(application):
         async def scheduler():
@@ -57,13 +88,28 @@ def create_app(root: Path | None = None) -> FastAPI:
                 try: await asyncio.to_thread(engine.tick)
                 except Exception: pass  # durable pending rows remain retriable
                 await asyncio.sleep(1)
+        async def specialist_scheduler():
+            while True:
+                try: await asyncio.to_thread(specialists.tick)
+                except Exception: pass
+                await asyncio.sleep(.5)
         runner=asyncio.create_task(scheduler())
+        specialist_runner=asyncio.create_task(specialist_scheduler())
         try: yield
         finally:
+            await asyncio.to_thread(desktop_editor.stop)
             runner.cancel()
+            specialist_runner.cancel()
+            with contextlib.suppress(asyncio.CancelledError): await specialist_runner
+            specialists.close()
             with contextlib.suppress(asyncio.CancelledError): await runner
+            from .browser_session import invalidate_sessions
+            invalidate_sessions(application)
     app=FastAPI(title="Personal Agent",lifespan=lifespan)
     app.state.engine=engine
+    app.state.connector_access=connector_access
+    from .security_headers import PrivateAPIHeaders
+    app.add_middleware(PrivateAPIHeaders)
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, error):
         # Never echo malformed or potentially sensitive request values.
@@ -90,6 +136,14 @@ def create_app(root: Path | None = None) -> FastAPI:
         if ollama_model: return ("ollama",ollama_model,ollama.draft)
         if llama_model: return ("llama.cpp",llama_model,llama.draft)
         return None
+    @app.get("/api/specialists/jobs",dependencies=[Depends(auth)])
+    def specialist_list(): return call(specialists.list)
+    @app.post("/api/specialists/jobs",dependencies=[Depends(auth)])
+    def specialist_create(req:SpecialistRequest): return call(specialists.create,req.role,req.items,req.artifact_id,req.delay_seconds,req.interval_seconds,req.max_runs,req.idempotency_key)
+    @app.get("/api/specialists/jobs/{jid}",dependencies=[Depends(auth)])
+    def specialist_get(jid:str): return call(specialists.get,jid)
+    @app.post("/api/specialists/jobs/{jid}/cancel",dependencies=[Depends(auth)])
+    def specialist_cancel(jid:str): return call(specialists.cancel,jid)
     @app.get("/api/profile",dependencies=[Depends(auth)])
     def profile(): return call(sessions.profile)
     @app.post("/api/profile",dependencies=[Depends(auth)])
@@ -108,6 +162,54 @@ def create_app(root: Path | None = None) -> FastAPI:
     def session_delete(sid:str,confirm:bool=False):
         if not confirm: raise HTTPException(409,"Explicit deletion confirmation required")
         return call(sessions.delete,sid)
+    @app.post("/api/sessions/{sid}/cancel",dependencies=[Depends(auth)])
+    def session_cancel(sid:str): return call(sessions.cancel,sid)
+    @app.post("/api/sessions/{sid}/stream",dependencies=[Depends(auth)])
+    async def session_stream(sid:str,req:TaskRequest,request:Request):
+        mid,prompt=await asyncio.to_thread(call,sessions.begin,sid,req.text)
+        def event(name,value): return "event: "+name+"\ndata: "+json.dumps(value,ensure_ascii=True)+"\n\n"
+        async def generate():
+            stream=None;pending=None;finished=False;answer="";status="model_unavailable";deadline=time.monotonic()+45
+            try:
+                yield event("start",{"session_id":sid,"user_id":mid})
+                choice=choose_model()
+                if choice:
+                    provider,model,_=choice
+                    stream=model_stream(provider,model,prompt)
+                    while True:
+                        if not await asyncio.to_thread(sessions.active,sid,mid) or await request.is_disconnected():
+                            status="cancelled";break
+                        if time.monotonic()>deadline: status="model_unavailable";break
+                        if pending is None:pending=asyncio.create_task(anext(stream))
+                        done,_=await asyncio.wait({pending},timeout=.2)
+                        if not done:continue
+                        try:part=pending.result()
+                        except StopAsyncIteration:status="completed";break
+                        finally:pending=None
+                        if not await asyncio.to_thread(sessions.active,sid,mid):status="cancelled";break
+                        answer+=part
+                        yield event("delta",{"text":part})
+                result=await asyncio.to_thread(sessions.finish,sid,mid,answer if status=="completed" else None,status)
+                finished=True
+                yield event("done",result)
+            except (ValueError,httpx.HTTPError,RuntimeError,TimeoutError):
+                result=await asyncio.to_thread(sessions.finish,sid,mid,None,"model_unavailable")
+                finished=True;yield event("done",result)
+            except KeyError:
+                finished=True;yield event("error",{"detail":"Session no longer exists"})
+            finally:
+                if pending and not pending.done():
+                    pending.cancel()
+                    with contextlib.suppress(asyncio.CancelledError,Exception):await pending
+                if stream is not None:
+                    with contextlib.suppress(Exception):await stream.aclose()
+                if not finished:
+                    # Synchronous bounded transaction survives ASGI cancellation scope.
+                    with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
+        def cleanup():
+            if sessions.active(sid,mid):
+                with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
+        return StreamingResponse(generate(),media_type="text/event-stream",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"},background=BackgroundTask(cleanup))
     @app.post("/api/sessions/{sid}/messages",dependencies=[Depends(auth)])
     def session_message(sid:str,req:TaskRequest):
         mid,prompt=call(sessions.begin,sid,req.text)
@@ -179,7 +281,11 @@ def create_app(root: Path | None = None) -> FastAPI:
                 state=model_state.get((provider,model),"not_checked")
             else: state="disabled"
         except ValueError: state="invalid_configuration"
-        return {"status":"ok","version":"0.4.0","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
+        return {"status":"ok","version":"0.6.0-dev","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
+    @app.get("/api/resources",dependencies=[Depends(auth)])
+    def resources():
+        from .resource_report import collect_resources
+        return collect_resources(engine.root)
     @app.get("/api/dashboard",dependencies=[Depends(auth)])
     def dashboard(): return engine.dashboard()
     @app.post("/api/task",dependencies=[Depends(auth)])
@@ -208,18 +314,64 @@ def create_app(root: Path | None = None) -> FastAPI:
     def cancel(task_id:str): return call(engine.cancel,task_id)
     @app.get("/api/memory/search",dependencies=[Depends(auth)])
     def search(q:str=Query(min_length=1,max_length=200)): return call(engine.search_memory,q)
+    @app.get("/api/memory/manage",dependencies=[Depends(auth)])
+    def manage_memory(q:str=Query(default="",max_length=200),include_disabled:bool=True):
+        return call(engine.manage_memory,q,include_disabled)
+    @app.get("/api/memory/{memory_id}",dependencies=[Depends(auth)])
+    def inspect_memory(memory_id:str): return call(engine.inspect_memory,memory_id)
+    @app.post("/api/memory/{memory_id}/edit",dependencies=[Depends(auth)])
+    def edit_memory(memory_id:str,req:MemoryEdit):
+        if not req.confirm: raise HTTPException(409,"Explicit confirmation required")
+        return call(engine.edit_memory,memory_id,req.text,req.expected_revision)
+    @app.post("/api/memory/{memory_id}/enabled",dependencies=[Depends(auth)])
+    def set_memory_enabled(memory_id:str,req:MemoryEnabled):
+        if not req.confirm: raise HTTPException(409,"Explicit confirmation required")
+        return call(engine.set_memory_enabled,memory_id,req.enabled,req.expected_revision)
     @app.post("/api/stop",dependencies=[Depends(auth)])
-    def stop(): return engine.set_stop(True)
+    def stop():
+        nonlocal stop_incomplete
+        from .browser_lab import invalidate_browser_approvals
+        # Serialise STOP and resume: an immediate resume must not slip in before
+        # all independently scoped approval/lease invalidations have finished.
+        with control_lock:
+            result = engine.set_stop(True)
+            failures = []
+            for name, cleanup in (
+                ("sessions", sessions.cancel_all),
+                ("specialists", specialists.stop_running),
+                ("owned_desktop_editor", desktop_editor.stop),
+                ("connector_approval", connector_access.invalidate),
+                ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
+            ):
+                try: cleanup()
+                except Exception: failures.append(name)
+            stop_incomplete=bool(failures)
+            if failures:
+                return JSONResponse(status_code=503,content={"detail":"Emergency STOP set; cleanup requires attention. Retry STOP before resuming.", "stopped":True,"cleanup_failed":failures})
+            return {**result,"cleanup":"local_leases_invalidated"}
     @app.post("/api/resume",dependencies=[Depends(auth)])
-    def resume(): return engine.set_stop(False)
+    def resume():
+        with control_lock:
+            if stop_incomplete:
+                raise HTTPException(409,"Retry emergency STOP cleanup before resuming")
+            return engine.set_stop(False)
     @app.delete("/api/memory/{memory_id}",dependencies=[Depends(auth)])
     def delete(memory_id:str,confirm:bool=Query(default=False)):
         if not confirm: raise HTTPException(409,"Explicit confirmation required")
         return call(engine.delete_memory,memory_id)
+    from .desktop_editor import install_editor
+    desktop_editor=install_editor(app,engine,auth)
+    from .device_pairing import install_pairing
+    install_pairing(app,engine,sessions,auth)
     from .browser_lab import router as browser_lab_router
     app.include_router(browser_lab_router,dependencies=[Depends(auth)])
     from .capability_registry import router as registry_router
     app.include_router(registry_router,dependencies=[Depends(auth)])
+    app.include_router(connector_access.router,dependencies=[Depends(auth)])
+    from .mcp_local import install_mcp
+    from .custom_skills import install_custom_skills
+    local_review=install_mcp(app,engine,auth)
+    install_custom_skills(app,engine,auth,local_review)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
         app.mount("/",StaticFiles(directory=web_root,html=True),name="dashboard")

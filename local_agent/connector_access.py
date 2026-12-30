@@ -1,0 +1,128 @@
+"""Owner-only API for a deliberately narrow credential-backed connector.
+
+Provision credentials with vault_cli in an interactive local terminal. No
+credential is accepted by an HTTP route or given to a model. Every read
+requires a fresh one-time approval bound to the exact grant and repository.
+"""
+from __future__ import annotations
+
+import secrets
+import threading
+import time
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from .credential_vault import CredentialVault, VaultError
+from .github_readonly import GitHubRepositoryReader, GitHubReadError, repository_target
+
+
+class RepoScope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    grant_id: str = Field(pattern=r"^(?:public|[0-9a-f]{32})$")
+    owner: str = Field(min_length=1, max_length=39)
+    repo: str = Field(min_length=1, max_length=100)
+
+
+class ApprovedRead(RepoScope):
+    approval_token: str = Field(min_length=32, max_length=80)
+
+
+class ConnectorAccess:
+    """Local owner authorization and STOP latch, independent of the model."""
+
+    def __init__(self, engine, *, vault=None, reader=None, clock=time.monotonic):
+        self.engine = engine
+        self.vault = vault if vault is not None else CredentialVault(engine.root)
+        self.reader = reader if reader is not None else GitHubRepositoryReader(self.vault)
+        self.clock = clock
+        self.lock = threading.RLock()
+        self.pending = {}
+        self.generation = 0
+        self.router = APIRouter()
+        self.router.add_api_route("/api/connectors/vault", self.metadata, methods=["GET"])
+        self.router.add_api_route("/api/connectors/github/preview", self.preview, methods=["POST"])
+        self.router.add_api_route("/api/connectors/github/read", self.read, methods=["POST"])
+        self.router.add_api_route("/api/connectors/vault/{grant_id}/revoke", self.revoke, methods=["POST"])
+
+    def _running(self):
+        if self.engine.stopped():
+            raise HTTPException(409, "Emergency STOP active")
+
+    def invalidate(self):
+        with self.lock:
+            self.generation += 1
+            self.pending.clear()
+
+    def metadata(self):
+        try:
+            return {**self.vault.metadata(), "provisioning": "interactive_local_cli_only",
+                    "network_used": False, "account_verification": "not_established_by_local_grant"}
+        except VaultError:
+            raise HTTPException(503, "Local credential vault unavailable") from None
+
+    @staticmethod
+    def _scope(req):
+        try:
+            return (req.grant_id, repository_target(req.owner, req.repo))
+        except GitHubReadError:
+            raise HTTPException(400, "Invalid exact repository") from None
+
+    def preview(self, req: RepoScope):
+        scope = self._scope(req)
+        with self.lock:
+            self._running()
+            if scope[0] != "public":
+                grants = self.metadata()["grants"]
+                if not any(r["grant_id"] == scope[0] and r["connector"] == "github"
+                           and "github.read" in r["scopes"] for r in grants):
+                    raise HTTPException(403, "Exact GitHub read grant required")
+            now = self.clock()
+            self.pending = {k: v for k, v in self.pending.items() if v[1] > now}
+            if len(self.pending) >= 32:
+                raise HTTPException(429, "Too many pending approvals")
+            token = secrets.token_urlsafe(32)
+            self.pending[token] = (scope, now + 90, self.generation)
+        return {"repository": scope[1], "grant_id": scope[0], "operation": "GET repository metadata",
+                "destination": "https://api.github.com/repos/" + scope[1],
+                "approval_token": token, "expires_seconds": 90, "network_used": False,
+                "authorization_note": "Public repository metadata; no credential will be sent." if scope[0]=="public" else "Exact account and credential are verified at execution; no write or sending."}
+
+    def read(self, req: ApprovedRead):
+        scope = self._scope(req)
+        with self.lock:
+            self._running()
+            value = self.pending.pop(req.approval_token, None)
+            if value is None or value[0] != scope or value[1] <= self.clock() or value[2] != self.generation:
+                raise HTTPException(403, "Missing, expired or mismatched approval")
+            generation = self.generation
+        def aborted():
+            with self.lock:
+                return self.generation != generation or self.engine.stopped()
+        if aborted():
+            raise HTTPException(409, "STOP or revocation observed; read cancelled")
+        try:
+            owner, repo = scope[1].split("/", 1)
+            if scope[0]=="public":
+                result = self.reader.read_public_metadata(owner, repo, should_abort=aborted)
+            else:
+                result = self.reader.read_metadata(scope[0], owner, repo, should_abort=aborted)
+        except VaultError:
+            raise HTTPException(403, "Local grant absent or exact repository not authorized") from None
+        except GitHubReadError:
+            if aborted():
+                raise HTTPException(409, "STOP or revocation observed; response discarded") from None
+            raise HTTPException(502, "GitHub metadata read unavailable or invalid") from None
+        with self.lock:
+            if self.generation != generation or self.engine.stopped():
+                raise HTTPException(409, "STOP or revocation observed; response discarded")
+        return {**result, "status": "fetched", "credential_exposed": False}
+
+    def revoke(self, grant_id: str):
+        if len(grant_id) != 32 or any(c not in "0123456789abcdef" for c in grant_id):
+            raise HTTPException(400, "Invalid grant ID")
+        with self.lock:
+            try:
+                revoked = self.vault.revoke(grant_id)
+            except VaultError:
+                raise HTTPException(503, "Local credential vault unavailable") from None
+            self.invalidate()
+        return {"revoked": revoked, "grant_id": grant_id, "network_used": False}

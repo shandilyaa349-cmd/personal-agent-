@@ -115,12 +115,26 @@ class SessionStore:
             c.execute("INSERT INTO chat_messages VALUES (?,?,?,?,?,?)",(mid,sid,"user",self.engine.enc(text),now(),"pending"))
             c.execute("UPDATE chat_sessions SET updated_at=? WHERE id=?",(now(),sid))
             return mid,prompt
+    def cancel(self,sid):
+        with self.engine.tx() as c:
+            self._session(c,sid)
+            n=c.execute("UPDATE chat_messages SET status='cancelled' WHERE session_id=? AND status='pending'",(sid,)).rowcount
+            return {"cancelled":bool(n)}
+    def cancel_all(self):
+        with self.engine.tx() as c:
+            c.execute("UPDATE chat_messages SET status='interrupted' WHERE status='pending'")
+    def active(self,sid,mid):
+        with self.engine.tx() as c:
+            row=c.execute("SELECT m.status,s.archived FROM chat_messages m JOIN chat_sessions s ON s.id=m.session_id WHERE m.id=? AND m.session_id=?",(mid,sid)).fetchone()
+            return bool(row and row['status']=='pending' and not row['archived'] and not self.engine._stopped(c))
     def finish(self,sid,mid,reply,status):
         with self.engine.tx() as c:
             s=self._session(c,sid)
             row=c.execute("SELECT * FROM chat_messages WHERE id=? AND session_id=?",(mid,sid)).fetchone()
             if not row:raise KeyError(mid)
-            if self.engine._stopped(c) or s["archived"]:
+            if row["status"]!="pending":
+                reply=None;status=row["status"]
+            elif self.engine._stopped(c) or s["archived"]:
                 reply=None;status="interrupted"
             if reply is not None:
                 try:reply=safe_text(reply[:2000])

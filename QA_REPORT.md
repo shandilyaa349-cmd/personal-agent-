@@ -48,3 +48,11 @@ Authenticated **actual v0.3.1 Qwen CPU plan** via localhost returned HTTP 200, s
 ## Native Windows acceptance (initial v0.3 before backend STOP hotfix)
 
 Exact first v0.3 portable SHA verified on the owner laptop in a separate QA folder. Native embedded Python optional AI module import, actual alternate-port API/dashboard HTTP 200, approval-gated workspace create/read and exact canary bytes, note and authenticated DOCX download/OOXML readback passed. Notepad proposal cancelled before opening anything. Isolated test service stopped, running v0.2 untouched. No public research, actual Windows UI launch, real email or real data used. Final v0.3.1 package passed CRC/source parity and extracted Linux startup; native hotfix recheck remains separate.
+
+## Superseding v0.5 secure local acceptance
+
+156 Windows backend/desktop tests, 147 passed, 9 skipped, zero fail; 7 web parser/PWA tests and build/typecheck passed; 8 real Chromium browser lab tests and two local E2E flows passed. Actual Qwen streaming/cancel, IANA exact public reader and GitHub public connector passed. Android compile/physical acceptance and authenticated connector remain unverified; no candidate hosted CI or deployment. See docs/SECURE_V05_ACCEPTANCE.md.
+
+## Superseding v0.6 local master acceptance
+
+198 Windows backend/desktop tests, 189 passed, 9 skipped, zero failure/error; 7 parser/PWA tests, production build/typecheck and four actual Chromium UI workflows passed. Actual local Qwen cancel/restart and durable job single execution/restart/cancel gates passed; owned browser fixture gate passed. Physical owned Windows editor and actual public connector/disposable recovery verified but full paired-device and authenticated external gates partial. Candidate Android physical/build and hosted v0.6 CI not proven. See LIVE_TEST_REPORT.md.

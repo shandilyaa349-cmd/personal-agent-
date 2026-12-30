@@ -25,10 +25,12 @@ class OfflineVoice(context: Context) : AutoCloseable {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
+    private var recognitionTimeout: Runnable? = null
+    private var speechTimeout: Runnable? = null
     private var tts: TextToSpeech? = null
     private var pendingTts: ((Boolean) -> Unit)? = null
     private var ready = false
-    private var speechGeneration = 0L
+    private val speechEpoch = SpeechRequestEpoch()
     private var closed = false
 
     fun isRecognitionAvailable(): Boolean =
@@ -47,6 +49,10 @@ class OfflineVoice(context: Context) : AutoCloseable {
         }
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             onError("Microphone permission is required for a user-started voice command.")
+            return false
+        }
+        if (pendingTts != null) {
+            onError("Cancel speech output before starting recognition.")
             return false
         }
         stopListening()
@@ -83,6 +89,12 @@ class OfflineVoice(context: Context) : AutoCloseable {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
+            recognitionTimeout = Runnable {
+                if (!closed && recognizer === engine) {
+                    stopListening()
+                    onError("Voice command timed out; microphone released.")
+                }
+            }.also { main.postDelayed(it, 15_000L) }
             engine.startListening(intent)
             true
         } catch (_: Exception) {
@@ -93,6 +105,8 @@ class OfflineVoice(context: Context) : AutoCloseable {
     }
 
     private fun stopListening() {
+        recognitionTimeout?.let { main.removeCallbacks(it) }
+        recognitionTimeout = null
         val engine = recognizer
         recognizer = null
         runCatching { engine?.cancel() }
@@ -101,7 +115,7 @@ class OfflineVoice(context: Context) : AutoCloseable {
 
     fun speak(text: String, language: ReplyLanguage, onResult: (Boolean) -> Unit) {
         main.post {
-            if (closed || text.isBlank() || DraftAssistant.isSensitive(text)) {
+            if (closed || recognizer != null || text.length > 500 || text.isBlank() || DraftAssistant.isSensitive(text)) {
                 onResult(false)
                 return@post
             }
@@ -110,9 +124,21 @@ class OfflineVoice(context: Context) : AutoCloseable {
                 return@post
             }
             pendingTts = onResult
-            speechGeneration++
+            val request = speechEpoch.begin()
+            speechTimeout = Runnable {
+                if (!closed && speechEpoch.isCurrent(request) && pendingTts != null) {
+                    runCatching { tts?.stop() }
+                    // If init was stuck, discard the engine; its delayed init callback
+                    // must not be allowed to satisfy a later speech request.
+                    if (!ready) {
+                        runCatching { tts?.shutdown() }
+                        tts = null
+                    }
+                    finishTts(false)
+                }
+            }.also { main.postDelayed(it, 15_000L) }
             if (tts != null && ready) {
-                speakReady(text, language)
+                speakReady(text, language, request)
                 return@post
             }
             if (tts != null) {
@@ -120,22 +146,28 @@ class OfflineVoice(context: Context) : AutoCloseable {
                 finishTts(false)
                 return@post
             }
-            tts = TextToSpeech(app) { status ->
-                main.post {
-                    if (!closed && pendingTts != null) {
-                        ready = status == TextToSpeech.SUCCESS
-                        if (ready) speakReady(text, language) else {
-                            tts?.shutdown()
-                            tts = null
-                            finishTts(false)
+            try {
+                tts = TextToSpeech(app) { status ->
+                    main.post {
+                        if (!closed && speechEpoch.isCurrent(request) && pendingTts != null) {
+                            ready = status == TextToSpeech.SUCCESS
+                            if (ready) speakReady(text, language, request) else {
+                                runCatching { tts?.shutdown() }
+                                tts = null
+                                finishTts(false)
+                            }
                         }
                     }
                 }
+            } catch (_: Exception) {
+                tts = null
+                ready = false
+                finishTts(false)
             }
         }
     }
 
-    private fun speakReady(text: String, language: ReplyLanguage) {
+    private fun speakReady(text: String, language: ReplyLanguage, request: Long) {
         val engine = tts ?: return finishTts(false)
         val locale = if (language == ReplyLanguage.HINDI) Locale.forLanguageTag("hi-IN")
             else Locale.forLanguageTag("en-IN")
@@ -148,15 +180,14 @@ class OfflineVoice(context: Context) : AutoCloseable {
             val voice = voices.firstOrNull { it.locale == locale } ?: voices.firstOrNull()
             if (voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) return finishTts(false)
             val id = UUID.randomUUID().toString()
-            val generation = speechGeneration
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
-                    if (utteranceId == id) main.post { if (generation == speechGeneration) finishTts(true) }
+                    if (utteranceId == id) main.post { if (speechEpoch.isCurrent(request)) finishTts(true) }
                 }
                 @Deprecated("Android legacy callback")
                 override fun onError(utteranceId: String?) {
-                    if (utteranceId == id) main.post { if (generation == speechGeneration) finishTts(false) }
+                    if (utteranceId == id) main.post { if (speechEpoch.isCurrent(request)) finishTts(false) }
                 }
             })
             if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finishTts(false)
@@ -166,21 +197,31 @@ class OfflineVoice(context: Context) : AutoCloseable {
     }
 
     private fun finishTts(success: Boolean) {
+        speechTimeout?.let { main.removeCallbacks(it) }
+        speechTimeout = null
+        speechEpoch.invalidate()
         val callback = pendingTts
         pendingTts = null
         callback?.invoke(success)
     }
 
+    private fun release() {
+        if (closed) return
+        closed = true
+        speechEpoch.invalidate()
+        stopListening()
+        speechTimeout?.let { main.removeCallbacks(it) }
+        speechTimeout = null
+        // Never invoke a stale UI completion on cancellation/foreground loss/STOP.
+        pendingTts = null
+        runCatching { tts?.stop() }
+        runCatching { tts?.shutdown() }
+        tts = null
+        ready = false
+    }
+
     override fun close() {
-        main.post {
-            closed = true
-            speechGeneration++
-            stopListening()
-            finishTts(false)
-            tts?.stop()
-            tts?.shutdown()
-            tts = null
-            ready = false
-        }
+        if (Looper.myLooper() == Looper.getMainLooper()) release()
+        else main.post { release() }
     }
 }
