@@ -343,6 +343,10 @@ def create_app(root: Path | None = None) -> FastAPI:
     from .capability_registry import router as registry_router
     app.include_router(registry_router,dependencies=[Depends(auth)])
     app.include_router(connector_access.router,dependencies=[Depends(auth)])
+    from .mcp_local import install_mcp
+    from .custom_skills import install_custom_skills
+    local_review=install_mcp(app,engine,auth)
+    install_custom_skills(app,engine,auth,local_review)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
         app.mount("/",StaticFiles(directory=web_root,html=True),name="dashboard")
