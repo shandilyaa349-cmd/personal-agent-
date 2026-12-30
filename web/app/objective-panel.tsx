@@ -2,14 +2,15 @@
 import {useEffect,useRef,useState} from "react";
 import type {RequestFn} from "./workbench";
 
-type Step={id:string;role:string;args:unknown;depends_on:string[];state:string;attempts:number;result:unknown};
-type Objective={id:string;project_id:string|null;source:string;plan_hash:string;state:string;status:string;created_at:string;updated_at:string;title:string;prompt:string|null;steps:Step[];progress:{completed:number;total:number;failed:number}};
+type Step={id:string;role:string;args:unknown;depends_on:string[];state:string;attempts:number;started_at:number|null;finished_at:number|null;result:unknown};
+type Objective={id:string;project_id:string|null;source:string;plan_hash:string;state:string;status:string;created_at:number;updated_at:number;notify_terminal?:boolean;title:string;prompt:string|null;steps:Step[];progress:{completed:number;total:number;failed:number}};
 type Project={id:string;title:string};
 const message=(error:unknown)=>error instanceof Error?error.message:"Objective request failed.";
 const post=(payload:unknown)=>({method:"POST",body:JSON.stringify(payload)});
 const terminal=new Set(["completed","failed","cancelled"]);
+const stageTime=(value:number|null|undefined)=>typeof value==="number"?new Date(value*1000).toLocaleString():"not recorded";
 export function ObjectivePanel({token,request,stopped,selectedObjectiveId}:{token:string;request:RequestFn;stopped:boolean;selectedObjectiveId?:string|null}){
- const [objectives,setObjectives]=useState<Objective[]>([]),[projects,setProjects]=useState<Project[]>([]),[project,setProject]=useState(""),[prompt,setPrompt]=useState(""),[title,setTitle]=useState(""),[selected,setSelected]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState(""),[confirm,setConfirm]=useState(false);
+ const [objectives,setObjectives]=useState<Objective[]>([]),[projects,setProjects]=useState<Project[]>([]),[project,setProject]=useState(""),[prompt,setPrompt]=useState(""),[title,setTitle]=useState(""),[selected,setSelected]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState(""),[confirm,setConfirm]=useState(false),[notifyTerminal,setNotifyTerminal]=useState(false);
  useEffect(()=>{if(selectedObjectiveId){setSelected(selectedObjectiveId);setConfirm(false)}},[selectedObjectiveId]);
  const active=useRef(true),idempotency=useRef("");
  const refresh=async()=>{const data=await request<{objectives:Objective[]}>("/api/objectives",token);if(active.current)setObjectives(data.objectives)};
@@ -19,7 +20,7 @@ export function ObjectivePanel({token,request,stopped,selectedObjectiveId}:{toke
   const timer=setInterval(()=>void poll(),2000);return()=>{live=false;active.current=false;clearInterval(timer)}
  },[token,request]);
  const act=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError("");setNotice("");try{await fn()}catch(e){if(active.current)setError(message(e))}finally{if(active.current)setBusy(false)}};
- const preview=()=>act(async()=>{if(stopped||!prompt.trim())return;if(!idempotency.current)idempotency.current=crypto.randomUUID();const obj=await request<Objective>("/api/objectives",token,post({prompt:prompt.trim(),...(title.trim()?{title:title.trim()}:{}),...(project?{project_id:project}:{}),idempotency_key:idempotency.current}));idempotency.current="";setSelected(obj.id);setConfirm(false);setNotice("Objective saved for review. No actions executed by preview.");await refresh()});
+ const preview=()=>act(async()=>{if(stopped||!prompt.trim())return;if(!idempotency.current)idempotency.current=crypto.randomUUID();const obj=await request<Objective>("/api/objectives",token,post({prompt:prompt.trim(),...(title.trim()?{title:title.trim()}:{}),...(project?{project_id:project}:{}),idempotency_key:idempotency.current,notify_terminal:notifyTerminal}));idempotency.current="";setSelected(obj.id);setConfirm(false);setNotice("Objective saved for review. No actions executed by preview.");await refresh()});
  const perform=(obj:Objective,action:"approve"|"pause"|"resume"|"cancel")=>act(async()=>{await request("/api/objectives/"+encodeURIComponent(obj.id)+"/"+action,token,post(action==="approve"?{plan_hash:obj.plan_hash}:{}));setConfirm(false);setNotice(action==="approve"?"Exact plan approved. Progress below comes from the actual persisted worker.":action==="cancel"?"Cancellation requested; completed receipts are retained.":action==="pause"?"Pause requested; see persisted stage state.":"Resume requested; see persisted stage state.");await refresh()});
  const chosen=objectives.find(o=>o.id===selected),state=chosen?.state??chosen?.status??"";
  return <section className="panel" aria-label="Persistent objective engine">
@@ -30,6 +31,7 @@ export function ObjectivePanel({token,request,stopped,selectedObjectiveId}:{toke
    <label htmlFor="objective-title">Objective title (optional)</label><input id="objective-title" maxLength={120} value={title} onChange={e=>{setTitle(e.target.value);idempotency.current=""}} disabled={busy||stopped}/>
    <label htmlFor="objective-prompt">What should the agent do?</label><textarea id="objective-prompt" value={prompt} maxLength={1500} onChange={e=>{setPrompt(e.target.value);idempotency.current=""}} rows={4} disabled={busy||stopped} placeholder="Describe the requested local workflow"/>
    <button type="button" className="btn secondary" disabled={busy||stopped} onClick={()=>{setPrompt("workflow: note: Prepare report; checklist: Review|Check evidence");idempotency.current=""}}>Use bounded local workflow example</button>
+   <label className="fine"><input type="checkbox" checked={notifyTerminal} disabled={busy||stopped} onChange={e=>{setNotifyTerminal(e.target.checked);idempotency.current=""}}/> Notify me in the local suggestions feed when this objective completes or fails (no external notifications).</label>
    <button className="btn primary" disabled={busy||stopped||!prompt.trim()}>Preview objective plan</button>
   </form>
   {error&&<p role="alert" className="notice error">{error}</p>}{notice&&<p role="status" className="notice">{notice}</p>}
@@ -38,11 +40,11 @@ export function ObjectivePanel({token,request,stopped,selectedObjectiveId}:{toke
   <div className="settings-actions">{objectives.map(o=><button type="button" className={o.id===selected?"btn primary small":"btn secondary small"} key={o.id} aria-pressed={o.id===selected} onClick={()=>{setSelected(o.id);setConfirm(false)}}>{o.title}: {o.state??o.status}</button>)}</div>
   {chosen&&<article className="record" aria-label="Selected objective evidence">
     <div className="record-head"><h3>{chosen.title}</h3><span className="chip">{state}</span></div>
-    <p className="fine">Project: {projects.find(p=>p.id===chosen.project_id)?.title??(chosen.project_id?"Scoped project":"General")} | Planner: {chosen.source}</p>
+    <p className="fine">Project: {projects.find(p=>p.id===chosen.project_id)?.title??(chosen.project_id?"Scoped project":"General")} | Planner: {chosen.source} | Local terminal suggestion: {chosen.notify_terminal?"Enabled":"Off"}</p>
     <p className="fine prewrap">Objective ID: {chosen.id} | Exact plan SHA-256: {chosen.plan_hash}</p>
     <p>{chosen.prompt}</p>
-    <label htmlFor="objective-progress">Completed stages: {chosen.progress.completed} / {chosen.progress.total}; failed: {chosen.progress.failed}</label><progress id="objective-progress" value={chosen.progress.completed} max={Math.max(1,chosen.progress.total)}/>
-    {chosen.steps.map(s=><div className="workflow-step" key={s.id}><div className="record-head"><strong>{s.role.replaceAll("_"," ")}: {s.id}</strong><span className="chip">{s.state}</span></div><p className="fine">Dependencies: {s.depends_on.join(", ")||"none"} | Attempts: {s.attempts}</p><details><summary>Exact stage arguments</summary><pre className="result">{JSON.stringify(s.args,null,2)}</pre></details>{s.result!=null&&<details open><summary>Actual recorded stage result</summary><pre className="result">{JSON.stringify(s.result,null,2)}</pre></details>}</div>)}
+    <label htmlFor="objective-progress">Completed stages: {chosen.progress.completed} / {chosen.progress.total}; failed: {chosen.progress.failed}; running: {chosen.steps.filter(s=>s.state==="running").length}; waiting/retry: {chosen.steps.filter(s=>s.state==="waiting"||s.state==="retry").length}</label><progress id="objective-progress" value={chosen.progress.completed} max={Math.max(1,chosen.progress.total)}/>
+    {chosen.steps.map(s=><div className="workflow-step" key={s.id}><div className="record-head"><strong>{s.role.replaceAll("_"," ")}: {s.id}</strong><span className="chip">{s.state}</span></div><p className="fine">Dependencies: {s.depends_on.join(", ")||"none"} | Attempts: {s.attempts}</p><p className="fine">Started: {stageTime(s.started_at)} | Finished: {stageTime(s.finished_at)}</p><details><summary>Exact stage arguments</summary><pre className="result">{JSON.stringify(s.args,null,2)}</pre></details>{s.result!=null&&<details open><summary>Actual recorded stage result</summary><pre className="result">{JSON.stringify(s.result,null,2)}</pre></details>}</div>)}
     <div className="settings-actions">
     {state==="awaiting_approval"&&!confirm&&<button className="btn primary" type="button" disabled={busy||stopped} onClick={()=>setConfirm(true)}>Review and approve exact plan</button>}
     {state==="awaiting_approval"&&confirm&&<><button className="btn primary" type="button" disabled={busy||stopped} onClick={()=>void perform(chosen,"approve")}>Confirm exact objective</button><button type="button" className="btn secondary" onClick={()=>setConfirm(false)}>Keep pending</button></>}
