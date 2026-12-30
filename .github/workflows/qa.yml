@@ -81,7 +81,7 @@ jobs:
           test -f "$sdk_root/platforms/android-36/android.jar"
           test -x "$sdk_root/build-tools/36.0.0/aapt2"
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+      - run: bash ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
         working-directory: android
       - uses: actions/upload-artifact@v4
         with:
