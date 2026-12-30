@@ -103,3 +103,6 @@ Baseline v0.6 2a25eecb8ce6ffb7edaa7107ce890f9e70c9a4d8, hosted run 52776674819: 
 | Including R01/R02 | 7 | 55 | 6 | 20 | 88 |
 
 See LIVE_TEST_REPORT.md and RELEASE_REPORT.md. Counts describe capability coverage, not a production completion percentage.
+
+## Hosted source verification
+Product source commit d095bb0a5e864d2e8fcd34affba86e1a35a460bf; [full hosted CI](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52781637754) 5/5 green. Exact Windows package acceptance passed; Android signed-debug APK built and checksum verified, instrumentation APK compiled, actual Android device and credentials absent. The ledger retains partial/blocked labels; no status upgraded solely because build passed.
