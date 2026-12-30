@@ -1,0 +1,19 @@
+{
+  "compound_preview_steps": [
+    {
+      "text": "remember: I prefer morning meetings",
+      "kind": "remember"
+    },
+    {
+      "text": "note: weekly planning.",
+      "kind": "note"
+    }
+  ],
+  "compound_workflow_completed": true,
+  "model_plan_http": 422,
+  "model_plan_time": 29.43,
+  "model_plan_response": {
+    "detail": "Local model did not produce a valid safe plan"
+  },
+  "model_preview_no_execution": true
+}

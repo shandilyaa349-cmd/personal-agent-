@@ -1,0 +1,7 @@
+com.aman.personalagent.agent.CommandRouterTest 7 0 0 0
+com.aman.personalagent.agent.DeviceActionTest 4 0 0 0
+com.aman.personalagent.ai.DraftAssistantTest 6 0 0 0
+com.aman.personalagent.ai.VoiceCommandTest 1 0 0 0
+com.aman.personalagent.calls.CallObservationPolicyTest 3 0 0 0
+com.aman.personalagent.notifications.ReplySafetyTest 3 0 0 0
+TOTAL tests, failures, errors, skipped: 24 0 0 0

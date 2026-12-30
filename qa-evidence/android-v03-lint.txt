@@ -1,0 +1,128 @@
+<project>/android/app/src/main/java/com/aman/personalagent/calls/CallBridge.kt:33: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .edit().putBoolean(ENABLED, enabled).commit()
+                                                 ~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/memory/CommunicationWork.kt:22: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+        context.getSharedPreferences("task_consent", Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).commit()
+                                                                                                                 ~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/memory/LocalMemory.kt:111: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+        context.getSharedPreferences("memory_consent", Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).commit()
+                                                                                                                   ~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/MainActivity.kt:113: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            stopped = true; agentPrefs.edit().putBoolean("stopped",true).commit()
+                                                                         ~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/MainActivity.kt:252: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+                            if(stopped) Button(onClick={agentPrefs.edit().putBoolean("stopped",false).commit(); stopped=false; status="Agent resumed. Other permissions stay disabled."}) { Text("Resume agent") }
+                                                                                                      ~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/notifications/NotificationBridge.kt:52: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+        prefs(context).edit().putBoolean("enabled", enabled).commit()
+                                                             ~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/notifications/NotificationBridge.kt:63: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+        edit.commit()
+             ~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/notifications/NotificationBridge.kt:74: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+        prefs(context).edit().putBoolean("allow:$id", allowed).commit()
+                                                               ~~~~~~~~
+
+   Explanation for issues of type "ApplySharedPref":
+   Consider using apply() instead of commit on shared preferences. Whereas
+   commit blocks and writes its data to persistent storage immediately, apply
+   will handle it in the background.
+
+<project>/android/app/build.gradle.kts:39: Warning: This library supports using KSP instead of kapt, which greatly improves performance. Learn more: https://developer.android.com/studio/build/migrate-to-ksp [KaptUsageInsteadOfKsp]
+    kapt("androidx.room:room-compiler:2.7.1")
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "KaptUsageInsteadOfKsp":
+   KSP is a more efficient replacement for kapt. For libraries that support
+   both, KSP should be used to improve build times.
+
+   https://developer.android.com/studio/build/migrate-to-ksp
+
+<project>/android/app/src/main/java/com/aman/personalagent/calls/CallBridge.kt:32: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        ^
+<project>/android/app/src/main/java/com/aman/personalagent/memory/CommunicationWork.kt:22: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        context.getSharedPreferences("task_consent", Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).commit()
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/memory/LocalMemory.kt:111: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        context.getSharedPreferences("memory_consent", Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).commit()
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/MainActivity.kt:113: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+            stopped = true; agentPrefs.edit().putBoolean("stopped",true).commit()
+                            ~~~~~~~~~~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/MainActivity.kt:180: Warning: Use the KTX extension function String.toUri instead? [UseKtx]
+                                is DeviceAction.Maps -> Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(action.location)))
+                                                                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/MainActivity.kt:181: Warning: Use the KTX extension function String.toUri instead? [UseKtx]
+                                is DeviceAction.Browser -> Intent(Intent.ACTION_VIEW,Uri.parse(action.address)).addCategory(Intent.CATEGORY_BROWSABLE)
+                                                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/MainActivity.kt:252: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+                            if(stopped) Button(onClick={agentPrefs.edit().putBoolean("stopped",false).commit(); stopped=false; status="Agent resumed. Other permissions stay disabled."}) { Text("Resume agent") }
+                                                        ~~~~~~~~~~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/notifications/NotificationBridge.kt:52: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        prefs(context).edit().putBoolean("enabled", enabled).commit()
+        ~~~~~~~~~~~~~~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/notifications/NotificationBridge.kt:61: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        val edit = settings.edit().putBoolean("enabled", false)
+                   ~~~~~~~~~~~~~~~
+<project>/android/app/src/main/java/com/aman/personalagent/notifications/NotificationBridge.kt:74: Warning: Use the KTX extension function SharedPreferences.edit instead? [UseKtx]
+        prefs(context).edit().putBoolean("allow:$id", allowed).commit()
+        ~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "UseKtx":
+   The Android KTX libraries decorates the Android platform SDK as well as
+   various libraries with more convenient extension functions available from
+   Kotlin, allowing you to use default parameters, named parameters, and
+   more.
+
+   Available options:
+
+   **remove-defaults** (default is true):
+   Whether to skip arguments that match the defaults provided by the extension.
+
+   Extensions often provide default values for some of the parameters. For example:
+   ```kotlin
+   fun Path.readLines(charset: Charset = Charsets.UTF_8): List<String> { return Files.readAllLines(this, charset) }
+   ```
+   This lint check will by default automatically omit parameters that match the default, so if your code was calling
+
+   ```kotlin
+   Files.readAllLines(file, Charset.UTF_8)
+   ```
+   lint would replace this with
+   ```kotlin
+   file.readLines()
+   ```
+   rather than
+
+   ```kotlin
+   file.readLines(Charset.UTF_8
+   ```
+   You can turn this behavior off using this option.
+
+   To configure this option, use a `lint.xml` file with an <option> like this:
+
+   ```xml
+   <lint>
+       <issue id="UseKtx">
+           <option name="remove-defaults" value="true" />
+       </issue>
+   </lint>
+   ```
+
+   **require-present** (default is true):
+   Whether to only offer extensions already available.
+
+   This option lets you only have lint suggest extension replacements if those extensions are already available on the class path (in other words, you're already depending on the library containing the extension method.)
+
+   To configure this option, use a `lint.xml` file with an <option> like this:
+
+   ```xml
+   <lint>
+       <issue id="UseKtx">
+           <option name="require-present" value="true" />
+       </issue>
+   </lint>
+   ```
+
+0 errors, 19 warnings

@@ -1,0 +1,32 @@
+{
+  "preview_no_execution": true,
+  "workflow_status": "completed",
+  "verified_steps": [
+    [
+      "remember",
+      "completed"
+    ],
+    [
+      "document",
+      "completed"
+    ],
+    [
+      "email_draft",
+      "completed"
+    ],
+    [
+      "reminder",
+      "completed"
+    ]
+  ],
+  "artifacts": [
+    {
+      "name": "message/rfc822",
+      "bytes": 161
+    },
+    {
+      "name": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "bytes": 1015
+    }
+  ]
+}

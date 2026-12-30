@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+src-tauri/target/
+
+.portable-build/
+dist/

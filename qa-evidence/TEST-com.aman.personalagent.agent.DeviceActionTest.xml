@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="com.aman.personalagent.agent.DeviceActionTest" tests="6" skipped="0" failures="0" errors="0" time="0.103">
+  <testcase name="explicitDialerOnly" classname="com.aman.personalagent.agent.DeviceActionTest" time="0.04" />
+  <testcase name="supportedClockAndCalendarDestinations" classname="com.aman.personalagent.agent.DeviceActionTest" time="0.008" />
+  <testcase name="documentAndChecklistRejectSecrets" classname="com.aman.personalagent.agent.DeviceActionTest" time="0.031" />
+  <testcase name="mapsDoesNotAllowSensitiveCommands" classname="com.aman.personalagent.agent.DeviceActionTest" time="0.005" />
+  <testcase name="knownAppsOnly" classname="com.aman.personalagent.agent.DeviceActionTest" time="0.004" />
+  <testcase name="publicShapedLinksOnly" classname="com.aman.personalagent.agent.DeviceActionTest" time="0.014" />
+  </testsuite>

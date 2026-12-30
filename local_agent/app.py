@@ -1,0 +1,176 @@
+from __future__ import annotations
+import asyncio
+import contextlib
+import os
+import json
+import secrets
+from pathlib import Path
+
+from fastapi import FastAPI, Depends, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import Response, JSONResponse
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field, ConfigDict
+from .engine import Engine, commands_from_text
+from . import ollama, llama
+import httpx
+
+class TaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1,max_length=2000)
+    idempotency_key: str | None = None
+
+class WorkflowStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1,max_length=2000)
+class WorkflowRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    steps: list[WorkflowStep] = Field(min_length=1,max_length=8)
+    idempotency_key: str | None = None
+
+class GoalRequest(WorkflowRequest):
+    title: str = Field(min_length=1,max_length=120)
+    daily_at_utc: str | None = None
+
+def create_app(root: Path | None = None) -> FastAPI:
+    engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
+    @contextlib.asynccontextmanager
+    async def lifespan(application):
+        async def scheduler():
+            while True:
+                try: await asyncio.to_thread(engine.tick)
+                except Exception: pass  # durable pending rows remain retriable
+                await asyncio.sleep(1)
+        runner=asyncio.create_task(scheduler())
+        try: yield
+        finally:
+            runner.cancel()
+            with contextlib.suppress(asyncio.CancelledError): await runner
+    app=FastAPI(title="Personal Agent",lifespan=lifespan)
+    app.state.engine=engine
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, error):
+        # Never echo malformed or potentially sensitive request values.
+        return JSONResponse(status_code=400,content={"detail":"Invalid request fields or text"})
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
+    app.add_middleware(CORSMiddleware,allow_origins=["http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"],allow_credentials=False,allow_methods=["GET","POST","DELETE"],allow_headers=["Authorization","Content-Type"])
+    def auth(request: Request,authorization: str | None=Header(default=None),origin: str | None=Header(default=None)):
+        local_origin="http://"+request.headers.get("host","")
+        if origin is not None and origin not in {local_origin,"http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"}:
+            raise HTTPException(403,"Untrusted origin")
+        if not authorization or not secrets.compare_digest(authorization.encode("utf-8"),("Bearer "+engine.token).encode("utf-8")):
+            raise HTTPException(401,"Invalid local access token")
+    def call(fn,*args):
+        try: return fn(*args)
+        except ValueError as e: raise HTTPException(400,str(e))
+        except KeyError: raise HTTPException(404,"Task not found")
+        except RuntimeError as e: raise HTTPException(409,str(e))
+    model_state={}
+    def choose_model():
+        ollama_model=ollama.configured_model()
+        llama_model=llama.configured_model()
+        if ollama_model and llama_model:
+            raise ValueError("Enable only one local model provider")
+        if ollama_model: return ("ollama",ollama_model,ollama.draft)
+        if llama_model: return ("llama.cpp",llama_model,llama.draft)
+        return None
+    @app.post("/api/chat",dependencies=[Depends(auth)])
+    @app.post("/api/ai/draft",dependencies=[Depends(auth)])
+    def ai_draft(req:TaskRequest):
+        if engine.stopped(): raise HTTPException(409,"Emergency stop active")
+        try:
+            choice=choose_model()
+            if not choice: raise HTTPException(503,"Local model not configured")
+            provider,model,draft_fn=choice
+            answer=draft_fn(req.text,model)
+            model_state[(provider,model)]="responded"
+            if engine.stopped(): raise HTTPException(409,"Emergency stop active; draft discarded")
+            return {"draft":answer,"model":model,"executed":False,"provider":provider}
+        except ValueError as e: raise HTTPException(400,str(e))
+        except (httpx.HTTPError,RuntimeError):
+            model_state[(provider,model)]="unreachable_or_invalid"
+            raise HTTPException(502,"Local model unavailable or invalid response")
+    @app.post("/api/plan",dependencies=[Depends(auth)])
+    def propose_plan(req:TaskRequest):
+        if engine.stopped(): raise HTTPException(409,"Emergency stop active")
+        text=req.text.strip()
+        source="deterministic"
+        explicit=commands_from_text(text)
+        try:
+            prepared=engine.validate_workflow(explicit)
+        except ValueError as error:
+            if text.lower().startswith("workflow:") or len(explicit)>1: raise HTTPException(400,str(error))
+            try:
+                choice=choose_model()
+                if not choice: raise HTTPException(503,"Use explicit workflow commands or configure local model")
+                provider,model,draft_fn=choice
+                from .engine import safe_text
+                safe_text(text)
+                prefix=('Convert request to JSON command array. Example: "Save a note saying buy milk" => ["note: buy milk"]. '
+                        'Allowed: remember: TEXT; note: TEXT; list memories; remind me in N minutes: TEXT; '
+                        'document: TITLE newline BODY; email draft: SUBJECT newline BODY; workspace list; workspace read: PATH; workspace create: PATH newline BODY. '
+                        'Unsupported request => []. No invented details. Request: ')
+                answer=draft_fn(prefix+text,model,planning=True)
+                parsed=json.loads(answer)
+                if not isinstance(parsed,list) or not all(isinstance(v,str) for v in parsed): raise ValueError("Invalid model proposal")
+                prepared=engine.validate_workflow(parsed)
+                if any(p[1] not in ("remember","note","list_memory","reminder","document","email_draft","workspace_list","workspace_read","workspace_create") for p in prepared):
+                    raise ValueError("Proposed action not allowed")
+                source=provider
+            except (ValueError,RuntimeError,httpx.HTTPError):
+                raise HTTPException(422,"Local model did not produce a valid safe plan")
+        if engine.stopped(): raise HTTPException(409,"Emergency stop active")
+        return {"steps":[{"text":p[0],"kind":p[1]} for p in prepared],"executed":False,"source":source}
+    @app.get("/api/health")
+    def health():
+        provider=None
+        try:
+            choice=choose_model()
+            if choice:
+                provider,model,_=choice
+                state=model_state.get((provider,model),"not_checked")
+            else: state="disabled"
+        except ValueError: state="invalid_configuration"
+        return {"status":"ok","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
+    @app.get("/api/dashboard",dependencies=[Depends(auth)])
+    def dashboard(): return engine.dashboard()
+    @app.post("/api/task",dependencies=[Depends(auth)])
+    def task(req:TaskRequest): return call(engine.submit,req.text,req.idempotency_key)
+    @app.post("/api/workflows",dependencies=[Depends(auth)])
+    def workflow(req:WorkflowRequest): return call(engine.submit_workflow,[s.text for s in req.steps],req.idempotency_key)
+    @app.post("/api/goals",dependencies=[Depends(auth)])
+    def goal(req:GoalRequest): return call(engine.submit_goal,req.title,[step.text for step in req.steps],req.daily_at_utc,req.idempotency_key)
+    @app.get("/api/goals",dependencies=[Depends(auth)])
+    def goals(): return call(engine.list_goals)
+    @app.delete("/api/goals/{goal_id}",dependencies=[Depends(auth)])
+    def cancel_goal(goal_id:str): return call(engine.cancel_goal,goal_id)
+    @app.get("/api/workspace",dependencies=[Depends(auth)])
+    def workspace(): return call(engine.workspace_files)
+    @app.get("/api/artifacts",dependencies=[Depends(auth)])
+    def artifacts(): return call(engine.list_artifacts)
+    @app.get("/api/artifacts/{artifact_id}/download",dependencies=[Depends(auth)])
+    def download(artifact_id:str):
+        data,name,mime=call(engine.artifact_download,artifact_id)
+        return Response(content=data,media_type=mime,headers={"Content-Disposition":f'attachment; filename="{name}"',"X-Content-Type-Options":"nosniff"})
+    @app.delete("/api/schedules/{schedule_id}",dependencies=[Depends(auth)])
+    def cancel_schedule(schedule_id:str): return call(engine.cancel_schedule,schedule_id)
+    @app.post("/api/tasks/{task_id}/approve",dependencies=[Depends(auth)])
+    def approve(task_id:str): return call(engine.approve,task_id)
+    @app.post("/api/tasks/{task_id}/cancel",dependencies=[Depends(auth)])
+    def cancel(task_id:str): return call(engine.cancel,task_id)
+    @app.get("/api/memory/search",dependencies=[Depends(auth)])
+    def search(q:str=Query(min_length=1,max_length=200)): return call(engine.search_memory,q)
+    @app.post("/api/stop",dependencies=[Depends(auth)])
+    def stop(): return engine.set_stop(True)
+    @app.post("/api/resume",dependencies=[Depends(auth)])
+    def resume(): return engine.set_stop(False)
+    @app.delete("/api/memory/{memory_id}",dependencies=[Depends(auth)])
+    def delete(memory_id:str,confirm:bool=Query(default=False)):
+        if not confirm: raise HTTPException(409,"Explicit confirmation required")
+        return call(engine.delete_memory,memory_id)
+    web_root=Path(__file__).resolve().parent.parent / "web" / "out"
+    if web_root.is_dir() and (web_root / "index.html").is_file():
+        app.mount("/",StaticFiles(directory=web_root,html=True),name="dashboard")
+    return app

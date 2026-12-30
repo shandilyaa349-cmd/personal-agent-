@@ -1,0 +1,92 @@
+package com.aman.personalagent.calls
+
+import android.app.Notification
+import android.app.role.RoleManager
+import android.content.Context
+import android.content.Intent
+import android.service.notification.StatusBarNotification
+import android.telecom.TelecomManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Session-only metadata. Never reads notification extras, call log, contact list,
+ * the actual phone number, or audio. No backup/export/network operation here.
+ */
+object CallBridge {
+    private const val PREFS = "call_observation"
+    private const val ENABLED = "enabled"
+    private val lock = Any()
+    private val _events = MutableStateFlow<List<CallEvent>>(emptyList())
+    val events: StateFlow<List<CallEvent>> = _events.asStateFlow()
+    // Only process-local identifiers for notification deduplication. Never persisted or logged.
+    private val seen = LinkedHashSet<Int>()
+
+    fun isEnabled(context: Context): Boolean = synchronized(lock) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, false)
+    }
+
+    fun setEnabled(context: Context, enabled: Boolean): Unit = synchronized(lock) {
+        // Synchronous opt-out blocks further processing immediately and survives restart.
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(ENABLED, enabled).commit()
+        if (!enabled) clear()
+    }
+
+    fun clear(): Unit = synchronized(lock) {
+        _events.value = emptyList()
+        seen.clear()
+    }
+
+    fun hasRole(context: Context): Boolean {
+        val role = context.getSystemService(RoleManager::class.java) ?: return false
+        return role.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) &&
+            role.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+    }
+
+    fun roleRequest(context: Context): Intent? {
+        val role = context.getSystemService(RoleManager::class.java) ?: return null
+        return if (role.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) &&
+            !role.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+        ) role.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING) else null
+    }
+
+    internal fun observeScreened(context: Context, event: CallEvent): Unit = synchronized(lock) {
+        if (isEnabled(context) && hasRole(context)) {
+            _events.value = CallObservationPolicy.append(_events.value, event)
+        }
+    }
+
+    fun forgetMissedNotification(sbn: StatusBarNotification) = synchronized(lock) {
+        seen.remove(sbn.key.hashCode())
+    }
+
+    /**
+     * Call only from onNotificationPosted after overall monitoring consent is checked.
+     * Returns true for the precise category (whether recorded or not); it is not a chat message.
+     * Some dialers and older Android versions never emit this category; no fallback guess.
+     */
+    fun observeMissedNotification(context: Context, sbn: StatusBarNotification): Boolean {
+        val notification = sbn.notification
+        if (notification.category != CallObservationPolicy.MISSED_CATEGORY) return false
+        synchronized(lock) {
+            val dialer = runCatching {
+                context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
+            }.getOrNull()
+            if (!CallObservationPolicy.acceptsMissedNotification(
+                    sbn.packageName, notification.category, dialer, false,
+                )) return false
+            if (!isEnabled(context) || notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return true
+            // Use transient hash only, not sbn.key or sender identity in stored event.
+            val fingerprint = sbn.key.hashCode()
+            if (!seen.add(fingerprint)) return true
+            if (seen.size > 256) seen.remove(seen.first())
+            val source = if (sbn.packageName == "com.whatsapp" || sbn.packageName == "com.whatsapp.w4b")
+                "WhatsApp notification" else "Default dialer notification"
+            _events.value = CallObservationPolicy.append(_events.value,
+                CallEvent(CallKind.MISSED_NOTIFICATION, sbn.postTime, source = source))
+        }
+        return true
+    }
+}

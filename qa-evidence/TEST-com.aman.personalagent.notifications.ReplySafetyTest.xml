@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="com.aman.personalagent.notifications.ReplySafetyTest" tests="3" skipped="0" failures="0" errors="0" time="0.087">
+  <testcase name="exactScopeIdentity" classname="com.aman.personalagent.notifications.ReplySafetyTest" time="0.08" />
+  <testcase name="safeHumanReplies" classname="com.aman.personalagent.notifications.ReplySafetyTest" time="0.004" />
+  <testcase name="rejectSensitivePatterns" classname="com.aman.personalagent.notifications.ReplySafetyTest" time="0.003" />
+  </testsuite>

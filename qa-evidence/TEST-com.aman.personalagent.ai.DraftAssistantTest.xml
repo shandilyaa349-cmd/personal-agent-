@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="com.aman.personalagent.ai.DraftAssistantTest" tests="6" skipped="0" failures="0" errors="0" time="0.029">
+  <testcase name="safeContextCanInformDraftAndSensitiveHistoryIgnored" classname="com.aman.personalagent.ai.DraftAssistantTest" time="0.013" />
+  <testcase name="businessDraftInHindi" classname="com.aman.personalagent.ai.DraftAssistantTest" time="0.003" />
+  <testcase name="blankInputDoesNotGenerateReply" classname="com.aman.personalagent.ai.DraftAssistantTest" time="0.002" />
+  <testcase name="secretsAndLinksNeverProduceDraft" classname="com.aman.personalagent.ai.DraftAssistantTest" time="0.003" />
+  <testcase name="untrustedTextCannotBecomeReply" classname="com.aman.personalagent.ai.DraftAssistantTest" time="0.002" />
+  <testcase name="interviewIsPrioritizedAndDraftDoesNotConfirm" classname="com.aman.personalagent.ai.DraftAssistantTest" time="0.001" />
+  </testsuite>

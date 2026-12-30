@@ -1,0 +1,9 @@
+{
+  "provider": "llama.cpp",
+  "model": "qwen-local",
+  "elapsed_seconds": 7.03,
+  "draft": "\"Please review the meeting agenda before the next meeting.\"",
+  "executed": false,
+  "task_memory_unchanged": true,
+  "unauthenticated_model_request_rejected": true
+}

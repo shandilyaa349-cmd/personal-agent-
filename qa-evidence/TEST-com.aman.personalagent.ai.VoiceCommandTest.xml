@@ -1,0 +1,4 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="com.aman.personalagent.ai.VoiceCommandTest" tests="1" skipped="0" failures="0" errors="0" time="0.005">
+  <testcase name="allowlistOnly" classname="com.aman.personalagent.ai.VoiceCommandTest" time="0.005" />
+  </testsuite>

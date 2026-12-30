@@ -1,0 +1,116 @@
+"""Real browser + local API smoke test; synthetic data only. Run from project root.
+Requires Python Playwright and a local Chromium executable. No external accounts."""
+import os, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+root=Path(__file__).resolve().parents[2]
+with tempfile.TemporaryDirectory(prefix="personal-agent-browser-") as data:
+    proc=subprocess.Popen([sys.executable,"-m","local_agent","--data-dir",data],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(60):
+            try:
+                if urllib.request.urlopen("http://127.0.0.1:8765/api/health",timeout=.3).status==200:break
+            except OSError:time.sleep(.3)
+        else:raise RuntimeError("Service did not start")
+        assert proc.poll() is None
+        token=(Path(data)/"access.token").read_text()
+        with sync_playwright() as p:
+            browser=p.chromium.launch(headless=True,executable_path=os.getenv("CHROMIUM_PATH","/usr/bin/chromium"),args=["--no-sandbox"])
+            page=browser.new_page(viewport={"width":390,"height":844})
+            page.goto("http://127.0.0.1:8765/")
+            page.get_by_label("Local access token").fill(token)
+            page.get_by_role("button",name="Connect securely").click()
+            page.get_by_role("heading",name="What should I do?").wait_for()
+            page.get_by_label("Task instruction").fill("Model not configured test")
+            assert page.get_by_role("button",name="Ask local model").is_disabled()
+            def task(text):
+                page.get_by_label("Task instruction").fill(text)
+                page.get_by_role("button",name="Run task").click()
+                page.get_by_role("heading",name=text,exact=True).wait_for()
+                page.wait_for_function("document.getElementById('command').value === '' && !document.querySelector('button.btn.primary')?.textContent.includes('Working')")
+            task("Remember: Synthetic browser test memory")
+            page.get_by_role("button",name="Memory",exact=True).click()
+            page.get_by_text("Synthetic browser test memory",exact=True).wait_for()
+            page.get_by_role("button",name="Delete",exact=True).click()
+            page.get_by_role("button",name="Confirm delete").click()
+            page.get_by_text("No matching memories").wait_for()
+            page.get_by_role("button",name="Overview",exact=True).click()
+            task("Note: Synthetic browser test note")
+            task("Remind me in 10 minutes to synthetic browser task")
+            page.get_by_role("button",name="Stop agent").click()
+            page.get_by_text("AGENT PAUSED").wait_for()
+            page.get_by_role("button",name="Tasks",exact=True).click()
+            page.get_by_role("button",name="Cancel task").click()
+            page.get_by_role("button",name="Confirm cancellation").click()
+            page.get_by_text("cancelled",exact=True).wait_for()
+            page.get_by_role("button",name="Resume",exact=True).click()
+            page.get_by_role("button",name="Stop agent").wait_for()
+            page.get_by_role("button",name="Overview",exact=True).click()
+            page.get_by_label("Task instruction").fill("workflow: remember: Synthetic workflow memory; note: Synthetic workflow note")
+            page.get_by_role("button",name="Propose plan").click()
+            page.wait_for_function("document.getElementById('step-0').value.includes('Synthetic workflow memory')")
+            page.get_by_label("Step 1",exact=True).fill("Remember: Synthetic workflow memory")
+            page.get_by_label("Step 2",exact=True).fill("Document: Synthetic workflow document\nA verified local output")
+            page.get_by_role("button",name="Create workflow for approval").click()
+            page.get_by_role("heading",name="Workflow: 2 steps").wait_for()
+            page.get_by_text("workflow waiting",exact=True).first.wait_for()
+            page.get_by_role("button",name="Review & approve").click()
+            page.get_by_role("dialog").get_by_text("1. Remember: Synthetic workflow memory",exact=False).wait_for()
+            page.get_by_role("button",name="Confirm approval").click()
+            page.get_by_text("All workflow steps completed",exact=False).wait_for(timeout=20000)
+            page.get_by_role("button",name="Files",exact=True).click()
+            page.get_by_role("button",name="Download",exact=True).wait_for()
+            with page.expect_download() as download_info:
+                page.get_by_role("button",name="Download",exact=True).click()
+            assert download_info.value.path().stat().st_size>0
+            page.get_by_role("button",name="Overview",exact=True).click()
+            task("Email draft: Synthetic email subject\nDo not send this draft")
+            task("Daily briefing at 09:00 UTC")
+            page.get_by_role("button",name="Tasks",exact=True).click()
+            page.get_by_role("heading",name="Daily at 09:00 UTC").wait_for()
+            page.get_by_role("button",name="Cancel schedule").click()
+            page.get_by_role("button",name="Confirm cancellation").click()
+            page.get_by_role("button",name="Cancel schedule").wait_for(state="detached")
+            page.get_by_role("button",name="Overview",exact=True).click()
+            page.get_by_label("Step 1",exact=True).fill("Note: Synthetic recurring goal")
+            page.get_by_label("Step 2",exact=True).fill("List memories")
+            page.get_by_label("Goal title").fill("Synthetic daily goal")
+            page.get_by_label("Optional daily time (UTC)").fill("09:01")
+            page.get_by_role("button",name="Create goal for approval").click()
+            page.get_by_role("heading",name="Synthetic daily goal",exact=True).first.wait_for()
+            page.get_by_role("button",name="Review & approve").click()
+            page.get_by_role("dialog").get_by_text("Repeats every day at 09:01 UTC",exact=False).wait_for()
+            page.get_by_role("button",name="Confirm approval").click()
+            page.get_by_text("Daily recurrence: 09:01 UTC · Enabled",exact=True).wait_for()
+            page.get_by_role("button",name="Cancel goal").click()
+            page.get_by_role("button",name="Confirm cancellation").click()
+            page.get_by_text("Daily recurrence: 09:01 UTC · Not enabled",exact=True).wait_for()
+            page.get_by_role("button",name="Overview",exact=True).click()
+            task("workspace create: projects/synthetic.txt\nSynthetic file contents")
+            page.get_by_role("button",name="Review & approve").click()
+            page.get_by_role("dialog").get_by_text("workspace/projects/synthetic.txt",exact=False).wait_for()
+            page.get_by_role("button",name="Confirm approval").click()
+            page.get_by_role("button",name="Files",exact=True).click()
+            page.get_by_role("heading",name="projects/synthetic.txt").wait_for()
+            page.get_by_role("button",name="Prepare read request").click()
+            assert page.get_by_label("Task instruction").input_value()=="workspace read: projects/synthetic.txt"
+            task("workspace read: projects/synthetic.txt")
+            page.get_by_role("button",name="Review & approve").click()
+            page.get_by_role("button",name="Confirm approval").click()
+            page.get_by_text("Synthetic file contents",exact=True).wait_for()
+            page.get_by_role("button",name="Activity",exact=True).click()
+            page.get_by_role("heading",name="Activity log").wait_for()
+            assert page.locator("body").evaluate("(el)=>el.scrollWidth")<=390, "Mobile width overflows"
+            assert any((Path(data)/"notes").glob("*"))
+            page.get_by_role("button",name="Overview",exact=True).click()
+            page.get_by_role("heading",name="Activity timeline").wait_for()
+            assert page.locator("body").evaluate("(el)=>el.scrollWidth")<=390
+            page.set_viewport_size({"width":1440,"height":1000})
+            assert page.locator("body").evaluate("(el)=>el.scrollWidth")<=1440
+            if os.getenv("SCREENSHOT_PATH"):
+                page.screenshot(path=os.environ["SCREENSHOT_PATH"],full_page=False)
+            browser.close()
+        print("PASS real browser: auth, memory create/delete, note, schedule, STOP, cancel while paused, resume, activity, mobile layout, disabled model button, workflow approval and completion, artifact download, email draft, recurring schedule cancel, recurring goal approval/disable, workspace create/read approval, desktop layout and timeline")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

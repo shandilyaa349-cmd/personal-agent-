@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="com.aman.personalagent.calls.CallObservationPolicyTest" tests="3" skipped="0" failures="0" errors="0" time="0.019">
+  <testcase name="boundedHistoryKeepsNewest" classname="com.aman.personalagent.calls.CallObservationPolicyTest" time="0.015" />
+  <testcase name="acceptsOnlyExplicitMissedCallCategoryFromPermittedSources" classname="com.aman.personalagent.calls.CallObservationPolicyTest" time="0.001" />
+  <testcase name="onlyNetworkFailureFlagsPossibleSpam" classname="com.aman.personalagent.calls.CallObservationPolicyTest" time="0.001" />
+  </testsuite>
