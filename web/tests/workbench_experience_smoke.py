@@ -51,6 +51,9 @@ with tempfile.TemporaryDirectory(prefix="workbench-v11-") as temp, patch.dict(os
             page.get_by_role("button",name="Save inbox details").click()
             page.get_by_text("Inbox metadata saved.").wait_for()
             expect(page.get_by_label("Message",exact=True)).to_have_value("Synthetic owner test message")
+            # Metadata save status can render before its reload/finally clears busy.
+            # Wait for the actual send control, then exercise the keyboard shortcut.
+            expect(page.get_by_role("button",name="Send message",exact=True)).to_be_enabled()
             page.get_by_label("Message",exact=True).press("Control+Enter")
             rail=page.get_by_label("Assistant activity and artifact workspace")
             expect(rail.get_by_label("Live chat activity")).to_contain_text("Generating")
@@ -90,6 +93,6 @@ with tempfile.TemporaryDirectory(prefix="workbench-v11-") as temp, patch.dict(os
             if os.getenv("WORKBENCH_SCREENSHOT_DIR"):
                 page.screenshot(path=str(Path(os.environ["WORKBENCH_SCREENSHOT_DIR"])/"v11-mobile.png"))
             browser.close()
-        print("PASS headed Chrome: local persistent conversation navigation, keyboard send, actual synthetic live stream and saved history, recorded results, reduced polling preference and mobile size")
+        print("PASS actual Chrome: local persistent conversation navigation, keyboard send, actual synthetic live stream and saved history, recorded results, reduced polling preference and mobile size")
     finally:
         server.should_exit=True;worker.join(15);sock.close();assert not worker.is_alive()
