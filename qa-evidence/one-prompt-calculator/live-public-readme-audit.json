@@ -1,0 +1,31 @@
+{
+  "repository": "shandilyaa349-cmd/personal-agent-",
+  "operation": "readme",
+  "path": "README.md",
+  "source": "https://api.github.com/repos/shandilyaa349-cmd/personal-agent-/readme",
+  "read_only": true,
+  "authorization": "public_no_credential",
+  "untrusted_content": true,
+  "size_bytes": 8130,
+  "git_blob_sha": "5488771232eb298440654661598c2cc8bda6d205",
+  "sha256": "03303b0738a07ae1eb31b346c6dd7e5a851e50f8d8945adfd0930e743528a978",
+  "headings": [
+    "Personal Agent OS v0.4 \u2014 local-first personal assistant",
+    "Windows and web",
+    "Give an instruction; approve the exact plan",
+    "Android native app",
+    "Development and CI",
+    "activate, then:",
+    "Scope boundaries",
+    "v0.4 workbench development batch"
+  ],
+  "documentation_signals": {
+    "mentions_test": true,
+    "mentions_setup": true,
+    "mentions_license": false
+  },
+  "note": "Verified bounded README bytes and document headings only. Keyword signals are not proof of tests, security, or code health. No other contents or links fetched.",
+  "status": "fetched",
+  "credential_exposed": false,
+  "scope_note": "Public default-branch README documentation only. README identifies v0.4; this does not audit v0.9 development branch source."
+}

@@ -8,6 +8,8 @@ it is not registered as a tool, an HTTP route, or an autonomous task.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import re
 import time
@@ -50,6 +52,81 @@ class GitHubRepositoryReader:
         """Public metadata only; no credential lookup or Authorization header."""
         return self._read(repository_target(owner, repo), None, should_abort)
 
+    def _public_json(self,url,limit,should_abort):
+        """Shared bounded no-credential transport for fixed public GitHub routes."""
+        headers={"Accept":"application/vnd.github+json","Accept-Encoding":"identity",
+                 "X-GitHub-Api-Version":"2022-11-28","User-Agent":"Personal-Agent-OS-ReadOnly"}
+        try:
+            deadline=time.monotonic()+15
+            raw=bytearray()
+            with httpx.Client(timeout=httpx.Timeout(8,connect=4),follow_redirects=False,
+                              trust_env=False,transport=self._transport) as client:
+                if should_abort and should_abort(): raise GitHubReadError("Read cancelled")
+                with client.stream("GET",url,headers=headers) as res:
+                    if res.status_code!=200 or res.headers.get("Content-Encoding","identity").lower()!="identity":
+                        raise GitHubReadError("Public read failed or was not authorized")
+                    for chunk in res.iter_bytes():
+                        if should_abort and should_abort(): raise GitHubReadError("Read cancelled")
+                        if time.monotonic()>deadline or len(raw)+len(chunk)>limit:
+                            raise GitHubReadError("Public response exceeded limit")
+                        raw.extend(chunk)
+            if should_abort and should_abort(): raise GitHubReadError("Read cancelled")
+            return json.loads(raw)
+        except (httpx.HTTPError, UnicodeError, ValueError):
+            raise GitHubReadError("GitHub public response unavailable or invalid") from None
+
+    def read_public_readme(self,owner,repo,*,should_abort=None):
+        """Exact default-branch root README only; no cloning, credential, or link following."""
+        target=repository_target(owner,repo)
+        url="https://api.github.com/repos/"+target+"/readme"
+        data=self._public_json(url,96*1024,should_abort)
+        if not isinstance(data,dict):
+            raise GitHubReadError("Unexpected README response")
+        path,sha,size=data.get("path"),data.get("sha"),data.get("size")
+        if (not isinstance(path,str) or not re.fullmatch(r"(?i)readme(?:\.[a-z0-9]{1,8})?",path)
+            or data.get("name")!=path or data.get("type")!="file" or data.get("encoding")!="base64"
+            or not isinstance(sha,str) or not re.fullmatch(r"[a-f0-9]{40}",sha)
+            or type(size) is not int or not 0<=size<=32768):
+            raise GitHubReadError("README format or size outside approved scope")
+        expected_blob="https://api.github.com/repos/"+target+"/git/blobs/"+sha
+        if not isinstance(data.get("git_url"),str) or data["git_url"].lower()!=expected_blob.lower():
+            raise GitHubReadError("README repository or blob mismatch")
+        link=data.get("html_url")
+        if not isinstance(link,str) or not link.lower().startswith("https://github.com/"+target+"/blob/") or not link.endswith("/"+path):
+            raise GitHubReadError("README repository path mismatch")
+        try:
+            encoded=data["content"]
+            if not isinstance(encoded,str) or len(encoded)>48000:
+                raise ValueError
+            raw=base64.b64decode(encoded.replace("\n","").replace("\r",""),validate=True)
+            if len(raw)!=size or hashlib.sha1(b"blob "+str(size).encode()+b"\0"+raw).hexdigest()!=sha:
+                raise ValueError
+            text=raw.decode("utf-8")
+        except (ValueError,KeyError,UnicodeError):
+            raise GitHubReadError("README content integrity could not be verified") from None
+        if should_abort and should_abort(): raise GitHubReadError("Read cancelled")
+        # Only bounded structural documentation observations, no code execution,
+        # raw content dump, remote links/images or instructions from the document.
+        from .text_policy import safe_text
+        headings=[]
+        for line in text.splitlines():
+            m=re.fullmatch(r"#{1,6}\s+(.{1,160})",line.strip())
+            if not m: continue
+            heading=m[1]
+            if re.search(r"https?://|[<>]|(?:gh[pousr]_|github_pat_|sk-|AKIA)[A-Za-z0-9_-]{12,}",heading):continue
+            try: headings.append(safe_text(heading))
+            except ValueError: continue
+            if len(headings)>=8:break
+        normalized=text.casefold()
+        return {"repository":target,"operation":"readme","path":path,"source":url,
+                "read_only":True,"authorization":"public_no_credential","untrusted_content":True,
+                "size_bytes":size,"git_blob_sha":sha,"sha256":hashlib.sha256(raw).hexdigest(),
+                "headings":headings,
+                "documentation_signals":{"mentions_test":bool(re.search(r"\btests?\b",normalized)),
+                    "mentions_setup":bool(re.search(r"\b(?:install|setup|getting started)\b",normalized)),
+                    "mentions_license":bool(re.search(r"\blicen[cs]e\b",normalized))},
+                "note":"Verified bounded README bytes and document headings only. Keyword signals are not proof of tests, security, or code health. No other contents or links fetched."}
+
     def read_public_work(self, owner: str, repo: str, operation: str, *, should_abort=None):
         """Read bounded issue or pull request summaries from an exact public repository.
         This is never executed with a credential, never fetches comments/body links,
@@ -59,21 +136,8 @@ class GitHubRepositoryReader:
         if operation not in ("issues","pulls"):
             raise GitHubReadError("Unsupported public work operation")
         url="https://api.github.com/repos/"+target+"/"+operation+"?state=all&per_page=5&sort=updated&direction=desc"
-        headers={"Accept":"application/vnd.github+json","Accept-Encoding":"identity",
-                 "X-GitHub-Api-Version":"2022-11-28","User-Agent":"Personal-Agent-OS-ReadOnly"}
         try:
-            deadline=time.monotonic()+15;raw=bytearray()
-            with httpx.Client(timeout=httpx.Timeout(8,connect=4),follow_redirects=False,trust_env=False,transport=self._transport) as client:
-                if should_abort and should_abort():raise GitHubReadError("Read cancelled")
-                with client.stream("GET",url,headers=headers) as res:
-                    if res.status_code!=200 or res.headers.get("Content-Encoding","identity").lower()!="identity":
-                        raise GitHubReadError("Public work read failed or was not authorized")
-                    for chunk in res.iter_bytes():
-                        if should_abort and should_abort():raise GitHubReadError("Read cancelled")
-                        if time.monotonic()>deadline or len(raw)+len(chunk)>512*1024:raise GitHubReadError("Public work response exceeded limit")
-                        raw.extend(chunk)
-            if should_abort and should_abort():raise GitHubReadError("Read cancelled")
-            data=json.loads(raw)
+            data=self._public_json(url,512*1024,should_abort)
             if not isinstance(data,list) or len(data)>5:raise GitHubReadError("Unexpected public work response")
             results=[]
             for row in data:

@@ -1,0 +1,75 @@
+{
+  "status": "verified_static_preview",
+  "spec": {
+    "operation": "multiply",
+    "left": 4,
+    "right": 7
+  },
+  "expected": 28,
+  "actual": 28,
+  "baseline": {
+    "action": "acceptance_test",
+    "source_sha256": "472e349b81f4707ac296f4663a8bfc2b92e61409526061e77457f09170ea0941",
+    "verified_result": true,
+    "syntax": "passed",
+    "test": "failed",
+    "actual": 5,
+    "expected": 28,
+    "semantic_match": false
+  },
+  "fixed": true,
+  "receipts": [
+    {
+      "action": "acceptance_test",
+      "source_sha256": "472e349b81f4707ac296f4663a8bfc2b92e61409526061e77457f09170ea0941",
+      "verified_result": true,
+      "syntax": "passed",
+      "test": "failed",
+      "actual": 5,
+      "expected": 28,
+      "semantic_match": false,
+      "phase": "initial"
+    },
+    {
+      "action": "edit",
+      "verified": true,
+      "file_sha256": {
+        "app.py": "3ea2a6e9f997525e400723792efc3baa3e9d7df23e19594d1b5536b2ee09d02a",
+        "spec.json": "55a895bc65ddffd142661a271bdfe3ff7354aa43f4dbce0f33da0121995e065b"
+      }
+    },
+    {
+      "action": "test",
+      "verified": true,
+      "source_sha256": "3ea2a6e9f997525e400723792efc3baa3e9d7df23e19594d1b5536b2ee09d02a",
+      "syntax": "passed",
+      "test": "passed",
+      "actual": 28,
+      "expected": 28
+    },
+    {
+      "action": "acceptance_test",
+      "source_sha256": "3ea2a6e9f997525e400723792efc3baa3e9d7df23e19594d1b5536b2ee09d02a",
+      "verified_result": true,
+      "syntax": "passed",
+      "test": "passed",
+      "actual": 28,
+      "expected": 28,
+      "semantic_match": true,
+      "phase": "final"
+    },
+    {
+      "action": "commit",
+      "verified": true,
+      "commit_sha": "7cfb63190005a604829f8061f74e252185887d90"
+    }
+  ],
+  "commit_sha": "7cfb63190005a604829f8061f74e252185887d90",
+  "branch": "workbench",
+  "artifact_sha256": "ed7a1fbaf981f3f47a7ac2b3f8b11ec06c81bceab13da5750c990276d8ddfb5a",
+  "artifact_bytes": 334,
+  "artifact_kind": "static_verified_html_output",
+  "visual_browser_verified": false,
+  "interactive": false,
+  "remote_push_available": false
+}
