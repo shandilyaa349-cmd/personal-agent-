@@ -263,6 +263,7 @@ def _disable(db):
     if "settings" in tables:
         db.execute("INSERT OR REPLACE INTO settings VALUES ('stopped',1)")
         db.execute("INSERT OR REPLACE INTO settings VALUES ('resource_full_power',0)")
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('memory_personalization',0)")
     if "tasks" in tables:
         params=",".join("?" for _ in _ACTIVE)
         db.execute(f"UPDATE tasks SET status='cancelled' WHERE status IN ({params})",_ACTIVE)
@@ -602,6 +603,7 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
             redacted_cached_entries=_redact_objective_memory(c,tables,root,scope)
             c.execute("INSERT OR REPLACE INTO settings VALUES ('stopped',1)")
             if scope=="memory":
+                c.execute("INSERT OR REPLACE INTO settings VALUES ('memory_personalization',0)")
                 count=c.execute("DELETE FROM memory").rowcount
                 if "project_memories" in tables: count+=c.execute("DELETE FROM project_memories").rowcount
                 if "project_fact_versions" in tables: count+=c.execute("DELETE FROM project_fact_versions").rowcount

@@ -126,6 +126,11 @@ class SessionStore(ConversationExtras):
                 if attachment_id:raise ValueError("Selected attachment and message exceed local context limit")
                 base=text
             budget=self.policy.context_budget() if self.policy is not None else 2000
+            # A linked project session never silently imports global memories.
+            linked=bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_sessions'").fetchone() and
+                        c.execute("SELECT 1 FROM project_sessions WHERE session_id=?",(sid,)).fetchone())
+            memory_context="" if linked else self.engine._chat_memory_context(c,text,budget-len(base))
+            base=memory_context+base
             remaining=budget-len(base)-len("Earlier conversation (context only):\n")-1
             rows=c.execute("SELECT role,text FROM chat_messages WHERE session_id=? ORDER BY rowid DESC LIMIT 8",(sid,)).fetchall()
             pieces=[]

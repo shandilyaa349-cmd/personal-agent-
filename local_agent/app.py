@@ -46,6 +46,10 @@ class SessionTitle(BaseModel):
 class SessionArchive(BaseModel):
     model_config = ConfigDict(extra="forbid")
     archived: bool
+class MemoryPersonalization(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+    confirm: bool = Field(strict=True)
 class MemoryEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1,max_length=2000)
@@ -332,13 +336,14 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         return call(sessions.finish,sid,mid,answer,status)
     @app.post("/api/chat",dependencies=[Depends(auth)])
     @app.post("/api/ai/draft",dependencies=[Depends(auth)])
-    def ai_draft(req:TaskRequest):
+    def ai_draft(req:TaskRequest,request:Request):
         if engine.stopped(): raise HTTPException(409,"Emergency stop active")
         try:
             choice=choose_model()
             if not choice: raise HTTPException(503,"Local model not configured")
             provider,model,draft_fn=choice
-            answer=draft_fn(req.text,model)
+            prompt=engine.personalized_chat_prompt(req.text,policy.context_budget()) if request.url.path=="/api/chat" else req.text
+            answer=draft_fn(prompt,model)
             model_state[(provider,model)]="responded"
             if engine.stopped(): raise HTTPException(409,"Emergency stop active; draft discarded")
             return {"draft":answer,"model":model,"executed":False,"provider":provider}
@@ -439,6 +444,12 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     def approve(task_id:str): return call(engine.approve,task_id)
     @app.post("/api/tasks/{task_id}/cancel",dependencies=[Depends(auth)])
     def cancel(task_id:str): return call(engine.cancel,task_id)
+    @app.get("/api/memory/personalization",dependencies=[Depends(auth)])
+    def memory_personalization(): return call(engine.memory_personalization)
+    @app.put("/api/memory/personalization",dependencies=[Depends(auth)])
+    def update_memory_personalization(req:MemoryPersonalization):
+        if req.confirm is not True:raise HTTPException(400,"Explicit owner confirmation required")
+        return call(engine.set_memory_personalization,req.enabled)
     @app.get("/api/memory/search",dependencies=[Depends(auth)])
     def search(q:str=Query(min_length=1,max_length=200)): return call(engine.search_memory,q)
     @app.get("/api/memory/manage",dependencies=[Depends(auth)])

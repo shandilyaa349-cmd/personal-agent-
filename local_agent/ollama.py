@@ -19,7 +19,7 @@ def draft(text: str,model: str,transport=None,*,planning: bool=False) -> str:
     text=safe_text(text)
     system_instruction=("Return only a JSON array of proposed command strings. This is a preview; no actions execute."
                         if planning else "Draft a helpful text reply only. Do not propose actions or claim execution.")
-    # Do not include any memories, credentials or system data.
+    # The caller supplies bounded, owner-authorized context. No adapter-side retrieval.
     # Fixed loopback address, never environment proxies or redirects.
     payload={
             "model":model,"prompt":system_instruction+"\nUser text:\n"+text,
