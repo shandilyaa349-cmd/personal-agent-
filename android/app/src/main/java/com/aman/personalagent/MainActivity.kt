@@ -30,11 +30,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.aman.personalagent.ai.*
 import com.aman.personalagent.agent.*
 import com.aman.personalagent.calls.CallBridge
 import com.aman.personalagent.memory.*
 import com.aman.personalagent.notifications.*
+import com.aman.personalagent.pairing.PhonePairingClient
+import com.aman.personalagent.pairing.PhonePairingPanel
+import com.aman.personalagent.pairing.PhoneQrImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,7 +69,35 @@ class MainActivity : ComponentActivity() {
     }
 
     private var voice: OfflineVoice? = null
-    private var foreground = false
+    @Volatile private var foreground = false
+    @Volatile private var phoneFocus = false
+    private var pairingEpoch by mutableIntStateOf(0)
+    private var qrData by mutableStateOf<String?>(null)
+    private var qrStatus by mutableStateOf<String?>(null)
+    private var qrRequested = false
+    private var qrGeneration = 0L
+    private val qrPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (qrRequested) {
+            qrRequested = false
+            val generation = qrGeneration
+            if (uri != null) lifecycleScope.launch {
+                val decoded=withContext(Dispatchers.IO){runCatching { PhoneQrImport.read(contentResolver,uri) }.getOrNull()}
+                if(generation==qrGeneration && !getSharedPreferences("agent_control",MODE_PRIVATE).getBoolean("stopped",false)) {
+                    qrData=decoded
+                    qrStatus=if(decoded==null) "QR image could not be decoded within size limits." else "QR text imported. Review before any connection."
+                }
+            }
+        }
+    }
+    private fun choosePairingQr() {
+        if (!foreground || !phoneFocus || getSharedPreferences("agent_control",MODE_PRIVATE).getBoolean("stopped",false)) return
+        qrRequested=true;qrData=null;qrStatus=null;qrGeneration++
+        qrPicker.launch("image/*")
+    }
+    private val phonePairing by lazy { PhonePairingClient(this, stopped = {
+        getSharedPreferences("agent_control", MODE_PRIVATE).getBoolean("stopped",false) || !foreground || !phoneFocus
+    }) }
+    private fun releasePhonePairing() { phonePairing.cancel(); pairingEpoch++ }
     private fun voiceAllowed(): Boolean = VoiceSafety.mayInteract(
         foreground, hasWindowFocus(),
         getSharedPreferences("agent_control", MODE_PRIVATE).getBoolean("stopped", false)
@@ -88,17 +120,19 @@ class MainActivity : ComponentActivity() {
             )) { Dashboard() }
         }
     }
-    override fun onResume() { super.onResume(); foreground = true; refresh++ }
+    override fun onResume() { super.onResume(); foreground = true; phoneFocus=hasWindowFocus(); refresh++ }
     override fun onPause() {
         foreground = false
         releaseVoice()
+        releasePhonePairing()
         super.onPause()
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) releaseVoice()
+        phoneFocus=hasFocus
+        if (!hasFocus) { releaseVoice(); releasePhonePairing() }
     }
-    override fun onDestroy() { releaseVoice(); super.onDestroy() }
+    override fun onDestroy() { releaseVoice(); releasePhonePairing(); super.onDestroy() }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable private fun Dashboard() {
@@ -130,6 +164,8 @@ class MainActivity : ComponentActivity() {
         val listState = rememberLazyListState()
         val stopAll: () -> Unit = {
             stopped = true; agentPrefs.edit().putBoolean("stopped",true).commit()
+            releasePhonePairing()
+            qrRequested=false;qrGeneration++;qrData=null;qrStatus=null
             NotificationBridge.setEnabled(this, false); enabled = false
             CallBridge.setEnabled(this, false); CallBridge.clear(); callEnabled = false
             LocalMemory.setEnabled(this, false); rememberMessages = false
@@ -554,6 +590,7 @@ class MainActivity : ComponentActivity() {
                                 TextButton(enabled = !stopped, onClick = { releaseVoice(); status = "Voice cancelled." }) { Text("Cancel voice") }
                             }
                         }
+                        item { key(pairingEpoch) { PhonePairingPanel(phonePairing,stopped,::choosePairingQr,qrData,qrStatus,{qrData=null;qrStatus=null}) } }
                         item { EmptyCard("Integration status", "Rule-based draft engine enabled. Llama.cpp, Sherpa-ONNX, desktop Ollama, WebRTC and official WhatsApp Business Calling are not integrated in this build. SIM and personal WhatsApp call audio are restricted.") }
                     }
                 }

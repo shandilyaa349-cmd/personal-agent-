@@ -12,8 +12,11 @@ android {
         applicationId = "com.aman.personalagent"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 7
+        versionName = "0.7.0"
+        manifestPlaceholders["appLabel"] = "Personal Agent"
+        manifestPlaceholders["screeningLabel"] = "Personal call screening"
+        manifestPlaceholders["listenerLabel"] = "Permitted WhatsApp notifications"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
@@ -23,9 +26,19 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
-    buildTypes { release { isMinifyEnabled = false } }
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".candidate"
+            versionNameSuffix = "-candidate"
+            manifestPlaceholders["appLabel"] = "Personal Agent Candidate"
+            manifestPlaceholders["screeningLabel"] = "Candidate call screening"
+            manifestPlaceholders["listenerLabel"] = "Candidate permitted WhatsApp notifications"
+        }
+        release { isMinifyEnabled = false }
+    }
 }
 dependencies {
+    implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))

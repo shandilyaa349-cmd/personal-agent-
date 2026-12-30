@@ -1,0 +1,165 @@
+package com.aman.personalagent.pairing
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import javax.net.ssl.HttpsURLConnection
+import java.util.concurrent.CancellationException
+
+internal data class PhoneOffer(
+    val offerId: String, val fingerprint: String, val certificate: String,
+    val scopes: List<String>, val expires: Long, val message: ByteArray, val nonce: String
+)
+internal data class PhoneGrant(
+    val deviceId: String, val fingerprint: String, val certificate: String, val scopes: List<String>
+)
+
+/** Explicit foreground reads only. Grant metadata private; snapshots and offers memory-only. */
+internal class PhonePairingClient(
+    context: Context,
+    private val stopped: () -> Boolean,
+    private val identity: PhoneIdentity = PhoneIdentity()
+) {
+    private val prefs = context.applicationContext.getSharedPreferences("phone_pairing_v1",Context.MODE_PRIVATE)
+    private val lock = Any()
+    private var generation = 0L
+    private var active: HttpsURLConnection? = null
+    private fun now(): Long = System.currentTimeMillis()/1000L
+
+    fun createIdentity(): String { require(!stopped()); return identity.createOrGet() }
+    fun publicKey(): String? = identity.publicKey()
+    fun fingerprint(public: String) = PhoneProtocol.sha256(PhoneProtocol.decode(public,200))
+
+    private fun start(): Long {
+        val (ticket,previous) = synchronized(lock) {
+            require(!stopped()) { "Phone requests are paused." }
+            generation++
+            val old=active
+            active=null
+            generation to old
+        }
+        previous?.disconnect()
+        return ticket
+    }
+    private fun checkpoint(ticket: Long) = synchronized(lock) {
+        if (ticket != generation || stopped()) throw CancellationException("Phone operation cancelled.")
+    }
+    fun cancel() {
+        val previous = synchronized(lock) {
+            generation++
+            val old=active
+            active=null
+            old
+        }
+        // Invalidate synchronously, then close the socket without blocking Android UI.
+        if (previous != null) Thread({ runCatching { previous.disconnect() } },"phone-pairing-cancel").apply { isDaemon=true }.start()
+    }
+    private fun post(route: PinnedLoopback.Route, pin: String, body: JSONObject, ticket: Long): JSONObject =
+        PinnedLoopback.post(route,pin,body,
+            register={ c -> synchronized(lock) { checkpoint(ticket); active=c } },
+            unregister={ c -> synchronized(lock) { if (active === c) active=null } },
+            checkpoint={ checkpoint(ticket) })
+
+    private fun list(array: JSONArray): List<String> = (0 until array.length()).map { array.getString(it) }
+
+    fun prepareOffer(value: String): PhoneOffer {
+        require(value.length in 1..12000)
+        val json = JSONObject(value)
+        val fields = setOf("protocol","endpoint","certificate_sha256","offer_id","fingerprint","scopes","expires_at","message")
+        require(json.keys().asSequence().toSet() == fields)
+        require(json.getString("protocol") == PhoneProtocol.NAME && json.getString("endpoint") == PhoneProtocol.ENDPOINT)
+        val id = json.getString("offer_id")
+        val expected = json.getString("fingerprint")
+        val pin = json.getString("certificate_sha256")
+        val allowed = list(json.getJSONArray("scopes"))
+        val expires = json.getLong("expires_at")
+        val message = PhoneProtocol.decode(json.getString("message"),4096)
+        val claims = JSONObject(String(message,Charsets.US_ASCII))
+        val nonce = claims.getString("nonce")
+        require(expected == fingerprint(requireNotNull(identity.publicKey())))
+        PhoneProtocol.verifyPair(message,id,expected,allowed,expires,nonce,pin,now())
+        return PhoneOffer(id,expected,pin,allowed,expires,message,nonce)
+    }
+
+    fun enroll(offer: PhoneOffer, comparedPin: String): PhoneGrant {
+        val ticket = start()
+        require(comparedPin.trim() == offer.certificate)
+        require(fingerprint(requireNotNull(identity.publicKey())) == offer.fingerprint)
+        PhoneProtocol.verifyPair(offer.message,offer.offerId,offer.fingerprint,offer.scopes,
+            offer.expires,offer.nonce,offer.certificate,now())
+        checkpoint(ticket)
+        val signature = identity.sign(offer.message,offer.fingerprint)
+        val result = post(PinnedLoopback.Route.PAIR,offer.certificate,JSONObject()
+            .put("offer_id",offer.offerId).put("signature",signature),ticket)
+        val id = result.getString("device_id")
+        val actual = result.getString("fingerprint")
+        val scopes = list(result.getJSONArray("scopes"))
+        require(PhoneProtocol.id(id) && actual == offer.fingerprint && scopes == offer.scopes && !result.getBoolean("revoked"))
+        val grant = PhoneGrant(id,actual,offer.certificate,scopes)
+        synchronized(lock) {
+            checkpoint(ticket)
+            require(prefs.edit().putString("device_id",id).putString("fingerprint",actual)
+                .putString("certificate",offer.certificate).putString("scopes",JSONArray(scopes).toString()).commit())
+        }
+        return grant
+    }
+
+    fun grant(): PhoneGrant? = runCatching {
+        val id = prefs.getString("device_id",null) ?: return null
+        val fingerprint = requireNotNull(prefs.getString("fingerprint",null))
+        val cert = requireNotNull(prefs.getString("certificate",null))
+        val scopes = list(JSONArray(requireNotNull(prefs.getString("scopes",null))))
+        require(PhoneProtocol.id(id) && PhoneProtocol.fingerprint(cert) && PhoneProtocol.scopes(scopes))
+        require(this.fingerprint(requireNotNull(identity.publicKey())) == fingerprint)
+        PhoneGrant(id,fingerprint,cert,scopes)
+    }.getOrNull()
+
+    fun snapshot(grant: PhoneGrant, operation: String): String {
+        val ticket = start()
+        require(grant == this.grant() && PhoneProtocol.scope(operation) && operation in grant.scopes)
+        val challenge = post(PinnedLoopback.Route.CHALLENGE,grant.certificate,JSONObject()
+            .put("device_id",grant.deviceId).put("operation",operation),ticket)
+        val id = challenge.getString("challenge_id")
+        val expires = challenge.getLong("expires_at")
+        val raw = PhoneProtocol.decode(challenge.getString("message"),4096)
+        val claims = JSONObject(String(raw,Charsets.US_ASCII))
+        require(challenge.getString("operation") == operation)
+        PhoneProtocol.verifyChallenge(raw,grant.deviceId,id,operation,expires,claims.getString("nonce"),
+            grant.certificate,now())
+        checkpoint(ticket)
+        val proof = identity.sign(raw,grant.fingerprint)
+        val result = post(PinnedLoopback.Route.EXECUTE,grant.certificate,JSONObject()
+            .put("device_id",grant.deviceId).put("challenge_id",id).put("signature",proof),ticket)
+        require(result.getString("operation") == operation)
+        val data = result.getJSONObject("result")
+        if (operation == "status.read") {
+            require(data.keys().asSequence().toSet() == setOf("status","transport") && data.getString("status")=="ok" && data.getString("transport")=="private-loopback-tls")
+        } else {
+            val resourceId = operation.substringAfter(':')
+            val unavailable = data.keys().asSequence().toSet() == setOf("status") &&
+                data.getString("status")=="resource_unavailable"
+            if (!unavailable) require(data.getString("id") == resourceId)
+            if (operation.startsWith("job.read:")) require(unavailable ||
+                data.keys().asSequence().toSet() == setOf("id","kind","status","created_at","due_at"))
+            if (operation.startsWith("notification.read:")) require(unavailable ||
+                data.keys().asSequence().toSet() == setOf("id","kind","created_at"))
+            if (operation.startsWith("session.read:") && !unavailable) {
+                require(data.keys().asSequence().toSet() == setOf("id","title","archived","created_at","updated_at","messages","message_limit"))
+                val messages=data.getJSONArray("messages")
+                require(data.getInt("message_limit")==20 && messages.length()<=20)
+                for (i in 0 until messages.length()) require(messages.getJSONObject(i).keys().asSequence().toSet() == setOf("id","role","text","created_at","status"))
+            }
+        }
+        checkpoint(ticket)
+        return data.toString(2)
+    }
+
+    /** Delete the non-exportable identity locally; revoke the desktop grant separately. */
+    fun forget() {
+        cancel()
+        synchronized(lock) {
+            require(prefs.edit().clear().commit())
+            identity.remove()
+        }
+    }
+}
