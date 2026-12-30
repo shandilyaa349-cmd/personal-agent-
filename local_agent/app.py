@@ -364,6 +364,8 @@ def create_app(root: Path | None = None) -> FastAPI:
     desktop_editor=install_editor(app,engine,auth)
     from .workspace_revisions import install_workspace_revisions
     workspace_revisions=install_workspace_revisions(app,engine,auth)
+    from .project_store import install_projects
+    install_projects(app,engine,auth,call)
     from .device_pairing import install_pairing
     install_pairing(app,engine,sessions,auth)
     from .browser_lab import router as browser_lab_router
