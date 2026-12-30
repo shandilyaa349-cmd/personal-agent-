@@ -167,6 +167,15 @@ class CredentialVault:
         except OSError:
             raise VaultError("Vault is busy or its write lock is unavailable") from None
         try:
+            # An offline confirmed reset must not race a separate vault CLI
+            # writer. The reset also refuses an already-held .write-lock.
+            from .maintenance import _no_recovery, MaintenanceError
+            meta = self._root / ".maintenance"
+            if meta.exists():
+                try:
+                    _no_recovery(meta)
+                except MaintenanceError:
+                    raise VaultError("Workspace maintenance blocks credential changes") from None
             yield
         finally:
             os.close(fd)
@@ -237,6 +246,19 @@ class CredentialVault:
         with self._lock:
             return {"available": True, "grants": [self._public(gid, r) for gid,r in self._load().items()]}
 
+    def _maintenance_epoch(self):
+        from .maintenance import _journal, MaintenanceError
+        meta = self._root / ".maintenance"
+        if not meta.exists():
+            return None
+        try:
+            journal = _journal(meta)
+            if journal and journal["state"] == "in_progress":
+                raise VaultError("Workspace maintenance blocks credential changes")
+            return journal["id"] if journal else None
+        except MaintenanceError:
+            raise VaultError("Workspace maintenance blocks credential changes") from None
+
     def request_approval(self, connector, account, scopes):
         if not self.available():
             raise VaultError("Secure local credential storage is unavailable")
@@ -248,7 +270,7 @@ class CredentialVault:
             if len(self._pending) >= MAX_PENDING:
                 raise VaultError("Too many pending approvals")
             token = secrets.token_urlsafe(32)
-            self._pending[token] = (connector, account, chosen, now + _APPROVAL_SECONDS)
+            self._pending[token] = (connector, account, chosen, now + _APPROVAL_SECONDS, self._maintenance_epoch())
         return {"approval": token, "connector": connector, "scopes": list(chosen),
                 "account_hint": account[0] + "***", "expires_in_seconds": _APPROVAL_SECONDS,
                 "executed": False}
@@ -266,6 +288,8 @@ class CredentialVault:
                 raise VaultError("Approval is invalid, expired or already used")
             self._pending.pop(approval)
             with self._write_guard():
+                if item[4] != self._maintenance_epoch():
+                    raise VaultError("Approval invalidated by workspace reset")
                 records = self._load()
                 if len(records) >= MAX_GRANTS:
                     raise VaultError("Vault capacity reached")
