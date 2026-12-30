@@ -17,7 +17,7 @@ from .github_readonly import GitHubRepositoryReader, GitHubReadError, repository
 
 class RepoScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    grant_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    grant_id: str = Field(pattern=r"^(?:public|[0-9a-f]{32})$")
     owner: str = Field(min_length=1, max_length=39)
     repo: str = Field(min_length=1, max_length=100)
 
@@ -70,10 +70,11 @@ class ConnectorAccess:
         scope = self._scope(req)
         with self.lock:
             self._running()
-            grants = self.metadata()["grants"]
-            if not any(r["grant_id"] == scope[0] and r["connector"] == "github"
-                       and "github.read" in r["scopes"] for r in grants):
-                raise HTTPException(403, "Exact GitHub read grant required")
+            if scope[0] != "public":
+                grants = self.metadata()["grants"]
+                if not any(r["grant_id"] == scope[0] and r["connector"] == "github"
+                           and "github.read" in r["scopes"] for r in grants):
+                    raise HTTPException(403, "Exact GitHub read grant required")
             now = self.clock()
             self.pending = {k: v for k, v in self.pending.items() if v[1] > now}
             if len(self.pending) >= 32:
@@ -83,7 +84,7 @@ class ConnectorAccess:
         return {"repository": scope[1], "grant_id": scope[0], "operation": "GET repository metadata",
                 "destination": "https://api.github.com/repos/" + scope[1],
                 "approval_token": token, "expires_seconds": 90, "network_used": False,
-                "authorization_note": "Exact account and credential are verified at execution; no write or sending."}
+                "authorization_note": "Public repository metadata; no credential will be sent." if scope[0]=="public" else "Exact account and credential are verified at execution; no write or sending."}
 
     def read(self, req: ApprovedRead):
         scope = self._scope(req)
@@ -100,7 +101,10 @@ class ConnectorAccess:
             raise HTTPException(409, "STOP or revocation observed; read cancelled")
         try:
             owner, repo = scope[1].split("/", 1)
-            result = self.reader.read_metadata(scope[0], owner, repo, should_abort=aborted)
+            if scope[0]=="public":
+                result = self.reader.read_public_metadata(owner, repo, should_abort=aborted)
+            else:
+                result = self.reader.read_metadata(scope[0], owner, repo, should_abort=aborted)
         except VaultError:
             raise HTTPException(403, "Local grant absent or exact repository not authorized") from None
         except GitHubReadError:

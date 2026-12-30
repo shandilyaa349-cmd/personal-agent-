@@ -6,9 +6,12 @@ from local_agent.engine import plan
 class RegistryTests(unittest.TestCase):
  def test_registry_truthful(self):
   result=registry()['connectors']; self.assertEqual(len({r['id'] for r in result}),len(result))
-  for n in ('gmail','github','mcp','tinyfish','whatsapp'):
+  for n in ('gmail','mcp','tinyfish','whatsapp'):
    row=next(r for r in result if r['id']==n)
    self.assertEqual(row['status'],'not_implemented');self.assertEqual(row['operations'],[])
+  github=next(r for r in result if r['id']=='github')
+  self.assertEqual(github['status'],'adapter_present_account_unverified')
+  self.assertNotIn('send',github['operations'])
  def test_skills_all_valid_and_not_executed(self):
   for item in skills()['skills']:
    r=skill_preview(item['id'],SkillInput(title='Meeting prep',body='Write questions and review notes.'))

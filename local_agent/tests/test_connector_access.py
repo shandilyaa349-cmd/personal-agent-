@@ -91,3 +91,25 @@ class ConnectorAccessTests(unittest.TestCase):
         self.assertEqual(r.headers["cache-control"],"no-store")
         self.assertEqual(self.client.post("/api/connectors/github/preview",json={**self.req,"credential":"not-allowed"}).status_code,422)
         self.assertEqual(self.calls,[])
+
+class ActualAppConnectorBoundaryTests(unittest.TestCase):
+    def test_auth_and_no_cache_through_actual_app(self):
+        from local_agent.app import create_app
+        with tempfile.TemporaryDirectory() as tmp:
+            app=create_app(Path(tmp))
+            client=TestClient(app)
+            auth={"Authorization":"Bearer "+app.state.engine.token}
+            path="/api/connectors/vault"
+            noauth=client.get(path)
+            self.assertEqual(noauth.status_code,401)
+            self.assertEqual(noauth.headers["cache-control"],"no-store")
+            bad=client.get(path,headers={**auth,"Origin":"https://untrusted.example"})
+            self.assertEqual(bad.status_code,403)
+            ok=client.get(path,headers=auth)
+            self.assertEqual(ok.status_code,200)
+            self.assertEqual(ok.json()["grants"],[])
+            self.assertEqual(ok.headers["cache-control"],"no-store")
+            req={"grant_id":"0"*32,"owner":"example","repo":"demo"}
+            self.assertEqual(client.post("/api/connectors/github/preview",json=req).status_code,401)
+            self.assertEqual(client.post("/api/connectors/github/preview",json=req,headers=auth).status_code,403)
+            self.assertEqual(client.post("/api/connectors/vault/"+"0"*32+"/revoke").status_code,401)

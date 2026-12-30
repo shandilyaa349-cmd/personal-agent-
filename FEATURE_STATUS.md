@@ -1,10 +1,10 @@
 # FEATURE_STATUS — Personal Agent OS
 
-Baseline: GitHub `main` cfb1af1 (v0.3.1), 30 December 2026. Development batch: `development/v0.4-core`. All 86 master-spec capability IDs accounted for. VERIFIED means tested within the stated scope, not product parity; partial coverage is called out. Partial capabilities stay IMPLEMENTED_UNVERIFIED or BLOCKED; do not treat a tested subset as complete product parity. The external coding assistant's own tools are not product capabilities.
+Baseline: GitHub `main` 1ff4803 and `development/v0.4-core` 60cb19b, both hosted-green 30 December 2026. Local candidate `development/v0.5-secure`, not pushed. See docs/SECURE_V05_ACCEPTANCE.md. All 86 master-spec capability IDs accounted for. VERIFIED means tested within the stated scope, not product parity; partial coverage is called out. Partial capabilities stay IMPLEMENTED_UNVERIFIED or BLOCKED; do not treat a tested subset as complete product parity. The external coding assistant's own tools are not product capabilities.
 
 | ID | Priority | Capability | Status | Implementation / evidence and remaining limit |
 |---|---|---|---|---|
-| A01 | P0 | Text chat | IMPLEMENTED_UNVERIFIED | local_agent/sessions.py, web workbench: actual CPU Qwen answered and saved same-session chat; user history and auth verified; streaming/edit/resubmit/attachments incomplete. |
+| A01 | P0 | Text chat | IMPLEMENTED_UNVERIFIED | local_agent/sessions.py, web workbench: actual CPU Qwen answered and saved same-session chat; user history and auth verified; actual Qwen SSE streaming/cancellation and Chromium UI passed; edit/resubmit/attachments incomplete. |
 | A02 | P0 | Personal profile | IMPLEMENTED_UNVERIFIED | sessions.py and profile UI: actual encrypted name, language, timezone persisted across restart; working hours/preferences beyond profile incomplete. |
 | A03 | P0 | Multi-session inbox | IMPLEMENTED_UNVERIFIED | sessions.py and web Inbox: real browser create/rename/archive/search/delete and separate messages passed; pin/labels/tab status incomplete. |
 | A04 | P1 | Multiple agents | NOT_STARTED | —: Single local engine, not genuinely independent specialist workers |
@@ -15,7 +15,7 @@ Baseline: GitHub `main` cfb1af1 (v0.3.1), 30 December 2026. Development batch: `
 | A09 | P1 | Cross-device continuity | NOT_STARTED | —: No secure paired cross-device synchronization |
 | A10 | P2 | Custom personality/avatar | NOT_STARTED | —: Original app visual identity only; configurable behavior/avatar/voice incomplete |
 | B01 | P0 | Web research | IMPLEMENTED_UNVERIFIED | research.py: Actual Windows IANA fetch and source evidence; no search provider/discovery and not all websites fetch |
-| B02 | P0 | Browser navigation | IMPLEMENTED_UNVERIFIED | browser_lab.py: actual Chromium navigates owned synthetic site; external unrestricted browser navigation not supported. |
+| B02 | P0 | Browser navigation | IMPLEMENTED_UNVERIFIED | browser_lab.py: actual Chromium navigates owned synthetic site; exact approved public HTTPS inert reader verified against IANA; no interactive external navigation.  |
 | B03 | P0 | Browser actions | IMPLEMENTED_UNVERIFIED | browser_lab.py: actual rendered form fill, exact one-time approval, real HTTP server receipt, cross-instance/denied/STOP tests passed; external submissions not supported. |
 | B04 | P1 | Live browser preview | NOT_STARTED | —: No general live browser stream or persistent screenshots |
 | B05 | P1 | Browser takeover | NOT_STARTED | —: No exclusive interactive takeover |
@@ -81,12 +81,12 @@ Baseline: GitHub `main` cfb1af1 (v0.3.1), 30 December 2026. Development batch: `
 | H06 | P2 | Small app generation | NOT_STARTED | —: No product app generation sandbox |
 | H07 | P1 | File preview/diff | IMPLEMENTED_UNVERIFIED | workspace_files.py; web: Exact approved text readback; no revisions/diff/restore |
 | I01 | P0 | Approval system | IMPLEMENTED_UNVERIFIED | engine.py: Exact approval gate and STOP verified; generalized expiry/hash binding not complete |
-| I02 | P0 | Secret storage | IMPLEMENTED_UNVERIFIED | engine.py; llama.py: Local key/DB encrypted sensitive rows, no secrets in public source; no OS vault/connector secret store |
+| I02 | P0 | Secret storage | IMPLEMENTED_UNVERIFIED | engine.py; llama.py: Local key/DB encrypted sensitive rows, no secrets in public source; distinct Windows CurrentUser DPAPI vault actual encryption/tamper/revoke verified; other OS vaults fail closed; authenticated private connector not live |
 | I03 | P0 | Isolation | IMPLEMENTED_UNVERIFIED | workspace_files.py; research.py: Bounded local workspace, symlink and SSRF tests; no true worker isolation/multi-user VM |
 | I04 | P0 | Audit log | IMPLEMENTED_UNVERIFIED | engine.py; web: Real task events and receipts; no full tamper-evident audit export |
 | I05 | P0 | Global stop | VERIFIED | engine.py; research.py: Actual STOP regression prevents subsequent distinct requests; cannot recall already dispatched action |
 | I06 | P0 | Prompt-injection defenses | IMPLEMENTED_UNVERIFIED | research.py; local_mail.py; engine.py: Untrusted source data not executed; broader adversarial connector coverage pending |
-| I07 | P1 | Permissions UI | IMPLEMENTED_UNVERIFIED | web and registry: Scoped per-action review; no full connector/device grant/revoke panel |
+| I07 | P1 | Permissions UI | IMPLEMENTED_UNVERIFIED | web and registry: Scoped per-action review; owner vault grants and local device status-only offer/revoke UI verified; no remote pairing UI or broad connector permissions |
 | I08 | P1 | Budget limits | IMPLEMENTED_UNVERIFIED | engine.py; research.py: Bounded sizes and goal repetitions/timeouts; no comprehensive per-job budget |
 | I09 | P1 | Data management | IMPLEMENTED_UNVERIFIED | engine.py; backup manual: Memory deletion, additive migration and prior DB backup; no complete export/retention/isolation |
 | I10 | P1 | Auth/security monitoring | IMPLEMENTED_UNVERIFIED | app.py: Local bearer token and origin guard tested, no multi-device session/auth alerts |
@@ -99,7 +99,7 @@ Baseline: GitHub `main` cfb1af1 (v0.3.1), 30 December 2026. Development batch: `
 - LIVE-04: actual local process scheduled a short reminder, client closed, worker stopped before due, restarted after due, completed once and duplicate idempotency returned same ID; reminder event recorded — PASS for local restart scenario, not remote/long-running worker.
 - LIVE-05: imported EML, document and draft verified; no real sandbox external account authorization/remote receipt — BLOCKED.
 
-Hosted CI baseline: [run 52758928413](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52758928413). Linux core and web passed; hosted Windows inbox enumeration failed; Android installer failed deprecated `tools` package. These are real failures, not a green release. Fix and rerun in current branch.
+Hosted baseline fixes verified: main [52764376894](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52764376894) 4/4 success and dev [52764383505](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52764383505) 5/5 success. Local v0.5 candidate not yet hosted-tested. Android build/device blocked. See secure acceptance report.
 
 ## v0.4 actual evidence
 

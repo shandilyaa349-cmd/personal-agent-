@@ -61,3 +61,16 @@ class GitHubReadonlyTests(unittest.TestCase):
         with self.assertRaises(VaultError):
             reader.read_metadata("0"*32, "example", "demo")
         self.assertEqual(self.calls, [])
+
+    def test_public_mode_never_sends_authorization_and_rejects_private(self):
+        def mock(req):
+            self.assertNotIn("authorization", req.headers)
+            self.calls.append(str(req.url))
+            return httpx.Response(200,json={"full_name":"example/demo","private":False,"archived":False,"default_branch":"main"})
+        r=GitHubRepositoryReader(self.vault,_transport=httpx.MockTransport(mock))
+        self.assertEqual(r.read_public_metadata("example","demo")["authorization"],"public_no_credential")
+        def private(req):
+            self.assertNotIn("authorization",req.headers)
+            return httpx.Response(200,json={"full_name":"example/demo","private":True,"archived":False,"default_branch":"main"})
+        with self.assertRaises(GitHubReadError):
+            GitHubRepositoryReader(self.vault,_transport=httpx.MockTransport(private)).read_public_metadata("example","demo")

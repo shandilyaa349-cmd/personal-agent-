@@ -47,8 +47,13 @@ def registry() -> dict:
     # or account health without the separate actual runtime test.
     items.append({"id":"model","name":"Local AI providers","status":"configured_unverified" if os.getenv("PERSONAL_AGENT_LLAMA_MODEL") or os.getenv("PERSONAL_AGENT_OLLAMA_MODEL") else "not_configured","scope":"Authenticated loopback inference; optional configured provider","operations":["chat","plan"],"approval":"Model output is not permission; workflows separately approved","external":False})
     items.append({"id":"browser_lab","name":"Synthetic browser lab","status":"dependency_present_unverified" if importlib.util.find_spec("playwright") else "not_configured","scope":"Owned synthetic test form only; actual backend status/receipt required","operations":["browser lab"],"approval":"Explicit synthetic submission only","external":False})
+    items.append({"id":"scoped_navigation","name":"Scoped website reader","status":"available_local","scope":"Exact public HTTPS URL; inert text only; pinned DNS/IP and TLS","operations":["preview URL","approved GET"],"approval":"Exact one-time URL approval","external":True})
+    items.append({"id":"device_pairing","name":"Local device permissions","status":"loopback_protocol_only","scope":"Read-only status or one explicitly scoped session; no remote transport","operations":["offer","signed proof","revoke"],"approval":"Owner-verified public key fingerprint and exact grant","external":False})
     for identifier,name in _EXTERNAL:
-        items.append({"id":identifier,"name":name,"status":"not_implemented","scope":"No account connected or action enabled","operations":[],"approval":"Future integration requires separate configuration and authorized action","external":True})
+        if identifier=="github":
+            items.append({"id":"github","name":name,"status":"adapter_present_account_unverified","scope":"One exact repository's public metadata without credentials, or authorized private metadata via Windows OS vault; no configured account implied","operations":["preview metadata read","approved metadata GET"],"approval":"Fresh exact one-time read approval; authenticated use additionally requires interactive local vault provisioning","external":True})
+        else:
+            items.append({"id":identifier,"name":name,"status":"not_implemented","scope":"No account connected or action enabled","operations":[],"approval":"Future integration requires separate configuration and authorized action","external":True})
     return {"connectors":items,"note":"Registry distinguishes available local capabilities, platform dependencies and unimplemented external integrations. It does not imply live account access."}
 
 @router.get("/api/skills")
