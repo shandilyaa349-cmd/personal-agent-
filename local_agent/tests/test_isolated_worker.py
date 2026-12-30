@@ -9,6 +9,10 @@ from local_agent.specialists import Specialists
 class IndependentWorkerTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name).resolve()
+        # Admission fixture only; the child processes and all receipts below
+        # are actual. This avoids treating busy CI host RAM as a test failure.
+        resource=patch('local_agent.resource_report.system_memory',return_value={'available_bytes':5*1024**3,'source':'synthetic balanced admission sample'})
+        resource.start();self.addCleanup(resource.stop)
     def finish(self,worker):
         for f in list(worker.futures):f.result(timeout=25)
     def test_real_child_api_roles_receipts_idempotency(self):
