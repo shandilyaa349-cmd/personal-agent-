@@ -1,6 +1,7 @@
 """Optional explicit local CPU-model setup for Windows x64. No cloud inference."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -104,15 +105,25 @@ def wait_for_model(proc, key, timeout=120):
 
 
 def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--preview",action="store_true",help="Use isolated candidate data and backend port.")
+    args=parser.parse_args()
+    if args.preview:
+        from desktop import preview_launch
+        backend_port=preview_launch.DEFAULT_PORT
+        cache_root=preview_launch.preview_data_dir()
+    else:
+        backend_port=launch.PORT
+        cache_root=launch.data_dir()
     if os.name != "nt" or platform.machine().lower() not in ("amd64", "x86_64"):
         print("Optional automatic CPU setup supports Windows x64 only.")
         return 1
     try:
         if not launch.venv_interpreter().is_file():
             raise RuntimeError("Run desktop Setup_Personal_Agent.cmd first, or use portable package.")
-        if not launch.port_free(PORT) or not launch.port_free():
-            raise RuntimeError("Port 8081 or 8765 in use. Stop the existing server yourself.")
-        cache = launch.data_dir() / "models"
+        if not launch.port_free(PORT) or not launch.port_free(backend_port):
+            raise RuntimeError("Local model or selected backend port is occupied. No other process was stopped.")
+        cache = cache_root / "models"
         cache.mkdir(parents=True, exist_ok=True)
         archive = cache / "llama-b13815-bin-win-cpu-x64.zip"
         model = cache / "qwen2.5-0.5b-instruct-q4_k_m.gguf"
@@ -134,7 +145,7 @@ def main():
             fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="ascii") as f:
                 f.write(key + "\n")
-            if not launch.port_free(PORT) or not launch.port_free():
+            if not launch.port_free(PORT) or not launch.port_free(backend_port):
                 raise RuntimeError("Port conflict detected before launch.")
             proc = subprocess.Popen([str(exe), "--host", "127.0.0.1", "--port", str(PORT),
                                      "--model", str(model), "--alias", ALIAS, "--ctx-size", "1024",
@@ -148,7 +159,8 @@ def main():
                 env.pop("PERSONAL_AGENT_OLLAMA_MODEL", None)
                 env["PERSONAL_AGENT_LLAMA_MODEL"] = ALIAS
                 env["PERSONAL_AGENT_LLAMA_API_KEY_FILE"] = str(key_file)
-                child = subprocess.Popen([str(launch.venv_interpreter()), str(Path(__file__).with_name("launch.py"))],
+                child_args=([str(launch.venv_interpreter()),"-m","desktop.preview_launch","--local-model"] if args.preview else [str(launch.venv_interpreter()),str(Path(__file__).with_name("launch.py"))])
+                child = subprocess.Popen(child_args,
                                          cwd=launch.ROOT, env=env)
                 try:
                     return child.wait()
