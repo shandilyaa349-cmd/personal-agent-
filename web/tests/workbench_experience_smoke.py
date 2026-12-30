@@ -55,6 +55,8 @@ with tempfile.TemporaryDirectory(prefix="workbench-v11-") as temp, patch.dict(os
             rail=page.get_by_label("Assistant activity and artifact workspace")
             expect(rail.get_by_label("Live chat activity")).to_contain_text("Generating")
             expect(page.get_by_label("Live local draft")).to_contain_text("Synthetic local response part one")
+            expect(rail.locator(".assistant-presence")).to_contain_text("Chat generating")
+            expect(page.get_by_role("button",name="Stop agent",exact=True)).to_be_in_viewport()
             if os.getenv("WORKBENCH_SCREENSHOT_DIR"):
                 page.screenshot(path=str(Path(os.environ["WORKBENCH_SCREENSHOT_DIR"])/"v11-live-chat.png"))
             page.get_by_text("Reply saved. No task executed.").wait_for()
@@ -83,6 +85,8 @@ with tempfile.TemporaryDirectory(prefix="workbench-v11-") as temp, patch.dict(os
                 page.screenshot(path=str(Path(os.environ["WORKBENCH_SCREENSHOT_DIR"])/"v11-overview.png"))
             page.set_viewport_size({"width":390,"height":844})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.get_by_role("button",name="Workspace details").click()
+            expect(page.get_by_role("button",name="Emergency stop",exact=True)).to_be_in_viewport(timeout=5000)
             if os.getenv("WORKBENCH_SCREENSHOT_DIR"):
                 page.screenshot(path=str(Path(os.environ["WORKBENCH_SCREENSHOT_DIR"])/"v11-mobile.png"))
             browser.close()

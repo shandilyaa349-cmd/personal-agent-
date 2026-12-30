@@ -106,3 +106,9 @@ body{background:#171b1e}
 .workspace-shell .session[aria-current=true]{border-color:var(--mint)}
 .rail-panel details > summary{cursor:pointer;overflow-wrap:anywhere}
 .rail-panel details[open]>summary{margin-bottom:8px}
+
+/* Keep emergency controls available when the conversation or rail is scrolled. */
+.workspace-shell .top{position:sticky;top:0;z-index:20;background:var(--bg);padding:10px 0;box-shadow:0 1px var(--edge)}
+.floating-emergency{position:fixed;right:16px;top:12px;z-index:28;box-shadow:var(--shadow)}
+.assistant-presence[data-state=chat] .assistant-character{border-color:var(--mint)}
+@media(max-width:800px){.workspace-shell .top{padding:8px 0}.floating-emergency{top:12px;right:12px}}
