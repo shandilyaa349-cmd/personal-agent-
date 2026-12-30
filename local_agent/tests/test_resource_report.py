@@ -52,6 +52,8 @@ class ResourceTests(unittest.TestCase):
             time.sleep(.08)
             second=process_usage()
             self.assertGreaterEqual(second["uptime_seconds"],first["uptime_seconds"])
+            self.assertGreater(second["uptime_seconds"],.1)
+            self.assertNotEqual(second["uptime_source"],"unavailable")
             self.assertGreaterEqual(second["cpu_seconds"],first["cpu_seconds"])
             self.assertGreaterEqual(second["cpu_percent_interval_one_core"],0)
             self.assertGreater(second["peak_rss_bytes"],0)

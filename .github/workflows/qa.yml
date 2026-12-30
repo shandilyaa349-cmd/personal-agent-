@@ -92,7 +92,7 @@ jobs:
           test -n "$apk"
           test "$(printf '%s\n' "$apk" | wc -l)" -eq 1
           "$sdk_root/build-tools/36.0.0/aapt2" dump badging "$apk" > android/app/build/outputs/apk/debug/ci-apk-badging.txt
-          grep -F "package: name='com.aman.personalagent.candidate.v08'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
+          grep -F "package: name='com.aman.personalagent.candidate.v09'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
           "$sdk_root/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" | tee android/app/build/outputs/apk/debug/ci-apk-signature.txt
           (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > ci-apk-sha256.txt)
           printf '%s\n' "$GITHUB_SHA" > android/app/build/outputs/apk/debug/ci-source-sha.txt
@@ -165,9 +165,9 @@ jobs:
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          echo no | "$sdk_root/cmdline-tools/latest/bin/avdmanager" create avd --name personal-agent-v08-ci --package "system-images;android-36;google_apis;x86_64" --path "$ANDROID_AVD_HOME/personal-agent-v08-ci.avd" --force
-          test -f "$ANDROID_AVD_HOME/personal-agent-v08-ci.ini"
-          "$sdk_root/emulator/emulator" -list-avds | grep -Fx personal-agent-v08-ci
+          echo no | "$sdk_root/cmdline-tools/latest/bin/avdmanager" create avd --name personal-agent-v09-ci --package "system-images;android-36;google_apis;x86_64" --path "$ANDROID_AVD_HOME/personal-agent-v09-ci.avd" --force
+          test -f "$ANDROID_AVD_HOME/personal-agent-v09-ci.ini"
+          "$sdk_root/emulator/emulator" -list-avds | grep -Fx personal-agent-v09-ci
       - name: Run instrumentation on isolated hosted virtual Android
         working-directory: android
         shell: bash
@@ -175,7 +175,7 @@ jobs:
           set -euo pipefail
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           adb="$sdk_root/platform-tools/adb"
-          "$sdk_root/emulator/emulator" -avd personal-agent-v08-ci -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/personal-agent-emulator.log" 2>&1 &
+          "$sdk_root/emulator/emulator" -avd personal-agent-v09-ci -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/personal-agent-emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           deadline=$((SECONDS + 420))

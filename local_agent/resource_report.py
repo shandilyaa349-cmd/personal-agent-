@@ -11,7 +11,7 @@ import stat
 import time
 import threading
 
-_STARTED_MONOTONIC = time.monotonic()
+
 _SAMPLE_LOCK = threading.Lock()
 _PREVIOUS_CPU = None
 
@@ -109,6 +109,34 @@ def measure_workspace(root: Path, *, clock=time.monotonic, limit=MAX_SCAN_ENTRIE
 
 
 
+def process_uptime():
+    """Actual current process age from OS creation time, not module-import age."""
+    try:
+        if os.name=="nt":
+            class FileTime(ctypes.Structure):
+                _fields_=[("low",ctypes.c_uint32),("high",ctypes.c_uint32)]
+            kernel=ctypes.windll.kernel32
+            kernel.GetCurrentProcess.restype=ctypes.c_void_p
+            kernel.GetProcessTimes.argtypes=[ctypes.c_void_p]+[ctypes.POINTER(FileTime)]*4
+            kernel.GetProcessTimes.restype=ctypes.c_int
+            creation,exit_time,kernel_time,user_time=(FileTime() for _ in range(4))
+            if not kernel.GetProcessTimes(kernel.GetCurrentProcess(),ctypes.byref(creation),ctypes.byref(exit_time),ctypes.byref(kernel_time),ctypes.byref(user_time)):
+                raise OSError("Process time unavailable")
+            ticks=(int(creation.high)<<32)|int(creation.low)
+            seconds=time.time()-(ticks/10_000_000-11_644_473_600)
+            return (round(seconds,3),"Windows GetProcessTimes") if seconds>=0 else (None,"unavailable")
+        if platform.system()=="Linux":
+            raw=Path("/proc/self/stat").read_text()
+            fields=raw[raw.rfind(")")+2:].split()
+            start_ticks=int(fields[19])
+            uptime=float(Path("/proc/uptime").read_text().split()[0])
+            seconds=uptime-start_ticks/os.sysconf("SC_CLK_TCK")
+            return (round(seconds,3),"Linux /proc self start time") if seconds>=0 else (None,"unavailable")
+    except (OSError,ValueError,IndexError,AttributeError,TypeError):
+        pass
+    return None,"unavailable"
+
+
 def process_usage():
     """Current backend process only; not host total or child/model RSS."""
     global _PREVIOUS_CPU
@@ -144,9 +172,10 @@ def process_usage():
             source="OS self-process resident memory"
     except (OSError,AttributeError,ValueError,IndexError,ImportError):
         pass
+    uptime,uptime_source=process_uptime()
     return {"current_rss_bytes":current,"peak_rss_bytes":peak,"memory_source":source,
             "cpu_seconds":round(cpu,4),"cpu_percent_interval_one_core":cpu_percent,
-            "uptime_seconds":round(now-_STARTED_MONOTONIC,3),
+            "uptime_seconds":uptime,"uptime_source":uptime_source,
             "scope":"backend process only; does not include local model server, browser children or whole host"}
 
 

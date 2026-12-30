@@ -14,8 +14,8 @@ from . import launch
 
 ROOT=Path(__file__).resolve().parent.parent
 HOST="127.0.0.1"
-DEFAULT_PORT=8778
-PREVIEW_NAME="PersonalAgentOS-preview-v08"
+DEFAULT_PORT=8779
+PREVIEW_NAME="PersonalAgentOS-preview-v09"
 
 
 def preview_data_dir():
@@ -48,8 +48,8 @@ def environment(local_model=False):
             value=source.get(name)
             if not value:raise RuntimeError("Optional local model launcher is not configured.")
             env[name]=value
-        port=source.get("PERSONAL_AGENT_STREAM_LLAMA_PORT","18082")
-        if port!="18082":raise RuntimeError("Preview model must use isolated loopback port 18082.")
+        port=source.get("PERSONAL_AGENT_STREAM_LLAMA_PORT","18083")
+        if port!="18083":raise RuntimeError("Preview model must use isolated loopback port 18083.")
         env["PERSONAL_AGENT_STREAM_LLAMA_PORT"]=port
     return env
 
@@ -69,7 +69,7 @@ def ready(proc,url,timeout=25):
 
 
 def main():
-    parser=argparse.ArgumentParser(description="Start isolated Personal Agent v0.8 candidate")
+    parser=argparse.ArgumentParser(description="Start isolated Personal Agent v0.9 candidate")
     parser.add_argument("--no-browser",action="store_true")
     parser.add_argument("--port",type=int,default=DEFAULT_PORT)
     parser.add_argument("--test-data-dir",help="Disposable synthetic acceptance directory only")
@@ -78,7 +78,7 @@ def main():
     args=parser.parse_args()
     try:
         if os.name!="nt":raise RuntimeError("Windows candidate requires Windows.")
-        if not 1024<=args.port<=65535 or args.port in (8765,8081,11434,18082,18787):
+        if not 1024<=args.port<=65535 or args.port in (8765,8081,11434,18083,18787):
             raise ValueError("Select an isolated preview port, not a stable/model port.")
         if args.test_data_dir and not args.no_browser:raise ValueError("Acceptance directory requires --no-browser.")
         directory=test_data_dir(args.test_data_dir) if args.test_data_dir else preview_data_dir()
