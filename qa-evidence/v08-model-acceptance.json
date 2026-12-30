@@ -1,0 +1,44 @@
+{
+  "status": "PASS for actual structured local proposal and approved DAG; semantic adherence partial",
+  "model": "Qwen 2.5 0.5B Q4_K_M",
+  "source": "llama.cpp",
+  "model_cache_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "isolated_port": 18082,
+  "model_start_seconds": 3.078,
+  "model_plan_seconds": 3.344,
+  "reviewed_execution_seconds": 0.797,
+  "steps": [
+    {
+      "tool": "create_note",
+      "state": "completed",
+      "attempts": 1,
+      "bytes": 43,
+      "sha256": "b381822978779ca59fa14ebfc765579b85cc8c3caa9924988226db8cf603f8a9"
+    },
+    {
+      "tool": "checklist_builder",
+      "depends_on": [
+        "step_1"
+      ],
+      "state": "completed",
+      "attempts": 1,
+      "actual_items": [
+        "Read",
+        "Review"
+      ],
+      "requested_items": [
+        "Review",
+        "Water"
+      ]
+    }
+  ],
+  "backend": {
+    "current_rss_bytes": 68595712,
+    "peak_rss_bytes": 69345280,
+    "cpu_seconds": 3.8438,
+    "uptime_seconds": 10.234
+  },
+  "synthetic_only": true,
+  "stable_local_model_left_running": true,
+  "isolated_port_closed_after": true
+}
