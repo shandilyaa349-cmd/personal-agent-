@@ -6,6 +6,7 @@ import json
 import secrets
 import threading
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, Depends, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -62,6 +63,36 @@ class ProfileRequest(BaseModel):
     language: str = Field(max_length=20)
     timezone: str = Field(max_length=120)
 
+class SessionChatRequest(TaskRequest):
+    attachment_id: str | None = Field(default=None,min_length=32,max_length=32)
+class InboxRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pinned: bool = Field(strict=True)
+    labels: list[str] = Field(max_length=5)
+    status: Literal["open","follow_up","done"]
+class BranchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message_id: str = Field(min_length=32,max_length=32)
+    title: str | None = Field(default=None,max_length=120)
+    text: str = Field(min_length=1,max_length=2000)
+    confirm: bool = Field(strict=True)
+class AttachmentPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1,max_length=160)
+class AttachmentCommit(AttachmentPreview):
+    approval_token: str = Field(min_length=1,max_length=100)
+    confirm: bool = Field(strict=True)
+class WorkingHours(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start: str = Field(min_length=5,max_length=5)
+    end: str = Field(min_length=5,max_length=5)
+    days: list[Literal["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]] = Field(min_length=1,max_length=7)
+class ProfilePreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reply_style: Literal["concise","balanced","detailed"]
+    tone: Literal["neutral","friendly","professional"]
+    working_hours: WorkingHours | None = None
+
 class SpecialistRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: str = Field(max_length=40)
@@ -83,6 +114,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     specialists=Specialists(engine)
     from .autonomous import AutonomousRuns, install_autonomous
     autonomous=AutonomousRuns(engine)
+    from .goal_insights import GoalInsights, install_insights
+    insights=GoalInsights(engine)
     from .connector_access import ConnectorAccess
     connector_access=ConnectorAccess(engine)
     @contextlib.asynccontextmanager
@@ -98,6 +131,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 except Exception: pass
                 try: await asyncio.to_thread(autonomous.tick)
                 except Exception: pass
+                try: await asyncio.to_thread(insights.tick)
+                except Exception: pass
                 await asyncio.sleep(.5)
         if phone_bridge is not None: await asyncio.to_thread(phone_bridge.start)
         runner=asyncio.create_task(scheduler())
@@ -107,6 +142,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             if phone_bridge is not None: await asyncio.to_thread(phone_bridge.stop)
             await asyncio.to_thread(desktop_editor.stop)
             await asyncio.to_thread(computer_fixture.stop)
+            await asyncio.to_thread(coding_workbench.stop)
             runner.cancel()
             specialist_runner.cancel()
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
@@ -125,7 +161,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         # Never echo malformed or potentially sensitive request values.
         return JSONResponse(status_code=400,content={"detail":"Invalid request fields or text"})
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
-    app.add_middleware(CORSMiddleware,allow_origins=["http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"],allow_credentials=False,allow_methods=["GET","POST","DELETE"],allow_headers=["Authorization","Content-Type"])
+    app.add_middleware(CORSMiddleware,allow_origins=["http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"],allow_credentials=False,allow_methods=["GET","POST","PUT","DELETE"],allow_headers=["Authorization","Content-Type"])
     def auth(request: Request,authorization: str | None=Header(default=None),origin: str | None=Header(default=None)):
         local_origin="http://"+request.headers.get("host","")
         if origin is not None and origin not in {local_origin,"http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"}:
@@ -158,8 +194,14 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     def profile(): return call(sessions.profile)
     @app.post("/api/profile",dependencies=[Depends(auth)])
     def set_profile(req:ProfileRequest): return call(sessions.set_profile,req.name,req.language,req.timezone)
+    @app.get("/api/profile/preferences",dependencies=[Depends(auth)])
+    def profile_preferences(): return call(sessions.preferences)
+    @app.post("/api/profile/preferences",dependencies=[Depends(auth)])
+    def set_profile_preferences(req:ProfilePreferences):
+        return call(sessions.set_preferences,req.reply_style,req.tone,req.working_hours.model_dump() if req.working_hours else None)
     @app.get("/api/sessions",dependencies=[Depends(auth)])
-    def session_list(q:str="",include_archived:bool=False): return call(sessions.list,q,include_archived)
+    def session_list(q:str="",include_archived:bool=False,label:str="",inbox_status:str="",pinned_only:bool=False):
+        return call(sessions.list,q,include_archived,label,inbox_status,pinned_only)
     @app.post("/api/sessions",dependencies=[Depends(auth)])
     def session_create(req:SessionTitle): return call(sessions.create,req.title)
     @app.get("/api/sessions/{sid}",dependencies=[Depends(auth)])
@@ -172,11 +214,25 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     def session_delete(sid:str,confirm:bool=False):
         if not confirm: raise HTTPException(409,"Explicit deletion confirmation required")
         return call(sessions.delete,sid)
+    @app.post("/api/sessions/{sid}/inbox",dependencies=[Depends(auth)])
+    def session_inbox(sid:str,req:InboxRequest): return call(sessions.update_inbox,sid,req.pinned,req.labels,req.status)
+    @app.post("/api/sessions/{sid}/branch",dependencies=[Depends(auth)])
+    def session_branch(sid:str,req:BranchRequest):
+        if not req.confirm:raise HTTPException(409,"Explicit branch confirmation required")
+        return call(sessions.branch,sid,req.message_id,req.text,req.title)
+    @app.get("/api/sessions/{sid}/attachment-options",dependencies=[Depends(auth)])
+    def attachment_options(sid:str):return call(sessions.attachment_options,sid)
+    @app.post("/api/sessions/{sid}/attachments/preview",dependencies=[Depends(auth)])
+    def attachment_preview(sid:str,req:AttachmentPreview):return call(sessions.preview_attachment,sid,req.path)
+    @app.post("/api/sessions/{sid}/attachments/attach",dependencies=[Depends(auth)])
+    def attachment_commit(sid:str,req:AttachmentCommit):
+        if not req.confirm:raise HTTPException(409,"Explicit attachment confirmation required")
+        return call(sessions.attach,sid,req.path,req.approval_token)
     @app.post("/api/sessions/{sid}/cancel",dependencies=[Depends(auth)])
     def session_cancel(sid:str): return call(sessions.cancel,sid)
     @app.post("/api/sessions/{sid}/stream",dependencies=[Depends(auth)])
-    async def session_stream(sid:str,req:TaskRequest,request:Request):
-        mid,prompt=await asyncio.to_thread(call,sessions.begin,sid,req.text)
+    async def session_stream(sid:str,req:SessionChatRequest,request:Request):
+        mid,prompt=await asyncio.to_thread(call,sessions.begin,sid,req.text,req.attachment_id)
         def event(name,value): return "event: "+name+"\ndata: "+json.dumps(value,ensure_ascii=True)+"\n\n"
         async def generate():
             stream=None;pending=None;finished=False;answer="";status="model_unavailable";deadline=time.monotonic()+45
@@ -221,8 +277,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
         return StreamingResponse(generate(),media_type="text/event-stream",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"},background=BackgroundTask(cleanup))
     @app.post("/api/sessions/{sid}/messages",dependencies=[Depends(auth)])
-    def session_message(sid:str,req:TaskRequest):
-        mid,prompt=call(sessions.begin,sid,req.text)
+    def session_message(sid:str,req:SessionChatRequest):
+        mid,prompt=call(sessions.begin,sid,req.text,req.attachment_id)
         answer=None;status="model_unavailable"
         try:
             choice=choose_model()
@@ -291,7 +347,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 state=model_state.get((provider,model),"not_checked")
             else: state="disabled"
         except ValueError: state="invalid_configuration"
-        return {"status":"ok","version":"0.8.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
+        return {"status":"ok","version":"0.9.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
     @app.get("/api/resources",dependencies=[Depends(auth)])
     def resources():
         from .resource_report import collect_resources
@@ -357,8 +413,10 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("sessions", sessions.cancel_all),
                 ("specialists", specialists.stop_running),
                 ("autonomous", autonomous.stop),
+                ("goal_insights", insights.stop),
                 ("owned_desktop_editor", desktop_editor.stop),
                 ("owned_computer_fixture", computer_fixture.stop),
+                ("coding_workbench", coding_workbench.stop),
                 ("connector_approval", connector_access.invalidate),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
                 ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
@@ -374,7 +432,9 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         with control_lock:
             if stop_incomplete:
                 raise HTTPException(409,"Retry emergency STOP cleanup before resuming")
-            return engine.set_stop(False)
+            result=engine.set_stop(False)
+            coding_workbench.resume()
+            return result
     @app.delete("/api/memory/{memory_id}",dependencies=[Depends(auth)])
     def delete(memory_id:str,confirm:bool=Query(default=False)):
         if not confirm: raise HTTPException(409,"Explicit confirmation required")
@@ -384,21 +444,34 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .workspace_revisions import install_workspace_revisions
     workspace_revisions=install_workspace_revisions(app,engine,auth)
     install_autonomous(app,autonomous,auth,call,choose_model)
+    install_insights(app,insights,auth,call)
     from .project_store import install_projects
     install_projects(app,engine,auth,call)
     from .computer_fixture import install_computer
     computer_fixture=install_computer(app,engine,auth)
+    from .coding_workbench import install_workbench
+    coding_workbench=install_workbench(app,engine,auth)
     from .device_pairing import install_pairing
     install_pairing(app,engine,sessions,auth)
     from .browser_lab import router as browser_lab_router
     app.include_router(browser_lab_router,dependencies=[Depends(auth)])
     from .capability_registry import router as registry_router
     app.include_router(registry_router,dependencies=[Depends(auth)])
+    from .audit_snapshot import install_audit_snapshot
+    install_audit_snapshot(app,engine,auth)
     app.include_router(connector_access.router,dependencies=[Depends(auth)])
     from .mcp_local import install_mcp
     from .custom_skills import install_custom_skills
     local_review=install_mcp(app,engine,auth)
     install_custom_skills(app,engine,auth,local_review)
+    from .connector_builder import install_connector_builder
+    install_connector_builder(app,engine,auth,local_review)
+    from .local_pages import install_local_pages
+    install_local_pages(app,engine,auth)
+    from .project_retrieval import install_retrieval
+    from .project_facts import install_facts
+    retrieval=install_retrieval(app,engine,auth,local_review)
+    install_facts(app,engine,auth,retrieval)
     install_phone_owner(app,phone_bridge,auth)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():

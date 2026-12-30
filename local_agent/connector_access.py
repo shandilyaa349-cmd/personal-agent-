@@ -9,6 +9,7 @@ from __future__ import annotations
 import secrets
 import threading
 import time
+from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from .credential_vault import CredentialVault, VaultError
@@ -20,6 +21,7 @@ class RepoScope(BaseModel):
     grant_id: str = Field(pattern=r"^(?:public|[0-9a-f]{32})$")
     owner: str = Field(min_length=1, max_length=39)
     repo: str = Field(min_length=1, max_length=100)
+    operation: Literal["metadata","issues","pulls"] = "metadata"
 
 
 class ApprovedRead(RepoScope):
@@ -62,7 +64,7 @@ class ConnectorAccess:
     @staticmethod
     def _scope(req):
         try:
-            return (req.grant_id, repository_target(req.owner, req.repo))
+            return (req.grant_id, repository_target(req.owner, req.repo), req.operation)
         except GitHubReadError:
             raise HTTPException(400, "Invalid exact repository") from None
 
@@ -70,6 +72,8 @@ class ConnectorAccess:
         scope = self._scope(req)
         with self.lock:
             self._running()
+            if scope[2]!="metadata" and scope[0]!="public":
+                raise HTTPException(403,"Issue/PR summaries require public no-credential access")
             if scope[0] != "public":
                 grants = self.metadata()["grants"]
                 if not any(r["grant_id"] == scope[0] and r["connector"] == "github"
@@ -81,10 +85,10 @@ class ConnectorAccess:
                 raise HTTPException(429, "Too many pending approvals")
             token = secrets.token_urlsafe(32)
             self.pending[token] = (scope, now + 90, self.generation)
-        return {"repository": scope[1], "grant_id": scope[0], "operation": "GET repository metadata",
-                "destination": "https://api.github.com/repos/" + scope[1],
+        return {"repository":scope[1],"grant_id":scope[0],"operation":"GET repository "+scope[2],
+                "operation_scope":scope[2],"destination":"https://api.github.com/repos/"+scope[1]+("" if scope[2]=="metadata" else "/"+scope[2]+"?state=all&per_page=5&sort=updated&direction=desc"),
                 "approval_token": token, "expires_seconds": 90, "network_used": False,
-                "authorization_note": "Public repository metadata; no credential will be sent." if scope[0]=="public" else "Exact account and credential are verified at execution; no write or sending."}
+                "authorization_note": "Public repository exact read; no credential will be sent." if scope[0]=="public" else "Exact account and credential are verified at execution; no write or sending."}
 
     def read(self, req: ApprovedRead):
         scope = self._scope(req)
@@ -101,7 +105,9 @@ class ConnectorAccess:
             raise HTTPException(409, "STOP or revocation observed; read cancelled")
         try:
             owner, repo = scope[1].split("/", 1)
-            if scope[0]=="public":
+            if scope[0]=="public" and scope[2]!="metadata":
+                result=self.reader.read_public_work(owner,repo,scope[2],should_abort=aborted)
+            elif scope[0]=="public":
                 result = self.reader.read_public_metadata(owner, repo, should_abort=aborted)
             else:
                 result = self.reader.read_metadata(scope[0], owner, repo, should_abort=aborted)

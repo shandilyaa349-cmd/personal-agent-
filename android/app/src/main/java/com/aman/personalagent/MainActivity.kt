@@ -69,6 +69,70 @@ class MainActivity : ComponentActivity() {
     }
 
     private var voice: OfflineVoice? = null
+    private var voiceMuted by mutableStateOf(true)
+    private var voicePhase by mutableStateOf(VoicePhase.IDLE)
+    private var transcriptDraft by mutableStateOf<TranscriptDraft?>(null)
+    private var transcriptStatus by mutableStateOf("No transcript selected.")
+    private var transcriptSaving by mutableStateOf(false)
+    private var transcriptImporting by mutableStateOf(false)
+    private var transcriptRequested=false
+    @Volatile private var transcriptGeneration=0L
+    private val transcriptPicker=registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (transcriptRequested) {
+            transcriptRequested=false
+            val generation=transcriptGeneration
+            if(uri==null) transcriptStatus="Transcript selection cancelled."
+            else {
+                transcriptImporting=true
+                transcriptStatus="Reading the selected text locally..."
+                lifecycleScope.launch {
+                val parsed=withContext(Dispatchers.IO){runCatching { TranscriptImport.read(contentResolver,uri) {
+                    generation==transcriptGeneration && !agentStopped()
+                } }.getOrNull()}
+                if(generation==transcriptGeneration && !agentStopped()) {
+                    transcriptImporting=false
+                    transcriptDraft=parsed
+                    transcriptStatus=if(parsed!=null) "Text imported locally. Review and confirm consent before saving."
+                        else "Import rejected: use non-sensitive UTF-8 plain text within the stated limits."
+                }
+            }
+            }
+        }
+    }
+
+    private fun agentStopped() = getSharedPreferences("agent_control",MODE_PRIVATE).getBoolean("stopped",false)
+    private fun discardTranscript() {
+        transcriptGeneration++;transcriptRequested=false;transcriptImporting=false;transcriptDraft=null
+        transcriptStatus="Draft discarded. Nothing saved."
+    }
+    private fun chooseTranscript(consent: Boolean) {
+        if(!consent || !foreground || !phoneFocus || agentStopped() || transcriptSaving || transcriptImporting) return
+        transcriptGeneration++;transcriptRequested=true;transcriptDraft=null
+        transcriptStatus="Choose an existing plain-text transcript you have permission to use."
+        runCatching { transcriptPicker.launch("text/plain") }.onFailure {
+            transcriptRequested=false;transcriptStatus="Text picker unavailable."
+        }
+    }
+    private fun saveTranscript(consent: Boolean) {
+        if(!consent || !foreground || !phoneFocus || agentStopped() || transcriptSaving) return
+        val approved=transcriptDraft ?: return
+        val generation=++transcriptGeneration
+        transcriptDraft=null;transcriptSaving=true
+        lifecycleScope.launch {
+            val saved=runCatching {
+                withContext(Dispatchers.IO) {
+                    check(generation==transcriptGeneration && foreground && !agentStopped())
+                    val id=java.util.UUID.randomUUID().toString()
+                    val encrypted=MemoryCrypto.encrypt(approved.storedText(),id)
+                    check(generation==transcriptGeneration && foreground && !agentStopped())
+                    LocalMemory.dao(this@MainActivity).addEntry(AgentEntry(id,"note",System.currentTimeMillis(),encrypted.bytes,encrypted.nonce))
+                }
+            }.isSuccess
+            transcriptSaving=false
+            transcriptStatus=if(saved) "Approved note saved encrypted in local History." else "Note was not confirmed saved; review before retrying."
+        }
+    }
+
     @Volatile private var foreground = false
     @Volatile private var phoneFocus = false
     private var pairingEpoch by mutableIntStateOf(0)
@@ -100,14 +164,45 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences("agent_control", MODE_PRIVATE).getBoolean("stopped",false) || !foreground || !phoneFocus
     }) }
     private fun releasePhonePairing() { phonePairing.cancel(); pairingEpoch++ }
-    private fun voiceAllowed(): Boolean = VoiceSafety.mayInteract(
-        foreground, hasWindowFocus(),
-        getSharedPreferences("agent_control", MODE_PRIVATE).getBoolean("stopped", false)
-    )
+    private fun voiceAllowed(): Boolean = VoiceSafety.mayUseAudio(foreground,phoneFocus,agentStopped(),voiceMuted) &&
+        runCatching { getSystemService(android.media.AudioManager::class.java)?.mode == android.media.AudioManager.MODE_NORMAL }.getOrDefault(false)
     private fun releaseVoice() {
-        val previous = voice
-        voice = null
+        val previous=voice
+        voice=null
         previous?.close()
+        voicePhase=VoicePhase.IDLE
+    }
+    private fun muteVoice() {
+        voiceMuted=true
+        releaseVoice()
+    }
+    private fun toggleVoice(): String {
+        if(!voiceMuted) {
+            muteVoice()
+            return "Voice muted; microphone and speech output released."
+        }
+        if(!VoiceSafety.mayInteract(foreground,phoneFocus,agentStopped()) ||
+            !runCatching { getSystemService(android.media.AudioManager::class.java)?.mode == android.media.AudioManager.MODE_NORMAL }.getOrDefault(false)) return "Voice remains muted; foreground audio must be available outside calls."
+        voiceMuted=false
+        return "Voice controls enabled. Tap an explicit one-shot voice command, note or TTS test."
+    }
+    private fun voiceStateLabel(): String = if (voiceMuted) "VOICE MUTED" else when(voicePhase) {
+        VoicePhase.IDLE, VoicePhase.CLOSED -> "VOICE READY (not listening)"
+        VoicePhase.LISTEN_REQUESTED -> "ON-DEVICE LISTEN REQUEST ACTIVE"
+        VoicePhase.SPEECH_PREPARING -> "PREPARING OFFLINE SPEECH"
+        VoicePhase.SPEAKING -> "OFFLINE SPEECH ACTIVE"
+    }
+    private fun voiceInstance(): OfflineVoice {
+        voice?.let { return it }
+        lateinit var instance: OfflineVoice
+        instance=OfflineVoice(this,foregroundConsent=::voiceAllowed,onPhase={ phase ->
+            if(voice===instance) {
+                if(phase==VoicePhase.CLOSED) { voice=null;voiceMuted=true;voicePhase=VoicePhase.IDLE }
+                else voicePhase=phase
+            }
+        })
+        voice=instance
+        return instance
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) CommunicationTasks.setEnabled(this,false)
@@ -116,7 +211,7 @@ class MainActivity : ComponentActivity() {
     }
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         // Permission results never start speech. The owner must explicitly tap again.
-        if (!granted) releaseVoice()
+        if (!granted) muteVoice()
         permissionStatus=PermissionGate.microphoneNotice(granted)
         refresh++
     }
@@ -147,16 +242,17 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         foreground = false
         reviewEpoch++
-        releaseVoice()
+        muteVoice()
+        if(!transcriptRequested && (transcriptDraft!=null || transcriptSaving || transcriptImporting)) discardTranscript()
         releasePhonePairing()
         super.onPause()
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         phoneFocus=hasFocus
-        if (!hasFocus) { releaseVoice(); releasePhonePairing() }
+        if (!hasFocus) { muteVoice(); releasePhonePairing() }
     }
-    override fun onDestroy() { releaseVoice(); releasePhonePairing(); super.onDestroy() }
+    override fun onDestroy() { muteVoice();discardTranscript();releasePhonePairing();super.onDestroy() }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable private fun Dashboard() {
@@ -186,18 +282,19 @@ class MainActivity : ComponentActivity() {
         var confirmSend by remember { mutableStateOf(false) }
         var confirmErase by remember { mutableStateOf(false) }
         var status by remember { mutableStateOf("No external actions performed.") }
+        var transcriptConsent by remember { mutableStateOf(false) }
         var summary by remember { mutableStateOf<Pair<Int, Int>?>(null) }
         val scope = rememberCoroutineScope()
         val listState = rememberLazyListState()
         val stopAll: () -> Unit = {
             stopped = true; agentPrefs.edit().putBoolean("stopped",true).commit()
+            muteVoice();discardTranscript();transcriptConsent=false
             releasePhonePairing()
             qrRequested=false;qrGeneration++;qrData=null;qrStatus=null
             NotificationBridge.setEnabled(this, false); enabled = false
             CallBridge.setEnabled(this, false); CallBridge.clear(); callEnabled = false
             LocalMemory.setEnabled(this, false); rememberMessages = false
             CommunicationTasks.setEnabled(this, false); tasksEnabled = false
-            releaseVoice()
             selected = null; draft = ""; confirmSend = false; deviceAction = null; pendingDocument = null
             status = "Stopped. Voice, monitoring, reply actions, call observation and scheduled work disabled. Stored memory can be erased separately."
         }
@@ -228,7 +325,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(permissionStatus) { permissionStatus?.let { status=it;permissionStatus=null } }
         LaunchedEffect(reviewEpoch) {
             // Backgrounding invalidates any open reply/device-action approval; a fresh review is required.
-            selected=null;draft="";confirmSend=false;deviceAction=null
+            selected=null;draft="";confirmSend=false;deviceAction=null;transcriptConsent=false
         }
         deviceAction?.let { action ->
             AlertDialog(onDismissRequest={deviceAction=null}, title={Text("Approve this action?")},
@@ -313,8 +410,11 @@ class MainActivity : ComponentActivity() {
 
         Scaffold(containerColor = Ink, topBar = {
             TopAppBar(title = { Column { Text("PERSONAL AGENT", fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, fontSize = 17.sp)
-                Text("LOCAL • PRIVATE • YOUR CONTROL", fontSize = 10.sp, color = Muted) } },
-                actions = { TextButton(onClick = stopAll, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("STOP", fontWeight = FontWeight.Bold) } },
+                Text(voiceStateLabel(), fontSize = 10.sp, color = if(voiceMuted) Alert else Mint) } },
+                actions = {
+                    TextButton(enabled=!stopped,onClick={status=toggleVoice()}) { Text(if(voiceMuted) "UNMUTE" else "MUTE") }
+                    TextButton(onClick = stopAll, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("STOP", fontWeight = FontWeight.Bold) }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Ink))
         }, bottomBar = {
             NavigationBar(containerColor = Panel) {
@@ -339,11 +439,11 @@ class MainActivity : ComponentActivity() {
                             if(stopped) Button(onClick={agentPrefs.edit().putBoolean("stopped",false).commit(); stopped=false; status="Agent resumed. Other permissions stay disabled."}) { Text("Resume agent") }
                             OutlinedTextField(command,{command=it.take(500)},label={Text("Task, note, reminder or device action")},modifier=Modifier.fillMaxWidth())
                             Text("Try the shortcuts below, then edit the example and review. Sensitive actions are never automatic.",color=Muted,fontSize=12.sp)
-                            OutlinedButton(enabled=!stopped,onClick={
+                            OutlinedButton(enabled=!stopped&&!voiceMuted&&voicePhase==VoicePhase.IDLE,onClick={
                                 if(!voiceAllowed()) status = "Voice requires a resumed, active agent."
                                 else if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                                 else {
-                                    val v=voice ?: OfflineVoice(this@MainActivity).also { voice=it }
+                                    val v=voiceInstance()
                                     v.listen(onText={ text ->
                                         if(!voiceAllowed() || voice !== v) return@listen
                                         if(CommandRouter.parse(text)==LocalCommand.Stop) stopAll()
@@ -611,13 +711,15 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         item {
-                            SettingCard("5 · Voice • on device only", "Press to listen. Supported commands: stop, summary and open inbox. No always-on mic. Device speech model must be installed.") {
-                                Button(enabled = !stopped, onClick = {
+                            SettingCard("5 · Voice • on device only", "Muted when the app starts, loses focus or stops. Unmute does not start the mic; press a separate one-shot action. Device speech model must be installed.") {
+                                Text(voiceStateLabel())
+                                OutlinedButton(enabled=!stopped,onClick={status=toggleVoice()}) { Text(if(voiceMuted) "Enable one-shot voice controls" else "Mute and release voice") }
+                                Button(enabled = !stopped && !voiceMuted && voicePhase==VoicePhase.IDLE, onClick = {
                                     if (!voiceAllowed()) status = "Voice requires a resumed, active agent."
                                     else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                                         microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                                     } else {
-                                        val v = voice ?: OfflineVoice(this@MainActivity).also { voice = it }
+                                        val v = voiceInstance()
                                         v.listen(onText = { text ->
                                             if (!voiceAllowed() || voice !== v) return@listen
                                             when (parseVoiceCommand(text)) {
@@ -629,16 +731,50 @@ class MainActivity : ComponentActivity() {
                                         }, onError = { if (voiceAllowed() && voice === v) status = it }, language = language)
                                     }
                                 }) { Text("Start offline voice command") }
-                                OutlinedButton(enabled = !stopped, onClick = {
+                                OutlinedButton(enabled = !stopped && !voiceMuted && voicePhase==VoicePhase.IDLE, onClick = {
                                     if (!voiceAllowed()) status = "Voice requires a resumed, active agent."
                                     else {
-                                        val v = voice ?: OfflineVoice(this@MainActivity).also { voice = it }
+                                        val v = voiceInstance()
                                         v.speak("Personal communicator is ready for review.", language) { ok ->
                                             if (voiceAllowed() && voice === v) status = if (ok) "Offline speech completed." else "Offline voice unavailable."
                                         }
                                     }
                                 }) { Text("Test offline TTS") }
                                 TextButton(enabled = !stopped, onClick = { releaseVoice(); status = "Voice cancelled." }) { Text("Cancel voice") }
+                            }
+                        }
+                        item {
+                            SettingCard("6 · Private note and transcript", "Import existing plain UTF-8 text only, up to 32 KiB / 8,000 characters, or dictate one short on-device voice note. No meeting/call recording, audio file capture, transcription server or automatic action. Review before encrypted local saving.") {
+                                Row(verticalAlignment=Alignment.CenterVertically) {
+                                    Checkbox(checked=transcriptConsent,enabled=!stopped&&!transcriptSaving,onCheckedChange={transcriptConsent=it})
+                                    Text("I have permission to use this note or transcript and will review it before saving.")
+                                }
+                                Text(transcriptStatus)
+                                if(transcriptImporting) TextButton(onClick={discardTranscript()}) { Text("Cancel import") }
+                                OutlinedButton(enabled=transcriptConsent&&!stopped&&!transcriptSaving&&!transcriptImporting,onClick={chooseTranscript(transcriptConsent)}) { Text("Choose existing text transcript") }
+                                OutlinedButton(enabled=transcriptConsent&&!stopped&&!transcriptSaving&&!transcriptImporting&&!voiceMuted&&voicePhase==VoicePhase.IDLE,onClick={
+                                    if(!voiceAllowed()) transcriptStatus="Unmute in the foreground before speaking."
+                                    else if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                                    else {
+                                        val v=voiceInstance()
+                                        val generation=++transcriptGeneration
+                                        transcriptDraft=null
+                                        transcriptStatus="One short on-device dictation requested. No audio file retained."
+                                        v.listen(onText={ text ->
+                                            if(voiceAllowed()&&voice===v&&generation==transcriptGeneration&&transcriptConsent) {
+                                                transcriptDraft=runCatching { TranscriptImport.dictate(text) }.getOrNull()
+                                                transcriptStatus=if(transcriptDraft!=null) "Dictated text ready for review. No command executed." else "Unsafe or unsupported dictated text."
+                                            }
+                                        },onError={if(voiceAllowed()&&voice===v) transcriptStatus=it},language=language)
+                                    }
+                                }) { Text("Dictate short offline note") }
+                                transcriptDraft?.let { draft ->
+                                    Text(draft.source.label,fontWeight=FontWeight.Bold)
+                                    Text(draft.text)
+                                    Button(enabled=transcriptConsent&&!stopped&&!transcriptSaving,onClick={saveTranscript(transcriptConsent)}) { Text("Approve & save encrypted note") }
+                                    TextButton(onClick={discardTranscript()}) { Text("Discard draft") }
+                                }
+                                if(transcriptSaving) Text("Saving approved note locally; wait for confirmation.")
                             }
                         }
                         item { key(pairingEpoch) { PhonePairingPanel(phonePairing,stopped,::choosePairingQr,qrData,qrStatus,{qrData=null;qrStatus=null}) } }

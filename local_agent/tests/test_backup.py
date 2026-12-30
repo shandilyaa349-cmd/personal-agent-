@@ -108,6 +108,33 @@ class BackupTests(unittest.TestCase):
         with fresh.tx() as c:
             self.assertEqual(c.execute("SELECT count(*) FROM autonomous_steps WHERE lease_token IS NOT NULL OR lease_until IS NOT NULL").fetchone()[0],0)
 
+    def test_registered_coding_backup_restore_exact_git(self):
+        from fastapi.testclient import TestClient
+        from local_agent.app import create_app
+        from local_agent.coding_workbench import _git_executable
+        try:_git_executable()
+        except OSError:self.skipTest("Trusted local Git unavailable")
+        app=create_app(self.root);h={"Authorization":"Bearer "+app.state.engine.token}
+        c=TestClient(app)
+        payload={"action":"scaffold","spec":{"operation":"multiply","left":3,"right":7}}
+        preview=c.post("/api/coding-workbench/preview",json=payload,headers=h)
+        self.assertEqual(preview.status_code,200,preview.text)
+        approved=c.post("/api/coding-workbench/approve",json={"approval_token":preview.json()["approval_token"]},headers=h)
+        self.assertEqual(approved.status_code,200,approved.text)
+        before=approved.json()
+        ident=c.get("/api/coding-workbench/workspaces",headers=h).json()["workspaces"][0]["id"]
+        before=c.get("/api/coding-workbench/workspaces/"+ident,headers=h).json()
+        receipt=self.create();destination=self.parent/"coding-restore"
+        b.restore_backup(self.backup,receipt["sha256"],destination,passphrase=PHRASE)
+        restored=create_app(destination);rh={"Authorization":"Bearer "+restored.state.engine.token};rc=TestClient(restored)
+        self.assertTrue(restored.state.engine.stopped())
+        rc.post("/api/resume",headers=rh).raise_for_status()
+        actual=rc.get("/api/coding-workbench/workspaces/"+ident,headers=rh)
+        self.assertEqual(actual.status_code,200,actual.text)
+        self.assertEqual(actual.json()["commit_sha"],before["commit_sha"])
+        self.assertEqual(actual.json()["files"],before["files"])
+        self.assertNotEqual(restored.state.engine.token,app.state.engine.token)
+
     def test_full_reset_requires_fresh_intact_backup(self):
         with self.assertRaises(m.MaintenanceError):
             m.preview_reset(self.root)

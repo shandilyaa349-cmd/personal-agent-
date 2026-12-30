@@ -24,7 +24,7 @@ import time
 from . import workspace_files
 
 _TARGET_FILES = {"access.token", "memory.key", "agent.sqlite", "agent.sqlite-wal", "agent.sqlite-shm", "agent.sqlite-journal"}
-_TARGET_DIRS = {"notes", "artifacts", "workspace", "mail_inbox", "credential_vault"}
+_TARGET_DIRS = {"notes", "artifacts", "workspace", "mail_inbox", "credential_vault", "coding_workbenches"}
 _META = ".maintenance"
 _MAX_EXPORT = 4 * 1024 * 1024
 _MAX_FILES = 500

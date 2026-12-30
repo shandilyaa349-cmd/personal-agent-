@@ -1,0 +1,57 @@
+{
+  "real_local_git": true,
+  "generated_only": true,
+  "remote_push_available": false,
+  "initial_commit": "cfa3bc6f36aae784c29cd632c52b271d4da2eecc",
+  "final_commit": "b3b58676096fbd9bbc5df39d0442b8cf006b7d2f",
+  "final_branch": "workbench-review",
+  "receipts": [
+    {
+      "action": "scaffold",
+      "verified": true,
+      "commit_sha": "cfa3bc6f36aae784c29cd632c52b271d4da2eecc",
+      "initial_test": {
+        "action": "test",
+        "verified": true,
+        "source_sha256": "472e349b81f4707ac296f4663a8bfc2b92e61409526061e77457f09170ea0941",
+        "syntax": "passed",
+        "test": "passed",
+        "actual": 5,
+        "expected": 5,
+        "distinct_child_pid_confirmed": true
+      },
+      "distinct_child_pid_confirmed": true
+    },
+    {
+      "action": "edit",
+      "verified": true,
+      "file_sha256": {
+        "app.py": "3ea2a6e9f997525e400723792efc3baa3e9d7df23e19594d1b5536b2ee09d02a",
+        "spec.json": "55a895bc65ddffd142661a271bdfe3ff7354aa43f4dbce0f33da0121995e065b"
+      }
+    },
+    {
+      "action": "test",
+      "verified": true,
+      "source_sha256": "3ea2a6e9f997525e400723792efc3baa3e9d7df23e19594d1b5536b2ee09d02a",
+      "syntax": "passed",
+      "test": "passed",
+      "actual": 28,
+      "expected": 28,
+      "distinct_child_pid_confirmed": true
+    },
+    {
+      "action": "commit",
+      "verified": true,
+      "commit_sha": "b3b58676096fbd9bbc5df39d0442b8cf006b7d2f",
+      "distinct_child_pid_confirmed": true
+    },
+    {
+      "action": "branch",
+      "verified": true,
+      "branch": "workbench-review",
+      "distinct_child_pid_confirmed": true
+    }
+  ],
+  "actual_git_diff": "diff --git a/app.py b/app.py\nindex 944cd19..2bf1a14 100644\n--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def calculate():\n-    return 2 + 3\n+    return 4 * 7\ndiff --git a/spec.json b/spec.json\nindex 24b0ba1..453e4b3 100644\n--- a/spec.json\n+++ b/spec.json\n@@ -1,5 +1,5 @@\n {\n-  \"left\": 2,\n-  \"operation\": \"add\",\n-  \"right\": 3\n+  \"left\": 4,\n+  \"operation\": \"multiply\",\n+  \"right\": 7\n }\n"
+}

@@ -92,7 +92,7 @@ jobs:
           test -n "$apk"
           test "$(printf '%s\n' "$apk" | wc -l)" -eq 1
           "$sdk_root/build-tools/36.0.0/aapt2" dump badging "$apk" > android/app/build/outputs/apk/debug/ci-apk-badging.txt
-          grep -F "package: name='com.aman.personalagent.candidate.v08'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
+          grep -F "package: name='com.aman.personalagent.candidate.v09'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
           "$sdk_root/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" | tee android/app/build/outputs/apk/debug/ci-apk-signature.txt
           (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > ci-apk-sha256.txt)
           printf '%s\n' "$GITHUB_SHA" > android/app/build/outputs/apk/debug/ci-source-sha.txt
@@ -120,15 +120,26 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r local_agent/requirements.txt -r local_agent/requirements-browser.txt
-      - name: Install optional test Chromium
-        run: python -m playwright install --with-deps chromium
+      - name: Select real hosted Chromium browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null && test -x "$(command -v google-chrome)"; then
+            chromium="$(command -v google-chrome)"
+            "$chromium" --version
+          else
+            python -m playwright install --with-deps chromium
+            chromium="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          fi
+          test -x "$chromium"
+          printf 'PERSONAL_AGENT_CHROMIUM_PATH=%s\n' "$chromium" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: web-static
           path: web/out
       - name: Run actual browser fixture acceptance
         run: |
-          export PERSONAL_AGENT_CHROMIUM_PATH="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+
           test -x "$PERSONAL_AGENT_CHROMIUM_PATH"
           python -m unittest local_agent.tests.test_browser_lab local_agent.tests.test_browser_session local_agent.tests.test_browser_journey -v
           export CHROMIUM_PATH="$PERSONAL_AGENT_CHROMIUM_PATH"
@@ -139,6 +150,8 @@ jobs:
           python web/tests/release_workbench_smoke.py
           python web/tests/autonomous_browser_smoke.py
           python web/tests/browser_journey_smoke.py
+          python web/tests/conversation_extras_smoke.py
+          python web/tests/capability_closure_smoke.py
 
   android-emulator:
     if: github.event_name != 'schedule'
@@ -165,9 +178,9 @@ jobs:
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          echo no | "$sdk_root/cmdline-tools/latest/bin/avdmanager" create avd --name personal-agent-v08-ci --package "system-images;android-36;google_apis;x86_64" --path "$ANDROID_AVD_HOME/personal-agent-v08-ci.avd" --force
-          test -f "$ANDROID_AVD_HOME/personal-agent-v08-ci.ini"
-          "$sdk_root/emulator/emulator" -list-avds | grep -Fx personal-agent-v08-ci
+          echo no | "$sdk_root/cmdline-tools/latest/bin/avdmanager" create avd --name personal-agent-v09-ci --package "system-images;android-36;google_apis;x86_64" --path "$ANDROID_AVD_HOME/personal-agent-v09-ci.avd" --force
+          test -f "$ANDROID_AVD_HOME/personal-agent-v09-ci.ini"
+          "$sdk_root/emulator/emulator" -list-avds | grep -Fx personal-agent-v09-ci
       - name: Run instrumentation on isolated hosted virtual Android
         working-directory: android
         shell: bash
@@ -175,7 +188,7 @@ jobs:
           set -euo pipefail
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           adb="$sdk_root/platform-tools/adb"
-          "$sdk_root/emulator/emulator" -avd personal-agent-v08-ci -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/personal-agent-emulator.log" 2>&1 &
+          "$sdk_root/emulator/emulator" -avd personal-agent-v09-ci -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/personal-agent-emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           deadline=$((SECONDS + 420))
@@ -186,7 +199,7 @@ jobs:
           done
           "$adb" devices -l
           "$adb" shell input keyevent 82
-          bash ./gradlew --no-daemon connectedDebugAndroidTest
+          bash ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.personalAgentFixtureOnly=true
           python - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET

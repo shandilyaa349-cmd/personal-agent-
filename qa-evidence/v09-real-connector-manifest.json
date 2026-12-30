@@ -1,0 +1,20 @@
+{
+  "actual_network": true,
+  "manifest_digest": "6c2d19f0b895ea908d1a095c8056f6afed2e43c51293e0d4fd06cd25eb315e5e",
+  "receipt": {
+    "operation": "pulls",
+    "source": "https://api.github.com/repos/shandilyaa349-cmd/personal-agent-/pulls?state=all&per_page=5&sort=updated&direction=desc",
+    "status": "actual_read_verified",
+    "count": 4,
+    "tested_at": "2026-12-30T16:53:07+00:00",
+    "credential_exposed": false
+  },
+  "public_pr_numbers": [
+    4,
+    3,
+    2,
+    1
+  ],
+  "one_use_replay": 403,
+  "disabled_denial": 403
+}

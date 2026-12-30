@@ -108,6 +108,22 @@ class AutonomousRuns:
         c.execute("UPDATE autonomous_steps SET state='cancelled',lease_token=NULL,lease_until=NULL WHERE run_id=? AND state NOT IN ('completed','failed','cancelled')",(rid,))
     def cancel(self,rid):
         with self.engine.tx() as c:self._row(c,rid);self._cancel(c,rid);return self._view(c,self._row(c,rid))
+    def pause(self,rid):
+        with self.engine.tx() as c:
+            row=self._row(c,rid)
+            if row['state'] not in ('approved','running'):raise RuntimeError('Only approved or running execution can be paused')
+            # The executor holds engine.lock through each local effect and receipt.
+            # A claim not yet executed can be invalidated; retain its attempt count.
+            c.execute("UPDATE autonomous_steps SET state='retry',lease_until=NULL,lease_token=NULL,next_try=? WHERE run_id=? AND state='running'",(time.time(),rid))
+            c.execute("UPDATE autonomous_runs SET state='paused',updated_at=? WHERE id=?",(time.time(),rid))
+            return self._view(c,self._row(c,rid))
+    def resume(self,rid):
+        with self.engine.tx() as c:
+            row=self._row(c,rid)
+            if self.engine._stopped(c):raise RuntimeError('Emergency stop active')
+            if row['state']!='paused':raise RuntimeError('Only paused execution can resume')
+            c.execute("UPDATE autonomous_runs SET state='approved',updated_at=? WHERE id=?",(time.time(),rid))
+            return self._view(c,self._row(c,rid))
     def stop(self):
         with self.engine.tx() as c:
             for row in c.execute("SELECT id FROM autonomous_runs WHERE state NOT IN ('completed','failed','cancelled')").fetchall():self._cancel(c,row['id'])
@@ -220,5 +236,9 @@ def install_autonomous(app,store,auth,call,choose_model):
     def get(rid:str):return call(store.get,rid)
     @app.post('/api/autonomous/runs/{rid}/approve',dependencies=guard)
     def approve(rid:str,req:ApprovalRequest):return call(store.approve,rid,req.plan_hash)
+    @app.post('/api/autonomous/runs/{rid}/pause',dependencies=guard)
+    def pause(rid:str):return call(store.pause,rid)
+    @app.post('/api/autonomous/runs/{rid}/resume',dependencies=guard)
+    def resume(rid:str):return call(store.resume,rid)
     @app.post('/api/autonomous/runs/{rid}/cancel',dependencies=guard)
     def cancel(rid:str):return call(store.cancel,rid)
