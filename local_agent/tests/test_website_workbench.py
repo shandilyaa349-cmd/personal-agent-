@@ -16,6 +16,9 @@ class WebsitePolicy(unittest.TestCase):
         self.assertTrue(parse_prompt('Build a website for Synthetic studio')['placeholders'])
         for bad in ('Open https://example.com and buy an item','Build a website for Studio; script: evil','Build a website for Studio; card: all | Title | Item','Build a website for Studio; headline: One; headline: Two'):
             with self.assertRaises(ValueError,msg=bad):parse_prompt(bad)
+    def test_legacy_template_byte_identity_preserved(self):
+        spec=parse_prompt(PROMPT);self.assertEqual(spec['template_version'],2);spec.pop('template_version')
+        self.assertEqual(hashlib.sha256(artifact(spec)).hexdigest(),'e576320ac5bf62c197fbcdf6e040fe0a9b7add7e3744ad53bc309aacac919a43')
     def test_auth_exact_preview_stop_replay_and_no_write(self):
         with tempfile.TemporaryDirectory() as folder:
             app=create_app(Path(folder));c=TestClient(app);self.assertEqual(c.post(BASE+'/preview',json={'prompt':PROMPT}).status_code,401)
@@ -33,6 +36,23 @@ class WebsitePolicy(unittest.TestCase):
 
 @unittest.skipUnless(_available(),'Optional installed Chromium/Playwright required')
 class WebsiteActual(unittest.TestCase):
+    def test_actual_mobile_unbroken_literal_overflow_repair(self):
+        from playwright.sync_api import sync_playwright
+        from local_agent.browser_lab import _browser_path
+        import json
+        prompt='Build a minimal portfolio website for '+('LongBrand'*7)+'; headline: '+('UnbrokenHeading'*7)+'; intro: Local synthetic accessibility stress; card: Work | Test | Synthetic detail'
+        with tempfile.TemporaryDirectory() as folder:
+            app=create_app(Path(folder));c=TestClient(app);c.headers['Authorization']='Bearer '+app.state.engine.token
+            plan=c.post(BASE+'/preview',json={'prompt':prompt});self.assertEqual(plan.status_code,200,plan.text[:200]);self.assertEqual(plan.json()['spec']['template_version'],2)
+            approved=c.post(BASE+'/approve',json={'approval_token':plan.json()['approval_token']});self.assertEqual(approved.status_code,200,approved.text[:200]);r=approved.json();self.assertTrue(r['browser_receipt']['responsive']);data=c.get(r['artifact_url']).content;self.assertEqual(hashlib.sha256(data).hexdigest(),r['artifact_sha256'])
+            with sync_playwright() as pw:
+                browser=pw.chromium.launch(executable_path=_browser_path(),headless=True,proxy={'server':'http://127.0.0.1:1'},args=['--proxy-bypass-list=<-loopback>','--disable-background-networking'])
+                try:
+                    ctx=browser.new_context(viewport={'width':390,'height':844},service_workers='block',accept_downloads=False);req=[];ctx.route('**/*',lambda route:(req.append(1),route.abort()));ctx.route_web_socket('**/*',lambda ws:(req.append(1),ws.close()));page=ctx.new_page();page.set_content(data.decode())
+                    measured=page.evaluate('({viewport:innerWidth,documentWidth:document.documentElement.scrollWidth,headingWidth:document.querySelector("h1").scrollWidth,headingBox:document.querySelector("h1").clientWidth})');measured['network_requests']=len(req);self.assertEqual(measured['documentWidth'],measured['viewport']);self.assertEqual(measured['headingWidth'],measured['headingBox']);self.assertEqual(measured['network_requests'],0)
+                    if os.getenv('PERSONAL_AGENT_WEBSITE_QA_EVIDENCE')=='1':
+                        dest=Path(__file__).resolve().parents[2]/'qa-evidence'/'v11-website';dest.mkdir(parents=True,exist_ok=True);(dest/'mobile-overflow-after.json').write_text(json.dumps(measured,indent=2));page.screenshot(path=str(dest/'mobile-overflow-after.png'),full_page=True)
+                finally:browser.close()
     def test_actual_create_update_render_download_restart_backup(self):
         with tempfile.TemporaryDirectory() as folder:
             parent=Path(folder).resolve();root=parent/'site';maintenance.initialize_disposable(root);app=create_app(root);c=TestClient(app);c.headers['Authorization']='Bearer '+app.state.engine.token
