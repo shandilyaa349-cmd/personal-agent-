@@ -1,0 +1,66 @@
+{
+  "preview_status": 200,
+  "scope": [
+    "public repository metadata",
+    "default branch commit/tree identity",
+    "root and exact web/local_agent first-level trees",
+    "regular package.json, pyproject.toml, requirements.txt, Cargo.toml in those directories (max 8 manifests, 32 KiB each)"
+  ],
+  "read_status": 200,
+  "result": {
+    "repository": "shandilyaa349-cmd/personal-agent-",
+    "operation": "audit",
+    "source": "https://api.github.com/repos/shandilyaa349-cmd/personal-agent-/git/trees/a0d71517ba5d72af9a141ef21e3eed449773d1c2",
+    "default_branch": "main",
+    "commit_sha": "ed0649857cbd8e03e643bc34600ed73a979b2ffe",
+    "git_tree_sha": "a0d71517ba5d72af9a141ef21e3eed449773d1c2",
+    "root_entry_count": 36,
+    "root_tree_signals": {
+      "root_readme": true,
+      "root_tests": false,
+      "root_ci_directory": true,
+      "root_dockerfile": false
+    },
+    "manifests": [
+      {
+        "path": "local_agent/requirements.txt",
+        "source": "https://api.github.com/repos/shandilyaa349-cmd/personal-agent-/git/blobs/2e450f335af9f4c3a8a52a758b15d55d74f250a4",
+        "size_bytes": 71,
+        "git_blob_sha": "2e450f335af9f4c3a8a52a758b15d55d74f250a4",
+        "sha256": "b4b8f174eb7e5332e505de2a8ea4245c9464c9e297b66b064b2cdb69f2ec411c",
+        "signals": {
+          "noncomment_lines": 4
+        }
+      },
+      {
+        "path": "web/package.json",
+        "source": "https://api.github.com/repos/shandilyaa349-cmd/personal-agent-/git/blobs/f3b5e33436ab9256e56a1becc7fbf64ead5b731d",
+        "size_bytes": 576,
+        "git_blob_sha": "f3b5e33436ab9256e56a1becc7fbf64ead5b731d",
+        "sha256": "d8683a27fbce13821568196273ebbc78ec10fc294c26211346f26dc39b3c4fd3",
+        "signals": {
+          "test_script_declared": false,
+          "dependencies_declared": true
+        }
+      }
+    ],
+    "verified_subtrees": [
+      {
+        "path": "local_agent",
+        "git_tree_sha": "974f431e52631e4445912b1b5f89c52f18b50b1c",
+        "entry_count": 63
+      },
+      {
+        "path": "web",
+        "git_tree_sha": "887162b998d2a1a9432a178f3b50ad49a8f487e2",
+        "entry_count": 11
+      }
+    ],
+    "authorization": "public_no_credential",
+    "read_only": true,
+    "untrusted_content": true,
+    "note": "Verified root tree, exact web/local_agent first-level trees and fixed allowlisted regular manifest blobs only. No other paths, raw content, test execution, code health or security verdict.",
+    "status": "fetched",
+    "credential_exposed": false
+  }
+}
