@@ -12,6 +12,7 @@ from local_agent.credential_vault import CredentialVault
 from local_agent.device_pairing import DeviceStore
 from local_agent.engine import Engine
 from local_agent.sessions import SessionStore
+from local_agent.autonomous import AutonomousRuns
 
 PHRASE="synthetic-passphrase-only"
 
@@ -87,6 +88,25 @@ class BackupTests(unittest.TestCase):
             self.assertFalse((restore/"mail_inbox").exists())
         with self.assertRaises(m.MaintenanceError):
             b.restore_backup(self.backup,receipt["sha256"],restore,passphrase=PHRASE)
+
+    def test_autonomous_restore_cancels_pending_exact_plans(self):
+        runs=AutonomousRuns(self.engine)
+        steps=[{"id":"a","tool":"create_note","args":{"text":"Never execute after restore"},"depends_on":[]}]
+        awaiting=runs.create("Needs approval",steps)
+        approved=runs.create("Already approved",steps)
+        runs.approve(approved["id"],approved["plan_hash"])
+        receipt=self.create()
+        result=self.parent/"autonomous-restore"
+        b.restore_backup(self.backup,receipt["sha256"],result,passphrase=PHRASE)
+        fresh=Engine(result);self.assertTrue(fresh.stopped())
+        restored=AutonomousRuns(fresh)
+        for rid in (awaiting["id"],approved["id"]):
+            row=restored.get(rid)
+            self.assertEqual(row["state"],"cancelled")
+            self.assertEqual(row["steps"][0]["state"],"cancelled")
+        self.assertEqual(list((result/"notes").glob("*.txt")),[])
+        with fresh.tx() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM autonomous_steps WHERE lease_token IS NOT NULL OR lease_until IS NOT NULL").fetchone()[0],0)
 
     def test_full_reset_requires_fresh_intact_backup(self):
         with self.assertRaises(m.MaintenanceError):

@@ -300,6 +300,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             result["workers"]={"specialist_running":sum(not f.done() for f in specialists.futures),
                                "specialist_limit":2,"scheduler_process":"local only",
                                "always_on_cloud":False}
+        result["workers"]["autonomous_run_states"]=autonomous.metrics()["run_states"]
+        result["workers"]["autonomous_step_states"]=autonomous.metrics()["step_states"]
         return result
     @app.get("/api/dashboard",dependencies=[Depends(auth)])
     def dashboard(): return engine.dashboard()
