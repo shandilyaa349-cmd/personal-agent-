@@ -139,6 +139,8 @@ jobs:
           python web/tests/release_workbench_smoke.py
           python web/tests/autonomous_browser_smoke.py
           python web/tests/browser_journey_smoke.py
+          python web/tests/conversation_extras_smoke.py
+          python web/tests/capability_closure_smoke.py
 
   android-emulator:
     if: github.event_name != 'schedule'
