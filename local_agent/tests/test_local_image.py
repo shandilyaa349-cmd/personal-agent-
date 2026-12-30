@@ -23,6 +23,8 @@ class ImageTests(unittest.TestCase):
         env=patch.dict(os.environ,{"PERSONAL_AGENT_IMAGE_ENABLED":"1","PERSONAL_AGENT_IMAGE_LICENSE_ACK":"1","PERSONAL_AGENT_IMAGE_CHECKPOINT":"fixture.safetensors"})
         env.start();self.addCleanup(env.stop)
         self.s.memory=lambda:{"available_bytes":5*1024**3}
+        from local_agent.resource_policy import ResourcePolicy
+        self.s.policy=ResourcePolicy(lambda: {"available_bytes":5*1024**3,"source":"synthetic admission fixture"})
         self.received=[];self.png=fixture_png();test=self
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args):pass

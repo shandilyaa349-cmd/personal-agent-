@@ -122,7 +122,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .connector_access import ConnectorAccess
     connector_access=ConnectorAccess(engine)
     from .local_image import LocalImageService
-    local_image=LocalImageService(engine)
+    local_image=LocalImageService(engine,policy=policy)
     @contextlib.asynccontextmanager
     async def lifespan(application):
         async def scheduler():

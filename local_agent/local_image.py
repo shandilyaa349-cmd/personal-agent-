@@ -10,6 +10,7 @@ from fastapi import APIRouter,HTTPException
 from pydantic import BaseModel,ConfigDict,Field
 from .engine import now,safe_text
 from .resource_report import system_memory
+from .resource_policy import ResourceDeferred
 from .artifacts import _directory,_assert_exact
 
 _LIMIT=8*1024*1024
@@ -90,8 +91,8 @@ class LoopbackComfy:
     def image(self,filename):return self.request("GET","/view?"+urlencode({"filename":filename,"subfolder":"","type":"output"}),limit=_LIMIT)
 
 class LocalImageService:
-    def __init__(self,engine,*,provider=None,clock=time.monotonic,memory=system_memory,wait=time.sleep):
-        self.engine=engine;self.provider=provider or LoopbackComfy();self.clock=clock;self.memory=memory;self.wait=wait
+    def __init__(self,engine,*,provider=None,policy=None,clock=time.monotonic,memory=system_memory,wait=time.sleep):
+        self.engine=engine;self.policy=policy;self.provider=provider or LoopbackComfy();self.clock=clock;self.memory=memory;self.wait=wait
         self.lock=threading.RLock();self.slot=threading.BoundedSemaphore(1);self.pending={};self.generation=0
         self.router=APIRouter()
         self.router.add_api_route("/api/local-image/status",self.status,methods=["GET"])
@@ -133,6 +134,12 @@ class LocalImageService:
             entry=self.pending.get(req.approval_token)
             if not entry or entry[0]!=spec or entry[1]<=self.clock() or entry[2]!=self.generation:raise HTTPException(403,"Exact fresh image approval required")
             if not self.slot.acquire(False):raise HTTPException(409,"Image generation already active")
+            reservation=None
+            try:
+                if self.policy is not None:reservation=self.policy.try_model()
+            except ResourceDeferred:
+                self.slot.release()
+                raise HTTPException(503, 'Shared local model admission deferred') from None
             self.pending.pop(req.approval_token);generation=self.generation
         prompt_id=None;published=None
         artifact_id=uuid.uuid4().hex;prefix="personal_agent_"+artifact_id
@@ -174,4 +181,5 @@ class LocalImageService:
             raise HTTPException(503,"Local image provider unavailable or invalid response; no artifact registered") from None
         finally:
             if published is not None:published.unlink(missing_ok=True)
+            if self.policy is not None and reservation is not None:self.policy.release(reservation)
             self.slot.release()
