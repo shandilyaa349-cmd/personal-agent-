@@ -9,6 +9,7 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from local_agent.app import create_app
@@ -181,21 +182,27 @@ class SkillsPagesTests(unittest.TestCase):
 
 
     def test_selective_reset_fact_lineages_exact_scope(self):
-        # Exact incoming fact-table schema, all values synthetic and encrypted.
-        with self.app.state.engine.tx() as c:
-            c.execute("""CREATE TABLE project_fact_versions(id TEXT PRIMARY KEY,project_id TEXT,fact_id TEXT,key_hash TEXT,key_text BLOB,revision INTEGER,value BLOB,decision TEXT,source BLOB,reason BLOB,created_at TEXT)""")
-            for identifier,fid,revision,kind in (("a","session-fact",1,"manual"),("b","session-fact",2,"session"),("c","manual-fact",1,"manual")):
-                enc=self.app.state.engine.enc
-                source={"kind":kind}
-                if kind=="session": source.update({"session_id":"fixture","message_id":"fixture","quote":"Synthetic user quote"})
-                c.execute("INSERT INTO project_fact_versions VALUES (?,?,?,?,?,?,?,?,?,?,?)",(identifier,"fixture-project",fid,"hash",enc("Key"),revision,enc("Value"),"accepted",enc(json.dumps(source)),enc("Reason"),"fixture"))
+        # Actual integrated fact API and linked source message, not a shadow schema.
+        project=self.post("/api/projects",{"title":"Synthetic fact project","description":"Exact lineage reset"}).json()["id"]
+        base="/api/projects/"+project
+        initial=self.post(base+"/facts",{"key":"City","value":"Dubai","confirm":True})
+        self.assertEqual(initial.status_code,200,initial.text)
+        manual=self.post(base+"/facts",{"key":"Fruit","value":"Mango","confirm":True})
+        self.assertEqual(manual.status_code,200,manual.text)
+        manual_id=manual.json()["fact_id"]
+        sid=self.post("/api/sessions",{"title":"Synthetic linked fact source"}).json()["id"]
+        self.assertEqual(self.post(base+"/sessions",{"session_id":sid}).status_code,200)
+        with patch.dict(os.environ,{"PERSONAL_AGENT_LLAMA_MODEL":"","PERSONAL_AGENT_OLLAMA_MODEL":""}):
+            message=self.post("/api/sessions/"+sid+"/messages",{"text":"Corrected city is Muscat"}).json()["user"]["id"]
+        corrected=self.post(base+"/facts",{"key":"City","value":"Muscat","mode":"correct","expected_revision":1,"source":"session","session_id":sid,"message_id":message,"reason":"Explicit correction","confirm":True})
+        self.assertEqual(corrected.status_code,200,corrected.text)
         path=self.parent/"facts-backup.paos"
         backup.create_backup(self.root,path,passphrase="synthetic-test-passphrase")
         review=backup.preview_selective(self.root,"conversations")
         result=backup.confirm_selective(self.root,review["root_id"],"conversations",review["challenge"])
         self.assertEqual(result["scope"],"conversations")
         with self.app.state.engine.tx() as c:
-            self.assertEqual([r[0] for r in c.execute("SELECT fact_id FROM project_fact_versions")],["manual-fact"])
+            self.assertEqual([r[0] for r in c.execute("SELECT fact_id FROM project_fact_versions")],[manual_id])
         backup.create_backup(self.root,self.parent/"remaining-facts.paos",passphrase="synthetic-test-passphrase")
         review=backup.preview_selective(self.root,"memory")
         backup.confirm_selective(self.root,review["root_id"],"memory",review["challenge"])
