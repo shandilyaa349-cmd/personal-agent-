@@ -1,2 +1,3 @@
-# Windows v0.9 acceptance
-Separate portable preview localhost 8779, model port 18083 and v09 data directory, pinned verified previous runtime archive. No stable 8765 / v08 8778 replacement. Actual independent Windows process restart goal/watch/pause, coding child/Git, private conversation, versioned pages/skills, cited retrieval, CLI exact note and STOP, registered generated Git encrypted restoration passed. Actual integrated browser new workflows passed. Full backend regression and exact packaged native bundled-runtime acceptance pending at this source record. No native signed installer or stable deployment.
+# Personal Agent OS v0.10 - WINDOWS ACCEPTANCE REPORT
+
+v0.9 native portable exact 9964a0e passed twice. New v0.10 separate 8780 and model port 18084, new data directory. Real Windows browser close red-to-green, native fixture one-prompt 5/5, real static UI, actual coding child tests; candidate package native exact-source build and acceptance pending final. Stable data unchanged.

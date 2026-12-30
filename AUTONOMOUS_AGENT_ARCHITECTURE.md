@@ -1,0 +1,3 @@
+# Personal Agent OS v0.10 - AUTONOMOUS AGENT ARCHITECTURE
+
+Existing FastAPI/SQLite/Next.js preserved. Durable objective_runs/objective_steps encrypt prompt/title/args/results. Bounded compiler for supported prompts, local model proposal optional and schema-validated, no direct tool dispatch by model. Owner exact plan digest required; dependency validation, one ready step per tick, bounded retry, lease invalidation, STOP, actual readback receipts, project art/queries scoped. Existing durable scheduling and local workers continue without chat while backend runs. New remote memory submission exact digest, P-256 signatures, private pinned TLS, one use. No hosted remote worker, arbitrary shell or unrestricted browsing.

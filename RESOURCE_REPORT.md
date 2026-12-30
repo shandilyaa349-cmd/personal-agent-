@@ -1,2 +1,3 @@
-# Actual resource measurement v0.9
-Corrected prior uptime_seconds bug: OS process creation age via Windows GetProcessTimes or Linux /proc, not module-import time. Unsupported platform explicitly unavailable. Actual 10 focused resource/candidate tests, 9 passed and one OS symlink skip. Resident RAM, CPU and aggregate app-owned metadata measured; not vendor quotas/enforced OS quotas. New live selected-attachment local Qwen attempt blocked by measured RAM <1536 MiB guard; v0.8 actual isolated Qwen remains historical evidence. Final packaged resource metrics pending.
+# Personal Agent OS v0.10 - RESOURCE REPORT
+
+Actual OS physical memory counters in resource optimization role (not a vendor quota). Prior v0.9 physical laptop: four logical CPUs, 8,401,317,888 bytes RAM, backend RSS ~70–75 MB. This is prior snapshot, not new v0.10 package measurement. Final exact-source runtime sample pending.
