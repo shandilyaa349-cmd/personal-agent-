@@ -93,6 +93,11 @@ class ProfilePreferences(BaseModel):
     tone: Literal["neutral","friendly","professional"]
     working_hours: WorkingHours | None = None
 
+class ResourceProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    profile: Literal["balanced","full_power"]
+    confirm: bool = Field(strict=True)
+
 class SpecialistRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: str = Field(max_length=40)
@@ -106,8 +111,8 @@ class SpecialistRequest(BaseModel):
 
 def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -> FastAPI:
     engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
-    from .resource_policy import ResourcePolicy, ResourceDeferred
-    policy=ResourcePolicy()
+    from .resource_policy import ResourcePolicy, ResourceDeferred, owner_profile, save_owner_profile
+    policy=ResourcePolicy(profile=owner_profile(engine))
     sessions=SessionStore(engine,policy)
     from .phone_bridge import PhoneBridge, install_phone_owner
     phone_bridge=PhoneBridge(engine,sessions) if enable_phone_bridge else None
@@ -394,6 +399,12 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         result["workers"]["autonomous_run_states"]=autonomous.metrics()["run_states"]
         result["workers"]["autonomous_step_states"]=autonomous.metrics()["step_states"]
         return result
+    @app.get("/api/resources/profile",dependencies=[Depends(auth)])
+    def resource_profile(): return policy.snapshot()
+    @app.put("/api/resources/profile",dependencies=[Depends(auth)])
+    def update_resource_profile(req:ResourceProfileRequest):
+        if req.confirm is not True:raise HTTPException(400,"Explicit owner confirmation required")
+        with control_lock:return call(save_owner_profile,engine,policy,req.profile)
     @app.get("/api/dashboard",dependencies=[Depends(auth)])
     def dashboard(): return engine.dashboard()
     @app.post("/api/task",dependencies=[Depends(auth)])

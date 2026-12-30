@@ -42,6 +42,10 @@ def test_data_dir(value):
 def environment(local_model=False,local_image=False):
     source=os.environ
     env={k:v for k,v in source.items() if not k.upper().startswith(("PERSONAL_AGENT_","ANSU_"))}
+    profile=source.get("PERSONAL_AGENT_RESOURCE_PROFILE")
+    if profile is not None:
+        if profile not in ("balanced","full_power"):raise RuntimeError("Invalid resource profile")
+        env["PERSONAL_AGENT_RESOURCE_PROFILE"]=profile
     if local_model:
         # Only the existing explicitly started loopback llama.cpp provider may be handed in.
         for name in ("PERSONAL_AGENT_LLAMA_MODEL","PERSONAL_AGENT_LLAMA_API_KEY_FILE"):

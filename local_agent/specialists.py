@@ -16,7 +16,7 @@ class Specialists:
         self.lock=threading.Lock();self.futures=set();self.closed=False
         self.policy=policy
         from .isolated_worker import IsolatedWorker
-        self.isolated_worker=IsolatedWorker(engine)
+        self.isolated_worker=IsolatedWorker(engine,policy)
         with engine.tx() as c:
             c.execute('''CREATE TABLE IF NOT EXISTS specialist_jobs(id TEXT PRIMARY KEY,role TEXT NOT NULL,payload BLOB NOT NULL,
                 enabled INTEGER NOT NULL,next_due REAL NOT NULL,interval_seconds INTEGER,max_runs INTEGER NOT NULL,
@@ -91,7 +91,8 @@ class Specialists:
             if self.policy is not None:
                 resource=self.policy.snapshot()
                 available=resource.get('available_bytes')
-                allow_isolated=isinstance(available,int) and available>=2*1024**3 and resource.get('tier') not in ('low','unknown','critical')
+                default_allowed=type(available) is int and available>=2*1024**3 and resource.get('tier') not in ('low','unknown','critical')
+                allow_isolated=resource.get('isolated_worker_allowed',default_allowed) is True
             def eligible(row):
                 return allow_isolated or json.loads(self.engine.dec(row['payload'])).get('execution_mode')!='isolated_process'
             rows=c.execute("SELECT r.*,j.role,j.payload FROM specialist_runs r JOIN specialist_jobs j ON j.id=r.job_id WHERE j.enabled=1 AND r.state='running' AND r.lease_until<=? ORDER BY r.scheduled_at LIMIT 100",(now,)).fetchall()
@@ -116,9 +117,15 @@ class Specialists:
             return {'artifact_id':payload['artifact_id'],'name':name,'mime_type':mime,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'note':'Generated artifact integrity verified; claims inside were not verified'}
         raise ValueError('Unsupported local specialist')
     def _perform(self,rid,jid,occurrence,token,role,payload):
+        from .isolated_worker import IsolationDeferred
         try:
             result=self.isolated_worker.compute(rid,jid,token,role,payload) if payload.get('execution_mode')=='isolated_process' else self._compute(role,payload)
             state='completed'
+        except IsolationDeferred:
+            # Keep the same idempotent occurrence; leave no success receipt or active lease.
+            with self.engine.tx() as c:
+                c.execute("UPDATE specialist_runs SET lease_until=?,lease_token=NULL WHERE id=? AND state='running' AND lease_token=?",(time.time(),rid,token))
+            return
         except Exception:result={'error':'Specialist could not verify or build the local result'};state='failed'
         with self.engine.tx() as c:
             if self.engine._stopped(c):state='cancelled';result=None

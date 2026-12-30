@@ -60,7 +60,7 @@ class IndependentWorkerTests(unittest.TestCase):
         engine=Engine(self.root);w=Specialists(engine);self.addCleanup(w.close);job=w.create('checklist_builder',['Recovered synthetic'],None,0,None,1,None,'isolated_process');w.close()
         # Actual separate process obtains a durable lease then terminates before
         # computing. Advance only the synthetic lease timestamp to avoid 30s wait.
-        code='import os,sys;from pathlib import Path;from local_agent.engine import Engine;from local_agent.specialists import Specialists;w=Specialists(Engine(Path(sys.argv[1])));r=w._claim();print(r[0],flush=True);os._exit(7)'
+        code='import os,sys;sys.path.insert(0,os.getcwd());from pathlib import Path;from local_agent.engine import Engine;from local_agent.specialists import Specialists;w=Specialists(Engine(Path(sys.argv[1])));r=w._claim();print(r[0],flush=True);os._exit(7)'
         result=subprocess.run([sys.executable,'-c',code,str(self.root)],cwd=Path(__file__).resolve().parents[2],capture_output=True,timeout=15)
         self.assertEqual(result.returncode,7,result.stderr.decode(errors='replace'));rid=result.stdout.decode().strip();self.assertRegex(rid,'^[0-9a-f]{32}$')
         with engine.tx() as c:c.execute("UPDATE specialist_runs SET lease_until=0 WHERE id=?",(rid,))

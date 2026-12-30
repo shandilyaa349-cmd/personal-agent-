@@ -6,9 +6,11 @@ from pathlib import Path
 from .isolated_worker_child import MAX_ARTIFACT
 
 class IsolationError(RuntimeError):pass
+class IsolationDeferred(IsolationError):pass
 
 class IsolatedWorker:
-    def __init__(self,engine):
+    def __init__(self,engine,policy=None):
+        self.policy=policy
         self.engine=engine;self.lock=threading.RLock();self.children={};self.closed=False;self.slot=threading.BoundedSemaphore(1)
     def _valid(self,rid,token):
         with self.engine.tx() as c:
@@ -20,6 +22,12 @@ class IsolatedWorker:
     def _start(self,rid,jid,token):
         with self.lock:
             if self.closed or self.children or not self._valid(rid,token):raise IsolationError('Worker lease unavailable')
+            if self.policy is not None:
+                resource=self.policy.snapshot()
+                available=resource.get('available_bytes')
+                default_allowed=type(available) is int and available>=2*1024**3 and resource.get('tier') not in ('low','unknown','critical')
+                if resource.get('isolated_worker_allowed',default_allowed) is not True:
+                    raise IsolationDeferred('Isolated worker temporarily deferred')
             script=Path(__file__).with_name('isolated_worker_child.py').resolve(strict=True)
             proc=subprocess.Popen([sys.executable,'-I','-B',str(script)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,cwd=script.parent,env=self._environment(),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
             self.children[rid]=(jid,proc)
@@ -67,6 +75,7 @@ class IsolatedWorker:
                 if receipt!={'challenge':challenge,'pid':proc.pid,'result':expected} or proc.pid==os.getpid():raise IsolationError('Independent child receipt mismatch')
                 if not self._valid(rid,token):raise IsolationError('Worker lease revoked')
                 return {**base,'execution_mode':'isolated_process','worker_receipt':{'pid':proc.pid,'independent_process':True,'exact_readback':True,'exit_code':proc.returncode,'attempts_this_lease':attempt,'receipt_scope':'local_child_only'}}
+            except IsolationDeferred:raise
             except (OSError,subprocess.TimeoutExpired,ValueError,IsolationError):
                 if attempt==2 or not self._valid(rid,token):raise IsolationError('Independent worker failed or was cancelled') from None
             finally:

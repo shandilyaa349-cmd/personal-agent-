@@ -253,6 +253,7 @@ def _disable(db):
     tables=m._table_names(db)
     if "settings" in tables:
         db.execute("INSERT OR REPLACE INTO settings VALUES ('stopped',1)")
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('resource_full_power',0)")
     if "tasks" in tables:
         params=",".join("?" for _ in _ACTIVE)
         db.execute(f"UPDATE tasks SET status='cancelled' WHERE status IN ({params})",_ACTIVE)
