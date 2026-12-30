@@ -52,7 +52,7 @@ export function BrowserLivePanel({token,request,stopped}:Props){
    if(a==="approve_download")setNotice(data.verified_download?"Chromium downloaded and verified the fixed synthetic report. Save it only if needed.":"No verified download.");
  });
  const takeover=()=>perform(async version=>{if(stopped||!current.current)return;if(accept(await request<BrowserSnapshot>(endpoint()+"/takeover",token,post({})),version))setNotice("Owner lease active; automation actions are denied.")});
- const giveBack=()=>perform(async version=>{if(!lease||!current.current)return;if(accept(await request<BrowserSnapshot>(endpoint()+"/return",token,post({lease_token:lease})),version)){setLease("");setNotice("Owner lease returned.")}});
+ const giveBack=()=>perform(async version=>{if(!lease||!current.current)return;if(accept(await request<BrowserSnapshot>(endpoint()+"/return",token,post({lease_token:lease})),version)){setLease("");setNotice("Owner lease returned. New fixture actions need explicit owner request.")}});
  const close=()=>perform(async version=>{if(current.current)await request(endpoint(),token,{method:"DELETE"});if(version!==generation.current)return;setSession(null);setLease("");setApproval(null);setDownload(null);current.current="";setNotice("Controlled fixture closed.")});
  const save=async()=>{
    if(!download||stopped)return;setError("");
