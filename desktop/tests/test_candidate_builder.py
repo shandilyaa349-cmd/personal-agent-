@@ -29,7 +29,7 @@ class CandidateBuilderTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):builder.validate_zip(path,{"web/out/index.html":b"changed"})
     def test_preview_directory_and_environment(self):
         with tempfile.TemporaryDirectory() as temporary,patch.dict("os.environ",{"LOCALAPPDATA":temporary,"PERSONAL_AGENT_OLLAMA_MODEL":"private","PERSONAL_AGENT_DATA_DIR":"stable","ANSU_CHROMIUM_PATH":"unapproved"}):
-            self.assertEqual(launch.preview_data_dir().name,"PersonalAgentOS-preview-v10")
+            self.assertEqual(launch.preview_data_dir().name,"PersonalAgentOS-preview-v11")
             self.assertNotIn("PERSONAL_AGENT_DATA_DIR",launch.environment())
             self.assertNotIn("PERSONAL_AGENT_OLLAMA_MODEL",launch.environment())
             self.assertNotIn("ANSU_CHROMIUM_PATH",launch.environment())
