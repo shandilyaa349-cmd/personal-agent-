@@ -65,6 +65,18 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-memory-browser-") as dat
             page.get_by_role("button",name="Disable",exact=True).wait_for()
             result=page.request.get(url+"/api/memory/search?q=Updated",headers={"Authorization":"Bearer "+token})
             assert result.ok and len(result.json()["memory"])==1
+            page.get_by_role("heading",name="Saved-memory personalization: Off").wait_for()
+            expect(page.get_by_role("button",name="Enable automatic memory")).to_be_disabled()
+            page.get_by_label("Allow relevant saved facts in local chat prompts").check()
+            page.get_by_role("button",name="Enable automatic memory").click()
+            page.get_by_role("heading",name="Saved-memory personalization: On").wait_for()
+            policy=page.request.get(url+"/api/memory/personalization",headers={"Authorization":"Bearer "+token})
+            assert policy.ok and policy.json()["enabled"] is True
+            page.get_by_role("button",name="Disable automatic memory").click()
+            page.get_by_role("heading",name="Saved-memory personalization: Off").wait_for()
+            policy=page.request.get(url+"/api/memory/personalization",headers={"Authorization":"Bearer "+token})
+            assert policy.ok and policy.json()["enabled"] is False
+            assert len(page.request.get(url+"/api/memory/search?q=Updated",headers={"Authorization":"Bearer "+token}).json()["memory"])==1
             assert page.locator("body").evaluate("(e)=>e.scrollWidth")<=390
             page.set_viewport_size({"width":1440,"height":1000});page.evaluate("window.scrollTo(0,0)")
             assert page.locator("body").evaluate("(e)=>e.scrollWidth")<=1440
@@ -72,7 +84,17 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-memory-browser-") as dat
             page.get_by_role("button",name="Delete",exact=True).click()
             page.get_by_role("button",name="Confirm delete").click()
             page.get_by_role("heading",name="No matching memories").wait_for()
+            page.get_by_role("button",name="Settings",exact=True).click()
+            page.get_by_role("heading",name="Execution profile: Balanced").wait_for()
+            expect(page.get_by_role("button",name="Enable Full Power")).to_be_disabled()
+            page.get_by_label("I choose the higher bounded local workload.").check()
+            page.get_by_role("button",name="Enable Full Power").click()
+            page.get_by_role("heading",name="Execution profile: Full Power").wait_for()
+            profile=page.request.get(url+"/api/resources/profile",headers={"Authorization":"Bearer "+token})
+            assert profile.ok and profile.json()["profile"]=="full_power"
+            page.get_by_role("button",name="Switch to Balanced").click()
+            page.get_by_role("heading",name="Execution profile: Balanced").wait_for()
             browser.close()
-        print("PASS actual Chromium: explicit memory provenance, inspect/edit confirmation, disable excludes retrieval, filter/re-enable, delete and responsive layout")
+        print("PASS actual Chromium: explicit memory provenance, inspect/edit confirmation, disable excludes retrieval, filter/re-enable, global personalization opt-in/off, Full Power owner confirmation, delete and responsive layout")
     finally:
         server.should_exit=True;thread.join(10)
