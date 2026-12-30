@@ -1,3 +1,8 @@
 # Personal Agent OS v0.10 - SECURITY REPORT
 
 Independent read-only review found browser/native false-closure and stale response race; fixed by exact owner shutdown receipts and monotonic generation invalidation. Selective memory reset raw cached result defect independently fixed and tested disposable. Owner token remains local volatile; exact public URLs scoped, direct external data treated untrusted, no arbitrary shell, credential exposure or external mutations. New mobile memory grant binds exact digest, TLS pin, signed nonce with expiry and one-use, STOP/revoke enforced. Backup excludes device grants and spent grant identifiers, cancels unfinished objectives. This is not a third-party security certification.
+
+
+## v1.0 autonomous workspace candidate update
+
+Exact reviewed public source seed -> unfetched same-host candidates -> fresh approved report. No automatic crawling. Generated local tool tests/enable/run separated, bounded pure interpreter, no external permissions. Interactive file fixed CSP and network denial; iframe unverified twice and removed. Actual encrypted interactive restore with new owner token, tamper receipt 409; generated tools disabled in restore. Native/browser pending STOP fails closed and stale replay denied.
