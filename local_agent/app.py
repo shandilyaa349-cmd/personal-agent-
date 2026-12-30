@@ -147,6 +147,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             await asyncio.to_thread(desktop_editor.stop)
             await asyncio.to_thread(computer_fixture.stop)
             await asyncio.to_thread(coding_workbench.stop)
+            local_image.invalidate()
             runner.cancel()
             specialist_runner.cancel()
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
