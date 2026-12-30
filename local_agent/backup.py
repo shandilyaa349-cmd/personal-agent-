@@ -289,6 +289,35 @@ def _cancel_objectives(db,tables):
         db.execute("UPDATE objective_steps SET state='cancelled' WHERE state NOT IN ('completed','failed','cancelled')")
         db.execute("UPDATE objective_steps SET lease_token=NULL,lease_until=NULL")
 
+def _redact_objective_memory(db,tables,root,scope):
+    """Remove cached direct memory copies, not independently supplied task history."""
+    if "objective_steps" not in tables:return 0
+    cipher=Fernet(_read(root/"memory.key",1024));removed=0
+    rows=db.execute("SELECT run_id,step_id,state,result FROM objective_steps WHERE tool='memory' AND result IS NOT NULL").fetchall()
+    for run_id,step_id,state,encrypted in rows:
+        try:
+            receipt=json.loads(cipher.decrypt(encrypted))
+            if not isinstance(receipt,dict):raise ValueError("receipt")
+            if "memory" not in receipt:
+                if state=="completed":raise ValueError("missing memory")
+                continue
+            items=receipt["memory"]
+            if not isinstance(items,list) or any(not isinstance(item,dict) or item.get("source") not in ("manual","session") for item in items):raise ValueError("memory lineage")
+            retained=[] if scope=="memory" else [item for item in items if item.get("source")=="manual" and not item.get("session_id") and not item.get("message_id")]
+            delta=len(items)-len(retained)
+            if not delta:continue
+            count=receipt.get("redacted_cached_entries",0)
+            if type(count) is not int or count<0:raise ValueError("redaction counter")
+            receipt["memory"]=retained;receipt["redacted_cached_entries"]=count+delta
+            receipt["cached_count"]=len(retained);receipt["last_redaction_scope"]=scope
+            receipt["redaction_notice"]="Direct cached memory entries removed by selective reset; matched_count is historical."
+            db.execute("UPDATE objective_steps SET result=? WHERE run_id=? AND step_id=?",(cipher.encrypt(json.dumps(receipt,ensure_ascii=False).encode()),run_id,step_id))
+            removed+=delta
+        except (InvalidToken,ValueError,TypeError,KeyError):
+            raise BackupError("Objective cached memory lineage integrity check failed") from None
+    return removed
+
+
 def _snapshot(root, marker):
     with contextlib.closing(m._db_read(root)) as source:
         # Source file bounded before opening/serializing into memory.
@@ -529,10 +558,10 @@ def preview_selective(root,scope,*,clock=time.time):
         token=secrets.token_urlsafe(32)
         m._atomic(meta/"selective.json",{"root_id":marker["id"],"scope":scope,"digest":_hash(token.encode()),
                                       "backup_sha256":receipt["sha256"],"expires":clock()+300})
-        scope_notice=("Global/project memory and all project fact versions are removed; documents and other data remain."
-                      if scope=="memory" else "Conversation history and session-linked fact histories are removed; independent project facts and document indexes remain.")
+        scope_notice=("Global/project memory, direct objective cached memory results and all project fact versions are removed; documents and other data remain."
+                      if scope=="memory" else "Conversation history, session-linked objective cached memory entries and session-linked fact histories are removed; independent project facts, saved project-memory copies and document indexes remain.")
         return {"root_id":marker["id"],"scope":scope,"challenge":token,"backup_sha256":receipt["sha256"],
-                "notice":"Logical selected data deletion only. "+scope_notice+" Task history and unrelated data are retained."}
+                "notice":"Logical selected data deletion only. "+scope_notice+" Task history, generated files, prior backups and unrelated data are retained."}
 
 
 def confirm_selective(root,root_id,scope,token,*,clock=time.time):
@@ -559,6 +588,7 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
                 raise BackupError("Recorded in-flight objective work")
             _cancel_autonomous(c,tables)
             _cancel_objectives(c,tables)
+            redacted_cached_entries=_redact_objective_memory(c,tables,root,scope)
             c.execute("INSERT OR REPLACE INTO settings VALUES ('stopped',1)")
             if scope=="memory":
                 count=c.execute("DELETE FROM memory").rowcount
@@ -596,7 +626,7 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
                 for table in ("pairing_offers","device_challenges","phone_offers","phone_challenges"):
                     if table in tables: c.execute(f"DELETE FROM {table}")
             if "local_review_epoch" in tables: c.execute("UPDATE local_review_epoch SET epoch=epoch+1")
-        return {"scope":scope,"deleted":count,"stopped":True,"history_retained":True}
+        return {"scope":scope,"deleted":count,"redacted_cached_entries":redacted_cached_entries,"stopped":True,"history_retained":True}
 
 
 def _hidden(confirm=False):
