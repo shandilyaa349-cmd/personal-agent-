@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-from .desktop_editor import exact_text
+from .text_policy import exact_text
 from .native_computer import NativeComputerWindow, NoChange
 
 _MAX_REPLY=2*1024*1024

@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import sys
+import subprocess
 import unittest
 from unittest.mock import patch
 from local_agent.scratch_application import ScratchApplication
@@ -28,6 +29,13 @@ class DedicatedLaunchPolicy(unittest.TestCase):
                 self.assertEqual(c.post("/api/resume").status_code,200)
                 self.assertEqual(c.post(prefix+"approve",json={"application_id":"owned_scratch_note","approval_token":preview["approval_token"]}).status_code,403)
 
+
+class ScratchChildImport(unittest.TestCase):
+    def test_isolated_child_does_not_import_web_or_crypto_dependencies(self):
+        root=Path(__file__).resolve().parents[2]
+        code="import sys;sys.path.insert(0,sys.argv[1]);import local_agent.scratch_application;assert 'fastapi' not in sys.modules;assert 'cryptography' not in sys.modules"
+        child=subprocess.run([sys.executable,"-I","-c",code,str(root)],capture_output=True,timeout=10)
+        self.assertEqual(child.returncode,0,child.stderr.decode(errors="replace"))
 
 @unittest.skipUnless(sys.platform=="win32" and os.getenv("PERSONAL_AGENT_NATIVE_COMPUTER_LIVE")=="1",
                      "Opt-in actual Windows dedicated scratch application")

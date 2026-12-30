@@ -11,7 +11,6 @@ from hashlib import sha256
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .engine import safe_text
 from .native_editor import NativeOwnedWindow
 
 PREVIEW_TTL = 120.
@@ -33,13 +32,7 @@ class Close(BaseModel):
     editor_id: str = Field(min_length=32,max_length=32)
 
 
-def exact_text(text):
-    if (len(text) > 120 or text != text.strip() or not text
-            or any(not ch.isprintable() for ch in text)):
-        raise ValueError("Use exact, non-sensitive, single-line sample text.")
-    if safe_text(text) != text:
-        raise ValueError("Use exact, non-sensitive, single-line sample text.")
-    return text
+from .text_policy import exact_text
 
 
 class Editor:
