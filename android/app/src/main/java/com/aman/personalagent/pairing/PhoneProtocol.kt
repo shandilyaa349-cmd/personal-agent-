@@ -13,7 +13,7 @@ internal object PhoneProtocol {
     const val ENDPOINT = "https://127.0.0.1:18787"
     private val hex32 = Regex("[0-9a-f]{32}")
     private val hex64 = Regex("[0-9a-f]{64}")
-    private val resource = Regex("(session|job|notification)\\.read:[0-9a-f]{32}")
+    private val resource = Regex("(session|job|notification|objective|artifact)\\.read:[0-9a-f]{32}")
 
     fun id(value: String): Boolean = hex32.matches(value)
     fun fingerprint(value: String): Boolean = hex64.matches(value)

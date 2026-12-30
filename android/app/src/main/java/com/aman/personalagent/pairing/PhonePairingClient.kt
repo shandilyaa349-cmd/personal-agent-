@@ -150,6 +150,22 @@ internal class PhonePairingClient(
                 data.keys().asSequence().toSet() == setOf("id","kind","status","created_at","due_at"))
             if (operation.startsWith("notification.read:")) require(unavailable ||
                 data.keys().asSequence().toSet() == setOf("id","kind","created_at"))
+            if (operation.startsWith("objective.read:") && !unavailable) {
+                require(data.keys().asSequence().toSet()==setOf("id","status","updated_at","progress"))
+                require(data.getString("status") in setOf("awaiting_approval","approved","running","paused","completed","failed","cancelled"))
+                require(data.getDouble("updated_at").isFinite() && data.getDouble("updated_at")>=0)
+                val progress=data.getJSONObject("progress")
+                require(progress.keys().asSequence().toSet()==setOf("total","completed","failed"))
+                val total=progress.getInt("total")
+                val completed=progress.getInt("completed")
+                val failed=progress.getInt("failed")
+                require(total in 1..15 && completed in 0..total && failed in 0..total && completed+failed<=total)
+            }
+            if (operation.startsWith("artifact.read:") && !unavailable) {
+                require(data.keys().asSequence().toSet()==setOf("id","status","mime_type","size","created_at"))
+                require(data.getString("status")=="registered" && data.getLong("size")>=0)
+                require(data.getString("mime_type").length in 1..200 && data.getString("created_at").length in 1..100)
+            }
             if (operation.startsWith("session.read:") && !unavailable) {
                 require(data.keys().asSequence().toSet() == setOf("id","title","archived","created_at","updated_at","messages","message_limit"))
                 val messages=data.getJSONArray("messages")

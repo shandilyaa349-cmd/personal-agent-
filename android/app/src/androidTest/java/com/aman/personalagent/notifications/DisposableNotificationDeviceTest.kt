@@ -20,7 +20,7 @@ import org.junit.runners.MethodSorters
 import java.util.UUID
 
 /** Only a disposable, explicitly marked CI emulator. No notification-listener permission,
- * no real messages, and no app other than the v0.10 candidate is read or modified.
+ * no real messages, and no app other than the v1.0 candidate is read or modified.
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -31,7 +31,7 @@ class DisposableNotificationDeviceTest {
             Build.PRODUCT.startsWith("sdk_") || Build.FINGERPRINT.contains("generic")
         assumeTrue("Requires explicit disposable-emulator test flag",
             args.getString("personalAgentFixtureOnly")=="true" && emulator &&
-                instrumentation.targetContext.packageName=="com.aman.personalagent.candidate.v10" &&
+                instrumentation.targetContext.packageName=="com.aman.personalagent.candidate.v11" &&
                 Build.VERSION.SDK_INT>=33)
     }
 

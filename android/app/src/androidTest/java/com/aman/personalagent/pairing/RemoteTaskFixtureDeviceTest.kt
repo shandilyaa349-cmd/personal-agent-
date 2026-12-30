@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
+import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -12,7 +13,7 @@ import org.junit.runner.RunWith
 /** Two-stage disposable hosted emulator fixture. Never runs on a physical phone or default suite. */
 @RunWith(AndroidJUnit4::class)
 class RemoteTaskFixtureDeviceTest {
-    private val alias="personal_agent_remote_fixture_v10"
+    private val alias="personal_agent_remote_fixture_v11"
     private val fixtureText="Synthetic Android emulator remote memory"
 
     private fun fixture() = InstrumentationRegistry.getInstrumentation().also { instrumentation ->
@@ -22,7 +23,7 @@ class RemoteTaskFixtureDeviceTest {
         assumeTrue("Disposable explicitly marked remote-task CI emulator only",
             args.getString("personalAgentFixtureOnly")=="true" &&
             args.getString("remoteTaskFixtureOnly")=="true" && emulator &&
-            instrumentation.targetContext.packageName=="com.aman.personalagent.candidate.v10")
+            instrumentation.targetContext.packageName=="com.aman.personalagent.candidate.v11")
     }
 
     @Test fun prepareIdentity() {
@@ -47,7 +48,25 @@ class RemoteTaskFixtureDeviceTest {
             assertEquals(independentPin,reviewed.certificate)
             val grant=client.enroll(reviewed,independentPin)
             val scope=PhoneProtocol.memoryScope(fixtureText)
-            assertEquals(listOf(scope),grant.scopes)
+            val objective=grant.scopes.single { it.startsWith("objective.read:") }
+            val artifact=grant.scopes.single { it.startsWith("artifact.read:") }
+            val reads=listOf(artifact,objective)
+            assertEquals((reads+scope).sorted(),grant.scopes)
+            val first=client.sync(grant,reads,emptyMap())
+            assertEquals(reads.toSet(),first.keys)
+            assertTrue(first.values.all { it.changed && it.snapshot!=null })
+            val objectiveData=JSONObject(requireNotNull(first.getValue(objective).snapshot))
+            assertEquals("completed",objectiveData.getString("status"))
+            assertEquals(1,objectiveData.getJSONObject("progress").getInt("completed"))
+            assertEquals(setOf("id","status","updated_at","progress"),objectiveData.keys().asSequence().toSet())
+            val artifactData=JSONObject(requireNotNull(first.getValue(artifact).snapshot))
+            assertEquals("registered",artifactData.getString("status"))
+            assertTrue(artifactData.getLong("size")>0)
+            assertEquals(setOf("id","status","mime_type","size","created_at"),artifactData.keys().asSequence().toSet())
+            val next=client.sync(grant,reads,first)
+            assertTrue(next.values.all { !it.changed && it.snapshot!=null })
+            assertEquals(first.mapValues{it.value.cursor},next.mapValues{it.value.cursor})
+            assertTrue(runCatching {client.sync(grant,listOf("objective.read:"+"0".repeat(32)),emptyMap())}.isFailure)
             assertFalse(client.memoryStatus(grant,scope).submitted)
             val receipt=client.submitMemory(grant,fixtureText)
             assertTrue(receipt.submitted)
@@ -60,6 +79,9 @@ class RemoteTaskFixtureDeviceTest {
                 putString("fixture_receipt_task_id",receipt.taskId)
                 putString("fixture_receipt_scope",receipt.scope)
                 putString("fixture_receipt_verified",receipt.verified.toString())
+                putString("fixture_objective_id",objectiveData.getString("id"))
+                putString("fixture_artifact_id",artifactData.getString("id"))
+                putString("fixture_delta_unchanged","true")
             })
         } finally { client.forget() }
     }
