@@ -10,6 +10,7 @@ internal data class PhoneOffer(
     val offerId: String, val fingerprint: String, val certificate: String,
     val scopes: List<String>, val expires: Long, val message: ByteArray, val nonce: String
 )
+internal data class PhoneTaskReceipt(val scope: String,val submitted: Boolean,val taskId: String?,val status: String?,val verified: Boolean)
 internal data class PhoneGrant(
     val deviceId: String, val fingerprint: String, val certificate: String, val scopes: List<String>
 )
@@ -109,7 +110,7 @@ internal class PhonePairingClient(
         val fingerprint = requireNotNull(prefs.getString("fingerprint",null))
         val cert = requireNotNull(prefs.getString("certificate",null))
         val scopes = list(JSONArray(requireNotNull(prefs.getString("scopes",null))))
-        require(PhoneProtocol.id(id) && PhoneProtocol.fingerprint(cert) && PhoneProtocol.scopes(scopes))
+        require(PhoneProtocol.id(id) && PhoneProtocol.fingerprint(cert) && PhoneProtocol.grantScopes(scopes))
         require(this.fingerprint(requireNotNull(identity.publicKey())) == fingerprint)
         PhoneGrant(id,fingerprint,cert,scopes)
     }.getOrNull()
@@ -204,6 +205,58 @@ internal class PhonePairingClient(
         val merged=PhoneProtocol.mergeSync(reads,returned,retained)
         checkpoint(ticket)
         return merged
+    }
+
+    /** Exact owner-approved text only, as literal encrypted memory. No arbitrary task/tool. */
+    fun submitMemory(grant: PhoneGrant,text: String): PhoneTaskReceipt {
+        val scope=PhoneProtocol.memoryScope(text)
+        return remoteTask(grant,scope,text)
+    }
+
+    /** A fresh signed proof retrieves only the receipt for this own device and digest grant.
+     * Query status after an interrupted submit instead of automatically retrying it.
+     */
+    fun memoryStatus(grant: PhoneGrant,scope: String): PhoneTaskReceipt =
+        remoteTask(grant,scope,null)
+
+    private fun remoteTask(grant: PhoneGrant,scope: String,text: String?): PhoneTaskReceipt {
+        val ticket=start()
+        require(grant==this.grant() && PhoneProtocol.memoryGrant(scope) && scope in grant.scopes)
+        if(text!=null) require(PhoneProtocol.memoryScope(text)==scope)
+        val status=text==null
+        val kind=if(status) "task-status" else "task-submit"
+        val request=JSONObject().put("device_id",grant.deviceId).put("scope",scope)
+        if(text!=null) request.put("text",text)
+        val challenge=post(if(status) PinnedLoopback.Route.TASK_STATUS_CHALLENGE else PinnedLoopback.Route.TASK_CHALLENGE,
+            grant.certificate,request,ticket)
+        require(challenge.keys().asSequence().toSet() == setOf("challenge_id","scope","message","expires_at") &&
+            challenge.getString("scope")==scope)
+        val id=challenge.getString("challenge_id")
+        val expires=challenge.getLong("expires_at")
+        val raw=PhoneProtocol.decode(challenge.getString("message"),4096)
+        val claims=JSONObject(String(raw,Charsets.US_ASCII))
+        PhoneProtocol.verifyTask(raw,kind,grant.deviceId,id,scope,expires,claims.getString("nonce"),grant.certificate,now())
+        checkpoint(ticket)
+        val body=JSONObject().put("device_id",grant.deviceId).put("challenge_id",id)
+            .put("signature",identity.sign(raw,grant.fingerprint))
+        if(text!=null) body.put("text",text)
+        val result=post(if(status) PinnedLoopback.Route.TASK_STATUS_EXECUTE else PinnedLoopback.Route.TASK_EXECUTE,
+            grant.certificate,body,ticket)
+        checkpoint(ticket)
+        require(result.getString("scope")==scope)
+        val submitted=result.get("submitted") as? Boolean ?: error("Invalid task receipt")
+        if(!submitted) {
+            require(status && result.keys().asSequence().toSet()==setOf("scope","submitted"))
+            return PhoneTaskReceipt(scope,false,null,null,false)
+        }
+        require(result.keys().asSequence().toSet()==setOf("scope","submitted","task_id","kind","status","created_at","content_sha256","verified_encrypted_readback"))
+        val taskId=result.getString("task_id")
+        val taskStatus=result.getString("status")
+        val verified=result.get("verified_encrypted_readback") as? Boolean ?: error("Invalid verification flag")
+        require(PhoneProtocol.id(taskId) && result.getString("kind")=="remember" &&
+            result.getString("content_sha256")==scope.removePrefix("memory.submit:") &&
+            taskStatus in setOf("completed","failed","resource_unavailable") && (!verified || taskStatus=="completed"))
+        return PhoneTaskReceipt(scope,true,taskId,taskStatus,verified)
     }
 
     /** Delete the non-exportable identity locally; revoke the desktop grant separately. */

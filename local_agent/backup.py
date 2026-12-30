@@ -44,8 +44,8 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "chat_session_meta","chat_attachments","chat_message_attachments",
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
            "projects","project_sessions","project_memories","project_templates","project_template_runs",
-           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","phone_devices","phone_offers","phone_challenges","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","connector_manifests","objective_runs","objective_steps"}
-_AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges"}
+           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","connector_manifests","objective_runs","objective_steps"}
+_AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
 
@@ -594,6 +594,15 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
                 count=c.execute("DELETE FROM memory").rowcount
                 if "project_memories" in tables: count+=c.execute("DELETE FROM project_memories").rowcount
                 if "project_fact_versions" in tables: count+=c.execute("DELETE FROM project_fact_versions").rowcount
+                # Exact phone memory submission grants must not silently repopulate
+                # erased memory after resume. Keep spent history locally but revoke
+                # the originating device and remove outstanding enrollment/challenges.
+                if "phone_devices" in tables:
+                    for did,scopes in c.execute("SELECT id,scopes FROM phone_devices").fetchall():
+                        if any(v.startswith("memory.submit:") for v in json.loads(scopes)):
+                            c.execute("UPDATE phone_devices SET revoked=1 WHERE id=?",(did,))
+                for table in ("phone_offers","phone_challenges"):
+                    if table in tables:c.execute(f"DELETE FROM {table}")
             else:
                 count=c.execute("DELETE FROM chat_messages").rowcount if "chat_messages" in tables else 0
                 for table in ("chat_session_meta","chat_attachments","chat_message_attachments"):

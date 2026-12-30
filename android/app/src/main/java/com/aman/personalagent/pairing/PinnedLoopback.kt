@@ -59,7 +59,9 @@ internal class PhoneDenied(val code: Int): Exception("Desktop refused the read o
 internal object PinnedLoopback {
     enum class Route(val path: String) {
         PAIR("/api/phone/pair"), CHALLENGE("/api/phone/challenge"), EXECUTE("/api/phone/execute"),
-        SYNC_CHALLENGE("/api/phone/sync/challenge"), SYNC_EXECUTE("/api/phone/sync/execute")
+        SYNC_CHALLENGE("/api/phone/sync/challenge"), SYNC_EXECUTE("/api/phone/sync/execute"),
+        TASK_CHALLENGE("/api/phone/task/challenge"), TASK_EXECUTE("/api/phone/task/execute"),
+        TASK_STATUS_CHALLENGE("/api/phone/task/status/challenge"), TASK_STATUS_EXECUTE("/api/phone/task/status/execute")
     }
 
     fun post(route: Route, pin: String, body: JSONObject,

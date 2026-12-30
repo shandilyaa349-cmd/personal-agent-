@@ -2,6 +2,7 @@ package com.aman.personalagent.pairing
 
 import java.security.MessageDigest
 import java.util.Base64
+import com.aman.personalagent.ai.DraftAssistant
 
 internal data class PhoneRead(val operation: String, val cursor: String?)
 internal data class PhoneSyncItem(val operation: String, val cursor: String, val changed: Boolean, val snapshot: String?)
@@ -20,6 +21,18 @@ internal object PhoneProtocol {
     fun scopes(value: List<String>): Boolean =
         value.size in 1..5 && value == value.distinct().sorted() && value.all(::scope)
 
+    fun memoryGrant(value: String): Boolean = value.startsWith("memory.submit:") &&
+        fingerprint(value.removePrefix("memory.submit:"))
+    fun grantScopes(value: List<String>): Boolean =
+        value.size in 1..5 && value == value.distinct().sorted() &&
+            value.all { scope(it) || memoryGrant(it) } && value.count(::memoryGrant)<=1
+    fun memoryScope(text: String): String {
+        require(text.length in 1..500 && text==text.trim() &&
+            text.none { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' } &&
+            !DraftAssistant.isSensitive(text))
+        return "memory.submit:"+sha256(text.toByteArray(Charsets.UTF_8))
+    }
+
     fun encode(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     fun decode(value: String, max: Int): ByteArray {
         require(value.length <= max * 2 && Regex("[A-Za-z0-9_-]+").matches(value))
@@ -36,7 +49,7 @@ internal object PhoneProtocol {
     private fun nonce(value: String): Boolean = runCatching { decode(value,32).size == 32 }.getOrDefault(false)
 
     fun pairBytes(offerId: String, fingerprint: String, scopes: List<String>, expires: Long, nonce: String, certificate: String): ByteArray {
-        require(id(offerId) && this.fingerprint(fingerprint) && this.scopes(scopes) && this.nonce(nonce) && this.fingerprint(certificate) && expires > 0)
+        require(id(offerId) && this.fingerprint(fingerprint) && this.grantScopes(scopes) && this.nonce(nonce) && this.fingerprint(certificate) && expires > 0)
         val allowed = scopes.joinToString(",") { "\"$it\"" }
         return ("{\"certificate_sha256\":\"$certificate\",\"endpoint\":\"$ENDPOINT\",\"expires\":$expires," +
             "\"fingerprint\":\"$fingerprint\",\"kind\":\"pair\"," +
@@ -60,6 +73,18 @@ internal object PhoneProtocol {
         }
         return ("{\"certificate_sha256\":\"$certificate\",\"challenge_id\":\"$challenge\",\"device_id\":\"$device\",\"expires\":$expires," +
             "\"kind\":\"sync\",\"nonce\":\"$nonce\",\"protocol\":\"$NAME\",\"reads\":[$entries]}").toByteArray(Charsets.US_ASCII)
+    }
+
+    fun taskBytes(kind: String,device: String,challenge: String,scope: String,expires: Long,nonce: String,certificate: String): ByteArray {
+        require(kind in listOf("task-submit","task-status") && id(device) && id(challenge) && memoryGrant(scope) &&
+            this.nonce(nonce) && fingerprint(certificate) && expires>0)
+        return ("{\"certificate_sha256\":\"$certificate\",\"challenge_id\":\"$challenge\",\"device_id\":\"$device\",\"expires\":$expires," +
+            "\"kind\":\"$kind\",\"nonce\":\"$nonce\",\"protocol\":\"$NAME\",\"scope\":\"$scope\"}").toByteArray(Charsets.US_ASCII)
+    }
+
+    fun verifyTask(raw: ByteArray,kind: String,device: String,challenge: String,scope: String,
+                   expires: Long,nonce: String,certificate: String,current: Long) {
+        require(validExpiry(expires,current,60) && raw.contentEquals(taskBytes(kind,device,challenge,scope,expires,nonce,certificate)))
     }
 
     fun verifySync(raw: ByteArray, device: String, challenge: String, reads: List<PhoneRead>,

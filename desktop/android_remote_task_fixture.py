@@ -1,0 +1,137 @@
+"""Two-phase actual Android remote memory task on a disposable emulator only.
+
+Requires already-installed v0.10 candidate and instrumentation APK and an explicitly
+selected disposable emulator. The host owner token stays within the Python process.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from local_agent.app import create_app
+
+PACKAGE="com.aman.personalagent.candidate.v10"
+RUNNER=PACKAGE+".test/androidx.test.runner.AndroidJUnitRunner"
+CLASS="com.aman.personalagent.pairing.RemoteTaskFixtureDeviceTest"
+TEXT="Synthetic Android emulator remote memory"
+
+
+def encode(value):
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--serial",required=True)
+    p.add_argument("--confirm-disposable-fixture",action="store_true")
+    p.add_argument("--evidence",type=Path,required=True)
+    a=p.parse_args()
+    if not a.confirm_disposable_fixture or not re.fullmatch(r"emulator-[0-9]{1,6}",a.serial):
+        raise SystemExit("Refuse non-emulator or unconfirmed device")
+    adb=shutil.which("adb")
+    if not adb:
+        sdk=os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+        adb=str(Path(sdk,"platform-tools","adb")) if sdk else None
+    if not adb:
+        raise SystemExit("ADB unavailable")
+    def call(*args,timeout=90):
+        result=subprocess.run([adb,"-s",a.serial,*args],capture_output=True,text=True,timeout=timeout)
+        if result.returncode:
+            # Never echo offer/challenge data or full instrument logs.
+            raise RuntimeError("Emulator command failed: "+args[0])
+        return result.stdout
+    qemu=call("shell","getprop","ro.kernel.qemu").strip()
+    hardware=call("shell","getprop","ro.hardware").strip()
+    if qemu!="1" and hardware not in {"ranchu","goldfish"}:
+        raise SystemExit("ADB target is not a verified emulator")
+    if not call("shell","pm","path",PACKAGE).strip().startswith("package:"):
+        raise SystemExit("Expected disposable candidate APK not installed")
+    if not call("shell","pm","path",PACKAGE+".test").strip().startswith("package:"):
+        raise SystemExit("Expected instrumentation APK not installed")
+    if "tcp:18787" in call("reverse","--list"):
+        raise SystemExit("Existing reverse mapping present; do not replace it")
+
+    def instrument(method,**args):
+        cmd=["shell","am","instrument","-w","-r","-e","personalAgentFixtureOnly","true","-e","remoteTaskFixtureOnly","true",
+             "-e","class",CLASS+"#"+method]
+        for key,value in args.items():
+            cmd.extend(["-e",key,value])
+        output=call(*cmd,timeout=100)
+        if not re.search(r"OK \(1 tests?\)",output) or "FAILURES!!!" in output:
+            # No persistent device logs: show only coarse failure indicators.
+            stack=re.search(r"(?m)^INSTRUMENTATION_STATUS: stack=(.{1,240})",output)
+            detail=re.sub(r"[A-Za-z0-9_-]{30,}","[redacted]",stack.group(1)) if stack else "No fixture stack header"
+            raise RuntimeError("Android fixture failed: "+method+"; "+detail)
+        return output
+
+    def value(output,name,pattern):
+        found=re.search(r"(?m)^INSTRUMENTATION_STATUS: "+name+r"=("+pattern+r")\s*$",output)
+        if not found:
+            raise RuntimeError("Missing explicit instrumentation evidence: "+name)
+        return found.group(1)
+
+    reverse=False
+    with tempfile.TemporaryDirectory(prefix="pa-android-remote-fixture-") as td:
+        root=Path(td)
+        app=create_app(root,enable_phone_bridge=True)
+        # Owner API TestClient is in process only; no owner network access or token on emulator.
+        with TestClient(app,base_url="http://127.0.0.1",client=("127.0.0.1",20000)) as owner:
+            engine=app.state.engine
+            bridge=app.state.phone_bridge
+            assert bridge.active() and bridge.socket.getsockname()==("127.0.0.1",18787)
+            try:
+                prepared=instrument("prepareIdentity")
+                public=value(prepared,"fixture_public",r"[A-Za-z0-9_-]{122}")
+                fingerprint=value(prepared,"fixture_fingerprint",r"[a-f0-9]{64}")
+                raw=base64.urlsafe_b64decode(public+"==")
+                assert hashlib.sha256(raw).hexdigest()==fingerprint
+                scope="memory.submit:"+hashlib.sha256(TEXT.encode("utf-8")).hexdigest()
+                offered=owner.post("/api/phone-owner/offers",headers={"Authorization":"Bearer "+engine.token},
+                                   json={"label":"Disposable Android emulator fixture","public_key":public,
+                                         "fingerprint":fingerprint,"scopes":[scope],"memory_text":TEXT,"confirm":True})
+                if offered.status_code!=200:
+                    raise RuntimeError("Fixture owner offer rejected")
+                offer=offered.json()
+                assert offer["scopes"]==[scope] and offer["certificate_sha256"]==bridge.pin
+                call("reverse","--no-rebind","tcp:18787","tcp:18787")
+                reverse=True
+                completed=instrument("submitAndReadOwnStatus",fixtureOffer=encode(json.dumps(offer,separators=(",",":")).encode()),
+                                     fixturePin=bridge.pin)
+                task_id=value(completed,"fixture_receipt_task_id",r"[a-f0-9]{32}")
+                assert value(completed,"fixture_receipt_scope",r"memory\.submit:[a-f0-9]{64}")==scope
+                assert value(completed,"fixture_receipt_verified",r"true")=="true"
+                with engine.tx() as c:
+                    rows=c.execute("SELECT device_id,scope,task_id,verified FROM phone_submissions").fetchall()
+                    assert len(rows)==1 and rows[0]["task_id"]==task_id and rows[0]["scope"]==scope and rows[0]["verified"]==1
+                    memory=c.execute("SELECT text FROM memory WHERE id=?",(task_id,)).fetchone()
+                    assert memory is not None and isinstance(memory["text"],bytes) and memory["text"]!=TEXT.encode()
+                    assert engine.dec(memory["text"])==TEXT
+                    assert c.execute("SELECT COUNT(*) FROM memory").fetchone()[0]==1
+                    assert c.execute("SELECT COUNT(*) FROM tasks WHERE id=? AND kind='remember' AND status='completed'",(task_id,)).fetchone()[0]==1
+                evidence={"status":"PASS","platform":"actual disposable Android emulator (not physical phone)",
+                    "transport":"adb reverse + exact pinned TLS loopback","owner_token_sent":False,
+                    "encrypted_engine_task":"remember","task_id":task_id,"scope":scope,
+                    "android_receipt_verified":True,"host_ciphertext_exact_readback":True,
+                    "one_submission_only":True,"fixtures_only":True}
+                a.evidence.parent.mkdir(parents=True,exist_ok=True)
+                a.evidence.write_text(json.dumps(evidence,indent=2),encoding="utf-8")
+                print(json.dumps(evidence))
+            finally:
+                if reverse:
+                    call("reverse","--remove","tcp:18787")
+
+
+if __name__=="__main__":
+    main()
