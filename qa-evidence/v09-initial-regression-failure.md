@@ -1,0 +1,2 @@
+# Initial integrated regression
+288 tests run: 277 passed, 10 explicit skips, one error. The isolated skill/page agent test attempted CREATE TABLE project_fact_versions after the actual retrieval schema had been installed. Replaced mock duplicate-table setup with real project/session/fact API lineage, then actual selective conversation reset removed session-derived fact group, preserved manual fact, and selective memory reset removed remaining facts. Targeted retest passed. Full rerun pending.

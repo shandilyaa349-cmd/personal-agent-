@@ -1,0 +1,2 @@
+# v0.9 direct local-model acceptance
+Attempted isolated second Qwen provider from verified pinned local cache, with separate 18083 loopback and no stable credentials. Actual guard refused because OS-visible available RAM was below 1536 MiB. No process started, no inference or new real model claim. v0.8 Qwen plan and streaming tests remain historical evidence, v0.9 SSE model fixture and actual attachment/branch UI are distinct.
