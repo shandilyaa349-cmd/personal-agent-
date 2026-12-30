@@ -49,3 +49,6 @@ v0.8 actual independent Windows HTTP autonomous dependent chain restart (exact n
 
 ## Actual isolated local model evidence
 Actual isolated Qwen 2.5 0.5B Q4_K_M llama.cpp model proposal on loopback 18082 produced two typed dependent steps; no action before approved exact plan, both verified completed once. Measured startup 3.078s, plan 3.344s, reviewed execution 0.797s. Note 43 bytes digest verified; checklist returned Read/Review rather than requested Review/Water: structural execution PASS, semantic adherence partial, not general intelligence. Separate process stopped; existing stable 8081 remained listening. See qa-evidence/v08-model-acceptance.json.
+
+## Corrective acceptance evidence
+Actual 7 dashboard workflows passed on Windows across integrated retests, plus dedicated app UI. Actual local-model reviewed plan/execute loop passed structural scope, synthetic client TLS batch passed, Office documents reopened separately. Physical Android/user-authenticated external account and full open-ended autonomous tool chain still unverified.

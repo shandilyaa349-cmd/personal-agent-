@@ -3,3 +3,6 @@ Exact local agent implementation a7eb6e94bc8e883b3d0517ad904bc5db53689d34 integr
 
 ## Actual isolated local model evidence
 Actual isolated Qwen 2.5 0.5B Q4_K_M llama.cpp model proposal on loopback 18082 produced two typed dependent steps; no action before approved exact plan, both verified completed once. Measured startup 3.078s, plan 3.344s, reviewed execution 0.797s. Note 43 bytes digest verified; checklist returned Read/Review rather than requested Review/Water: structural execution PASS, semantic adherence partial, not general intelligence. Separate process stopped; existing stable 8081 remained listening. See qa-evidence/v08-model-acceptance.json.
+
+## Corrective acceptance evidence
+Integrated actual owner browser approved typed DAG, both dependent steps completed and exact note file once. Real isolated local Qwen actual proposal chain separately passed as above; no automatic unscoped tool calls.

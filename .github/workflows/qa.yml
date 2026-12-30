@@ -161,7 +161,13 @@ jobs:
           sudo chown "$(id -u):$(id -g)" /dev/kvm
           "$sdk_root/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_root" "platforms;android-36" "build-tools;36.0.0" "platform-tools" "emulator" "system-images;android-36;google_apis;x86_64" </dev/null
           "$sdk_root/emulator/emulator" -accel-check
-          echo no | "$sdk_root/cmdline-tools/latest/bin/avdmanager" create avd --name personal-agent-v08-ci --package "system-images;android-36;google_apis;x86_64" --force
+          export ANDROID_USER_HOME="$RUNNER_TEMP/personal-agent-android-home"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$sdk_root/cmdline-tools/latest/bin/avdmanager" create avd --name personal-agent-v08-ci --package "system-images;android-36;google_apis;x86_64" --path "$ANDROID_AVD_HOME/personal-agent-v08-ci.avd" --force
+          test -f "$ANDROID_AVD_HOME/personal-agent-v08-ci.ini"
+          "$sdk_root/emulator/emulator" -list-avds | grep -Fx personal-agent-v08-ci
       - name: Run instrumentation on isolated hosted virtual Android
         working-directory: android
         shell: bash
@@ -172,11 +178,10 @@ jobs:
           "$sdk_root/emulator/emulator" -avd personal-agent-v08-ci -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/personal-agent-emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
-          timeout 300 "$adb" wait-for-device
-          deadline=$((SECONDS + 300))
-          until [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do
-            kill -0 "$emulator_pid"
-            if [ "$SECONDS" -ge "$deadline" ]; then echo "Emulator boot deadline exceeded"; exit 1; fi
+          deadline=$((SECONDS + 420))
+          until [ "$("$adb" get-state 2>/dev/null || true)" = device ] && [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then tail -80 "$RUNNER_TEMP/personal-agent-emulator.log"; exit 1; fi
+            if [ "$SECONDS" -ge "$deadline" ]; then echo "Emulator boot deadline exceeded"; tail -80 "$RUNNER_TEMP/personal-agent-emulator.log"; exit 1; fi
             sleep 3
           done
           "$adb" devices -l

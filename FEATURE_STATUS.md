@@ -47,7 +47,7 @@ Baseline v0.7 771a9af93490bd3eed8b3281ed2c9c06c12c52d1; 5/5 hosted checks green 
 | D09 | P1 | Retry/recovery: Backoff, checkpoints, idempotency and failed-run inspection | IMPLEMENTED_UNVERIFIED | Actual DAG restart and note idempotency, failed verifier bounded 2 retries, dependent cancel, no-change dedicated app recovery; general arbitrary side-effect retry absent. |
 | D10 | P1 | Activity timeline: Timestamped actions, user decisions, source links and outputs | VERIFIED | engine.py; web: Actual local events rendered via poll and real task status; bounded current tools |
 | D11 | P1 | Notifications: In-app; optional email/push when configured | IMPLEMENTED_UNVERIFIED | Actual selected read-only signed changes to exact existing notification/task/conversation scopes; no actual Android background push or external mail. |
-| D12 | P1 | Task dependencies: Block steps on prerequisite completion or missing approvals | IMPLEMENTED_UNVERIFIED | Actual dependency DAG validates missing IDs/cycles, blocks pending approval and failed prerequisite; actual HTTP restart exact one note and checklist receipt; typed local tool scope only. |
+| D12 | P1 | Task dependencies: Block steps on prerequisite completion or missing approvals | VERIFIED | Actual dependency DAG validates missing IDs/cycles, blocks pending approval and failed prerequisite; actual HTTP restart exact one note and checklist receipt; typed local tool scope only. |
 | E01 | P0 | Personal memory: Approved durable facts and preferences with provenance | IMPLEMENTED_UNVERIFIED | Actual encrypted explicit memory, source task provenance, revision migration/edit and per-entry disable; cross-project/context reconciliation incomplete. |
 | E02 | P0 | Conversation memory: Retrieve relevant context and past instructions, not all chats blindly | VERIFIED | sessions.py: authenticated encrypted per-session conversation, relevant recent context; actual Qwen recalled mango on second turn, separate session empty, restart persistence tested; no cross-session retrieval. |
 | E03 | P1 | Project memory: Isolated project decisions, documents, milestones, issues | IMPLEMENTED_UNVERIFIED | Actual encrypted project-exclusive memory, exact linked message provenance, project snapshot workflow, process restart; no general RAG or automatic context injection. |
@@ -99,7 +99,10 @@ Baseline v0.7 771a9af93490bd3eed8b3281ed2c9c06c12c52d1; 5/5 hosted checks green 
 
 | Scope | Verified | Partial | Blocked | Not started | Total |
 |---|---:|---:|---:|---:|---:|
-| Original 86 | 6 | 55 | 6 | 19 | 86 |
-| Including R01/R02 | 7 | 56 | 6 | 19 | 88 |
+| Original 86 | 7 | 54 | 6 | 19 | 86 |
+| Including R01/R02 | 8 | 55 | 6 | 19 | 88 |
 
 No production parity claim. Each row retains original acceptance requirement; tested slices are not automatically whole-capability verification.
+
+## Corrective acceptance evidence
+Actual local model chain, integrated 253 regression cases (243 pass, 10 skip) and explicit actual dependency workflow approval/failure/restart passed. Bounded DAG dependency criterion D12 verified; all broad partial features remain partial. Hosted latest pending.
