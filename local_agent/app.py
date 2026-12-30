@@ -10,7 +10,10 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import Response, JSONResponse
+from fastapi.responses import Response, JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
+from .model_stream import model_stream
+import time
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, ConfigDict
 from .engine import Engine, commands_from_text
@@ -50,6 +53,8 @@ class ProfileRequest(BaseModel):
 def create_app(root: Path | None = None) -> FastAPI:
     engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
     sessions=SessionStore(engine)
+    from .connector_access import ConnectorAccess
+    connector_access=ConnectorAccess(engine)
     @contextlib.asynccontextmanager
     async def lifespan(application):
         async def scheduler():
@@ -64,6 +69,9 @@ def create_app(root: Path | None = None) -> FastAPI:
             with contextlib.suppress(asyncio.CancelledError): await runner
     app=FastAPI(title="Personal Agent",lifespan=lifespan)
     app.state.engine=engine
+    app.state.connector_access=connector_access
+    from .security_headers import PrivateAPIHeaders
+    app.add_middleware(PrivateAPIHeaders)
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, error):
         # Never echo malformed or potentially sensitive request values.
@@ -108,6 +116,54 @@ def create_app(root: Path | None = None) -> FastAPI:
     def session_delete(sid:str,confirm:bool=False):
         if not confirm: raise HTTPException(409,"Explicit deletion confirmation required")
         return call(sessions.delete,sid)
+    @app.post("/api/sessions/{sid}/cancel",dependencies=[Depends(auth)])
+    def session_cancel(sid:str): return call(sessions.cancel,sid)
+    @app.post("/api/sessions/{sid}/stream",dependencies=[Depends(auth)])
+    async def session_stream(sid:str,req:TaskRequest,request:Request):
+        mid,prompt=await asyncio.to_thread(call,sessions.begin,sid,req.text)
+        def event(name,value): return "event: "+name+"\ndata: "+json.dumps(value,ensure_ascii=True)+"\n\n"
+        async def generate():
+            stream=None;pending=None;finished=False;answer="";status="model_unavailable";deadline=time.monotonic()+45
+            try:
+                yield event("start",{"session_id":sid,"user_id":mid})
+                choice=choose_model()
+                if choice:
+                    provider,model,_=choice
+                    stream=model_stream(provider,model,prompt)
+                    while True:
+                        if not await asyncio.to_thread(sessions.active,sid,mid) or await request.is_disconnected():
+                            status="cancelled";break
+                        if time.monotonic()>deadline: status="model_unavailable";break
+                        if pending is None:pending=asyncio.create_task(anext(stream))
+                        done,_=await asyncio.wait({pending},timeout=.2)
+                        if not done:continue
+                        try:part=pending.result()
+                        except StopAsyncIteration:status="completed";break
+                        finally:pending=None
+                        if not await asyncio.to_thread(sessions.active,sid,mid):status="cancelled";break
+                        answer+=part
+                        yield event("delta",{"text":part})
+                result=await asyncio.to_thread(sessions.finish,sid,mid,answer if status=="completed" else None,status)
+                finished=True
+                yield event("done",result)
+            except (ValueError,httpx.HTTPError,RuntimeError,TimeoutError):
+                result=await asyncio.to_thread(sessions.finish,sid,mid,None,"model_unavailable")
+                finished=True;yield event("done",result)
+            except KeyError:
+                finished=True;yield event("error",{"detail":"Session no longer exists"})
+            finally:
+                if pending and not pending.done():
+                    pending.cancel()
+                    with contextlib.suppress(asyncio.CancelledError,Exception):await pending
+                if stream is not None:
+                    with contextlib.suppress(Exception):await stream.aclose()
+                if not finished:
+                    # Synchronous bounded transaction survives ASGI cancellation scope.
+                    with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
+        def cleanup():
+            if sessions.active(sid,mid):
+                with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
+        return StreamingResponse(generate(),media_type="text/event-stream",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"},background=BackgroundTask(cleanup))
     @app.post("/api/sessions/{sid}/messages",dependencies=[Depends(auth)])
     def session_message(sid:str,req:TaskRequest):
         mid,prompt=call(sessions.begin,sid,req.text)
@@ -211,6 +267,8 @@ def create_app(root: Path | None = None) -> FastAPI:
     @app.post("/api/stop",dependencies=[Depends(auth)])
     def stop():
         result = engine.set_stop(True)
+        sessions.cancel_all()
+        connector_access.invalidate()
         from .browser_lab import invalidate_browser_approvals
         invalidate_browser_approvals(app)
         return result
@@ -224,6 +282,7 @@ def create_app(root: Path | None = None) -> FastAPI:
     app.include_router(browser_lab_router,dependencies=[Depends(auth)])
     from .capability_registry import router as registry_router
     app.include_router(registry_router,dependencies=[Depends(auth)])
+    app.include_router(connector_access.router,dependencies=[Depends(auth)])
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
         app.mount("/",StaticFiles(directory=web_root,html=True),name="dashboard")
