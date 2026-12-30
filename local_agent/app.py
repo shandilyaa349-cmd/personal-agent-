@@ -50,9 +50,21 @@ class ProfileRequest(BaseModel):
     language: str = Field(max_length=20)
     timezone: str = Field(max_length=120)
 
+class SpecialistRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: str = Field(max_length=40)
+    items: list[str] | None = Field(default=None,max_length=20)
+    artifact_id: str | None = Field(default=None,max_length=32)
+    delay_seconds: int = Field(default=0,ge=0,le=86400)
+    interval_seconds: int | None = Field(default=None,ge=60,le=86400)
+    max_runs: int = Field(default=1,ge=1,le=10)
+    idempotency_key: str | None = Field(default=None,max_length=100)
+
 def create_app(root: Path | None = None) -> FastAPI:
     engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
     sessions=SessionStore(engine)
+    from .specialists import Specialists
+    specialists=Specialists(engine)
     from .connector_access import ConnectorAccess
     connector_access=ConnectorAccess(engine)
     @contextlib.asynccontextmanager
@@ -62,10 +74,19 @@ def create_app(root: Path | None = None) -> FastAPI:
                 try: await asyncio.to_thread(engine.tick)
                 except Exception: pass  # durable pending rows remain retriable
                 await asyncio.sleep(1)
+        async def specialist_scheduler():
+            while True:
+                try: await asyncio.to_thread(specialists.tick)
+                except Exception: pass
+                await asyncio.sleep(.5)
         runner=asyncio.create_task(scheduler())
+        specialist_runner=asyncio.create_task(specialist_scheduler())
         try: yield
         finally:
             runner.cancel()
+            specialist_runner.cancel()
+            with contextlib.suppress(asyncio.CancelledError): await specialist_runner
+            specialists.close()
             with contextlib.suppress(asyncio.CancelledError): await runner
     app=FastAPI(title="Personal Agent",lifespan=lifespan)
     app.state.engine=engine
@@ -98,6 +119,14 @@ def create_app(root: Path | None = None) -> FastAPI:
         if ollama_model: return ("ollama",ollama_model,ollama.draft)
         if llama_model: return ("llama.cpp",llama_model,llama.draft)
         return None
+    @app.get("/api/specialists/jobs",dependencies=[Depends(auth)])
+    def specialist_list(): return call(specialists.list)
+    @app.post("/api/specialists/jobs",dependencies=[Depends(auth)])
+    def specialist_create(req:SpecialistRequest): return call(specialists.create,req.role,req.items,req.artifact_id,req.delay_seconds,req.interval_seconds,req.max_runs,req.idempotency_key)
+    @app.get("/api/specialists/jobs/{jid}",dependencies=[Depends(auth)])
+    def specialist_get(jid:str): return call(specialists.get,jid)
+    @app.post("/api/specialists/jobs/{jid}/cancel",dependencies=[Depends(auth)])
+    def specialist_cancel(jid:str): return call(specialists.cancel,jid)
     @app.get("/api/profile",dependencies=[Depends(auth)])
     def profile(): return call(sessions.profile)
     @app.post("/api/profile",dependencies=[Depends(auth)])
@@ -272,6 +301,7 @@ def create_app(root: Path | None = None) -> FastAPI:
     def stop():
         result = engine.set_stop(True)
         sessions.cancel_all()
+        specialists.stop_running()
         connector_access.invalidate()
         from .browser_lab import invalidate_browser_approvals
         invalidate_browser_approvals(app)
