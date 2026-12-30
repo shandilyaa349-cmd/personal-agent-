@@ -71,6 +71,7 @@ def main():
     parser.add_argument("--port",type=int,default=DEFAULT_PORT)
     parser.add_argument("--test-data-dir",help="Disposable synthetic acceptance directory only")
     parser.add_argument("--local-model",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--phone-bridge",action="store_true",help="Explicitly enable pinned private USB-only localhost phone TLS service.")
     args=parser.parse_args()
     try:
         if os.name!="nt":raise RuntimeError("Windows candidate requires Windows.")
@@ -85,7 +86,7 @@ def main():
             raise RuntimeError("Preview port occupied; no other process was stopped.")
         directory.mkdir(parents=True,exist_ok=True)
         url=f"http://{HOST}:{args.port}/"
-        proc=subprocess.Popen([str(runtime),"-m","local_agent","--data-dir",str(directory),"--port",str(args.port)],cwd=ROOT,env=environment(args.local_model))
+        proc=subprocess.Popen([str(runtime),"-m","local_agent","--data-dir",str(directory),"--port",str(args.port)]+(["--phone-bridge"] if args.phone_bridge else []),cwd=ROOT,env=environment(args.local_model))
         try:
             if not ready(proc,url):raise RuntimeError("Isolated preview was not ready.")
             print("Candidate dashboard: "+url,flush=True)

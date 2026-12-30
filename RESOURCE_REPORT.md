@@ -19,3 +19,46 @@ Sample UTC: 2026-12-30 14:43:00.442466. Source: actual owner-authenticated local
 Resource dashboard actual Chromium rendering and refreshed owner sample passed. Returns aggregate counters only, no token, vault, root paths or host identity. App-owned metadata measurement capped at 5,000 entries and 0.5 seconds, skips links/hardlinks and labels partial scans. Windows GlobalMemoryStatusEx actual counters; Unix visible page counters fallback. Default application limits: model stream 128 output tokens / 2,000 text characters / 45 s request deadline; research response 262,144 bytes, bounded deadline and only exact allowed HTTPS. Two bounded local specialists (max 100 job records, 10 occurrences/job, interval 60–86,400s), fixture browser and owned editor bounded lifetime, approval expirations. These are application controls, not OS resource quotas or cloud machine allocation.
 
 No private Muse account inspected. The user-supplied reference does not establish a guaranteed Muse hardware allocation. We do not infer a 150 GB cloud workspace, CPU/RAM guarantee, free service quota or GPU entitlement. This laptop's ~8GB visible RAM motivated CPU-only Qwen and capped concurrency. Recommend more RAM (16 GB+) only if user later needs multiple model/browser workers. Browser and jobs are local; laptop asleep/off means no background execution unless an independently configured always-on worker exists. No paid/cloud API or subscription incurred by this batch.
+
+## v0.7 actual disposable runtime sample
+Sample UTC 2026-12-30T15:31:43.435815+00:00. Actual owner-authenticated API aggregate (no private file content):
+```json
+{
+  "sampled_at_utc": "2026-12-30T15:31:43.301638+00:00",
+  "runtime": {
+    "os": "Windows",
+    "release": "10",
+    "architecture": "AMD64",
+    "logical_cpu_visible": 4,
+    "python_version": "3.12.10"
+  },
+  "memory": {
+    "total_bytes": 8401317888,
+    "available_bytes": 2230366208,
+    "source": "Windows GlobalMemoryStatusEx"
+  },
+  "workspace_volume": {
+    "total_bytes": 255402758144,
+    "used_bytes": 153121054720,
+    "free_bytes": 102281703424
+  },
+  "workspace": {
+    "bytes_counted": 258135,
+    "regular_files_counted": 3,
+    "entries_inspected": 6,
+    "skipped_or_unsafe_entries": 0,
+    "complete": true,
+    "entry_limit": 5000,
+    "time_budget_seconds": 0.5,
+    "scope": "app-owned data directory; metadata only; links and hardlinks excluded"
+  },
+  "enforced_quota": null,
+  "configured_limits": {
+    "local_model_stream_max_tokens": 128,
+    "stream_output_chars": 2000,
+    "stream_timeout_seconds": 45,
+    "research_response_bytes": 262144
+  },
+  "note": "OS-visible resources and mounted volume capacity are not guaranteed per-agent quotas. Configured limits are application boundaries, not VM or GPU allocations. No files were read."
+}
+```

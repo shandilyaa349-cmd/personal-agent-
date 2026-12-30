@@ -83,10 +83,32 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: bash ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
         working-directory: android
+      - name: Verify side-by-side APK signature and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          apk="$(find android/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f)"
+          test -n "$apk"
+          test "$(printf '%s\n' "$apk" | wc -l)" -eq 1
+          "$sdk_root/build-tools/36.0.0/aapt2" dump badging "$apk" > android/app/build/outputs/apk/debug/ci-apk-badging.txt
+          grep -F "package: name='com.aman.personalagent.candidate'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
+          "$sdk_root/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" | tee android/app/build/outputs/apk/debug/ci-apk-signature.txt
+          (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > ci-apk-sha256.txt)
+          printf '%s\n' "$GITHUB_SHA" > android/app/build/outputs/apk/debug/ci-source-sha.txt
       - uses: actions/upload-artifact@v4
         with:
           name: android-debug
-          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/debug/ci-apk-*.txt
+            android/app/build/outputs/apk/debug/ci-source-sha.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-instrumentation-signed-debug
+          if-no-files-found: error
+          path: android/app/build/outputs/apk/androidTest/debug/*.apk
   browser-lab:
     needs: web
     if: github.event_name != 'schedule'
@@ -114,3 +136,4 @@ jobs:
           python web/tests/secure_controls_smoke.py
           python web/tests/memory_browser_smoke.py
           python web/tests/master_workbench_smoke.py
+          python web/tests/release_workbench_smoke.py

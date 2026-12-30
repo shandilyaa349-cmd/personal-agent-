@@ -163,6 +163,8 @@ def main():
     entries={**runtime,**source,**web}
     entries["Start_Personal_Agent.cmd"]=b'@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\n"%~dp0runtime\\python.exe" -m desktop.preview_launch\r\nif errorlevel 1 pause\r\n'
     entries["Start_Local_AI.cmd"]=b'@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\n"%~dp0runtime\\python.exe" -m desktop.launch_local_ai --preview\r\nif errorlevel 1 pause\r\n'
+    entries["Start_Phone_Bridge.cmd"]=entries["Start_Personal_Agent.cmd"].replace(b"desktop.preview_launch",b"desktop.preview_launch --phone-bridge")
+    entries["Start_Local_AI_Phone_Bridge.cmd"]=entries["Start_Local_AI.cmd"].replace(b"--preview",b"--preview --phone-bridge")
     entries["README_FIRST.txt"]=(
       "PERSONAL AGENT OS v0.7 - ISOLATED WINDOWS PREVIEW CANDIDATE\r\n"
       "Extract the entire ZIP to a new folder. Do not copy over your current installation.\r\n"
@@ -171,6 +173,7 @@ def main():
       "Open only the candidate access.token path printed in the console, then paste into this local dashboard.\r\n"
       "Keep the console open; Ctrl+C stops the candidate. Existing stable port 8765 and its data are untouched.\r\n"
       "Optional Start_Local_AI.cmd explicitly asks before any download, uses the candidate model cache, and refuses occupied model/backend ports. It is not required.\r\n"
+      "Optional Start_Phone_Bridge.cmd enables only private TLS loopback port 18787; authorized USB ADB reverse required on a real phone. Start_Local_AI_Phone_Bridge.cmd additionally follows explicit local model setup. No public/LAN bind.\r\n"
       "No model files, credentials or existing account data are bundled. Browser lab optional dependencies are not bundled.\r\n"
       "This is a portable Python/HTML application, not a signed MSI or Tauri executable. No public service or paid API.\r\n"
       "Synthetic native acceptance: runtime\\python.exe -m desktop.candidate_acceptance --confirm-synthetic\r\n"

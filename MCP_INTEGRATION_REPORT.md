@@ -1,0 +1,2 @@
+# MCP integration
+Preserved v0.6 real fixed local MCP stdio tool discovery/execution, exact owner-approved operations and STOP revocation, bounded process and permitted manifests; reviewed immutable declarative skills. Full v0.7 suite passed applicable tests. No arbitrary remote MCP, arbitrary executable code, package installation or authenticated third-party MCP consent. Project reusable workflows now tested separately; not proof of unconstrained model-directed agent orchestration. See docs/MCP_AND_CUSTOM_SKILLS.md.

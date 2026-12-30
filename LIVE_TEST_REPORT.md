@@ -37,3 +37,6 @@ python qa-evidence/live_v06_durable_restart.py
 python qa-evidence/live_v06_public_scope.py
 ```
 Chromium-backed workflows require `python -m pip install -r local_agent/requirements-browser.txt`, actual Chromium/Playwright, CHROMIUM_PATH/PERSONAL_AGENT_CHROMIUM_PATH and local NO_PROXY. Web commands run from web; remaining Python commands run from repo root. The native Windows acceptance explicitly opens an app-owned synthetic window only. Never run reset against production or invoke any private account without separate explicit vault provisioning and consent.
+
+## v0.7 integrated release checks
+Real Windows combined regression 227 run, 218 pass, 9 platform skip, no failures/errors. New Chromium workbench passed: registered revisions including restore, project linked memory and versioned approved workflow, local QR => actual pinned TLS P-256 synthetic-device session read and revoke, and owned Windows screenshot/click/type/scroll/exclusive takeover/return. See test source web/tests/release_workbench_smoke.py. No external authenticated account or actual Android. Original five v0.6 gates retain their exact evidence: LIVE-01, controlled LIVE-02, LIVE-04 pass; LIVE-03 and LIVE-05 remain partial (not end-to-end remote phone or external authenticated account). Do not label separate tested steps as full phone/agent chains.

@@ -107,7 +107,9 @@ def wait_for_model(proc, key, timeout=120):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--preview",action="store_true",help="Use isolated candidate data and backend port.")
+    parser.add_argument("--phone-bridge",action="store_true",help="Only with --preview: enable private USB TLS bridge.")
     args=parser.parse_args()
+    if args.phone_bridge and not args.preview:parser.error("--phone-bridge requires --preview")
     if args.preview:
         from desktop import preview_launch
         backend_port=preview_launch.DEFAULT_PORT
@@ -159,7 +161,7 @@ def main():
                 env.pop("PERSONAL_AGENT_OLLAMA_MODEL", None)
                 env["PERSONAL_AGENT_LLAMA_MODEL"] = ALIAS
                 env["PERSONAL_AGENT_LLAMA_API_KEY_FILE"] = str(key_file)
-                child_args=([str(launch.venv_interpreter()),"-m","desktop.preview_launch","--local-model"] if args.preview else [str(launch.venv_interpreter()),str(Path(__file__).with_name("launch.py"))])
+                child_args=([str(launch.venv_interpreter()),"-m","desktop.preview_launch","--local-model"]+(["--phone-bridge"] if args.phone_bridge else []) if args.preview else [str(launch.venv_interpreter()),str(Path(__file__).with_name("launch.py"))])
                 child = subprocess.Popen(child_args,
                                          cwd=launch.ROOT, env=env)
                 try:
