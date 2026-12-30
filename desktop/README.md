@@ -72,3 +72,19 @@ After extracting the portable ZIP, open PowerShell **in the extracted root** and
 ```
 
 This starts a separate temporary synthetic backend on a random loopback port (no existing user data), asserts cancellation and unsupported command rejection, waits to verify each action remains awaiting approval, explicitly approves the listed actions, then reports backend dispatch status. It does not forcibly close any app windows. You should observe the expected windows yourself and close them normally. If a system binary is missing, the script reports failure; no fallback shell or URI is used. The automated Linux unit suite validates the import-path regression and mocked Windows dispatch; this native acceptance script is not yet executed on Windows in the build environment.
+
+## Isolated v0.7 Windows candidate build (verified prior runtime)
+Run from a clean release checkout on Windows with Git, Node/npm and Python available to the builder:
+```powershell
+$sha = git rev-parse HEAD
+python desktop/build_windows_candidate.py --prior-archive "C:\Users\shand\PersonalAgentOS-v0.4-QA\Personal_Agent_OS_Windows_x64_v0.4_Portable.zip" --expect-source $sha
+```
+The builder first verifies the prior full ZIP SHA-256 (64cefe30d403b0faed5c629ff8ce512d6247cb5ac72e2f8620f54712d5377c2f), reuses only its runtime/ bytes, checks the unchanged runtime lock, and builds static UI from an exact Git-source staging area. Archive entry timestamps/order are fixed; source, web and runtime file hashes, source SHA and build ID are recorded in PORTABLE_MANIFEST.json. Source compilation inputs are pinned; byte-identical builds across different Node/toolchain versions are not asserted. No old application source, models, device grants, credentials, database, browser caches or local tokens are copied.
+
+Extract the complete candidate ZIP into a new folder, not over the stable installation. Start_Personal_Agent.cmd launches the candidate only at 127.0.0.1:8777 using LocalAppData/PersonalAgentOS-preview-v07; it refuses busy ports, does not kill another process and never reads/displays the token value. Start_Local_AI.cmd is optional, prompts before downloading and uses the isolated candidate cache. It refuses occupied 8081/8777 ports. This is not a signed installer or native Tauri build.
+
+Native acceptance of the extracted artifact (explicitly authorized synthetic only):
+```powershell
+runtime\python.exe -m desktop.candidate_acceptance --confirm-synthetic
+```
+It verifies the packaged file manifest, runs the actual embedded Windows interpreter and candidate launcher on a disposable port/data directory, tests local dashboard, authentication, confirmed workflow and DOCX download, STOP/resume, and then requests owned-process shutdown. It does not run live model inference or launch third-party apps.

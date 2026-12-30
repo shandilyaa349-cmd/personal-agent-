@@ -12,6 +12,8 @@ The export is limited to registered, digest-verified text files in the app-owned
 
 ## Reset a disposable test workspace only
 
+As of v0.7, both preview and confirmation require a fresh encrypted backup, verified checksum and unchanged source fingerprint. Follow [Encrypted backup](ENCRYPTED_BACKUP.md) before either reset command.
+
 Ordinary user or live data directories cannot be converted to disposable roots and are expressly refused. A reset cannot undo external calls, sends, submitted forms or upstream credentials; local grant removal is not provider-side token revocation. Reset is irreversible (file deletion is not guaranteed forensic disk erasure).
 
 ```powershell

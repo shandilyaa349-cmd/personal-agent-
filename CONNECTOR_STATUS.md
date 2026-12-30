@@ -1,0 +1,2 @@
+# Connector status
+Public GitHub metadata and exact IANA HTTPS retrieval were live tested in v0.6. The v0.7 full regression retained network/permission boundaries. Windows distinct DPAPI vault tested, no real private authenticated external account because an owner-provisioned fine-grained metadata:read token is absent. No Gmail/WhatsApp account connected, no external emails or real calls sent. No credentials in repository, no use of desktop Git login as app connector.

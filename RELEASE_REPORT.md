@@ -1,41 +1,15 @@
-# RELEASE_REPORT — Personal Agent OS v0.6 Master Candidate
-30 December 2026 (IST) | Original local-first personal agent
+# Personal Agent OS v0.7 release candidate — 30 Dec 2026
+New branch development/v0.7-release based on v0.6 exact 2a25eecb8ce6ffb7edaa7107ce890f9e70c9a4d8 (hosted run 52776674819, 5/5 green). Main baseline 115e524a943510f1a443aab2a3ad941ebe96ea11 (52765309918) and v0.4 core 60cb19bebe328cb718f3ae3d32defb5158db106c (52764383505), both 5/5 then. No merge or replacement. New hosted run and final exact package checks are pending in this source record.
+- Combined Windows regression: 227 run, 218 passed, 9 explicit platform skips, 0 failures/errors; log qa-evidence/v07-local-regression.txt. Typecheck and static build passed. Integrated real Chromium project workflow, immutable revisions, QR + real synthetic P-256 TLS session read/revoke; native screenshot/action/takeover passed. Initial QA assertion used to_have_value on option element, fixed to attribute check (test harness, not product bug).
+- New implementation: encrypted project memory/workflow versioning, scoped file revision/restore, owned native observed computer control, Android Keystore source and pinned private TLS bridge, verified encrypted backup and reset, separate portable Windows builder. Existing bounded worker, local streaming, vault, fixed MCP and public GitHub preserved.
+- 86 original + 2 supplementary targets are tracked in FEATURE_STATUS.md, not all complete. Partial five gate chains documented in LIVE_TEST_REPORT.md.
+- Blockers: no physical ADB phone; external credential absent, no arbitrary desktop/control or uncontrolled OS sandbox, no full bidirectional device sync, no signed installer or Play Store release, actual stable backup/migration requires approval; stable v0.3.1 remains unchanged.
+- GO for isolated beta candidate QA; NO-GO for production-wide/full Muse-Dots parity or replacement of stable. Zero new paid services.
 
-## Repository and exact revisions
-- Repository: [shandilyaa349-cmd/personal-agent-](https://github.com/shandilyaa349-cmd/personal-agent-)
-- Public main head **115e524a943510f1a443aab2a3ad941ebe96ea11**, hosted [run 52765309918](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52765309918): 5/5 jobs succeeded, actual current ref verified.
-- Public development/v0.4-core **60cb19bebe328cb718f3ae3d32defb5158db106c**, hosted [run 52764383505](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52764383505): 5/5 jobs succeeded, actual current ref verified.
-- Reviewed public main comparison: merge of v0.4 core, two commits ahead of 60cb, no missing new product changes in candidate; only CI shell/documentation difference vs dev. Existing main and dev were not changed by this batch.
-- Baseline local v0.5-secure **3e1a1dbd4ae6673a7bb3b4eabc4e99842a171f42**.
-- New isolated local branch: **development/v0.6-master**.
-- Exact implementation and regression evidence commit: **afa3c7a63e134dc70a6b8c5a331be3162b12c82f**. Diff against local v0.5: 42 files, 4,325 insertions, 26 deletions before the documentation-only commit. Final report/bundle Git head recorded in accompanying release receipt. No push or merge to public branches without explicit authorization. The candidate has not run hosted CI. Installed v0.3.1 remains unchanged.
-
-## Coverage (88 explicit targets)
-The submitted Appendix A contains 86 unique items, so two explicit supplementary requirements for verified reset/recovery and real resource inventory have been separately included as R01/R02.
-- **7 VERIFIED** (within stated local scope)
-- **53 IMPLEMENTED_UNVERIFIED / partial capability**
-- **6 BLOCKED**
-- **22 NOT_STARTED**
-- **Total 88**. This is not 100% complete; a partial feature may contain an actually passed live slice. See FEATURE_STATUS.md (original expected behaviors + evidence and remaining limits).
-
-## Verified implementation
-Actual local model streaming and cancellation through process restart; real controlled Chrome screenshots/DOM/owner lease/blocked redirect/STOP; actual native Windows owned editor approval/readback; persisted local job queue with two bounded deterministic specialist workers, exactly-one result after process restart and future cancellation; real fixed local MCP stdio and reviewed immutable declarative skills; memory provenance/edit/disable; real resource diagnostics; Windows DPAPI distinct vault; real public GitHub metadata and IANA HTTPS reader; local Ed25519 pairing proof and PWA shell; real disposable export/reset with crash-safe recovery. No unauthorized terminal, files, messages, external account modification, browser control, new public port, hidden microphone or recording.
-
-## Tests / release evidence
-- Windows full combined run twice: **198 tests run, 189 passed, 9 skipped, 0 failures/errors**. Second evidence run 42.592s. Exact log `qa-evidence/v06-combined-regression.txt`.
-- 7 web tests passed, typecheck and static production build passed; four actual Chromium UI E2E workflows passed.
-- Five live gates attempted: LIVE-01, controlled LIVE-02 and LIVE-04 PASS; LIVE-03 and LIVE-05 PARTIAL (real owned Windows editor and public real connector/vault revoke/disposable recovery passed; general paired remote desktop and real authenticated external account unverified). See LIVE_TEST_REPORT.md.
-- Prior focused browser-session redirect recovery issue was fixed and 21 tests passed; unchanged Windows fixture intermittent socket error was not reproducible on final integrated repeats. No disabling or suppressing required checks.
-- Nine skips are explicit OS guards/permissions (FIFO non-Windows, unsupported platform DPAPI test, Windows symbolic link privilege, non-Windows desktop gate, Windows no-launch unit policy); actual Windows native acceptance separately passed. No fake test results.
-
-## Remaining blockers and next phases
-1. **Real Android acceptance**: no authorized physical ADB device; JDK17/SDK36 build tools missing locally. New candidate Android APK unbuilt and unverified; prior hosted v0.4 Android job not proof of new source. Owner connects phone by USB, enables/approves USB debugging, then candidate builds/install/tests only after explicit authorization. Speech/calling native source limits remain foreground consent, offline recognition where available, ACTION_DIAL and opt-in screening; no hidden call audio.
-2. **Real authenticated external test account**: public repository metadata tested with no credential. Private account integration requires owner locally provisions least-privilege vault credential and explicitly authorizes exact read; no GCM/Dot token reuse, no credentials in chat. Other external integrations absent.
-3. **Physical/private device transport**: local signed proof only. Needs actual secure key storage, authenticated private transport that does not expose the API, scope verification, revocation and phone test. No arbitrary desktop takeover or unrestricted web browser.
-4. **Production isolation and richer personal workflow**: bounded worker/process semantics remain single-owner and pure local; OS sandbox for untrusted code, managed file revisions/import/attachment previews, session edits/pins/labels, project isolation, richer RAG/context reconciliation, event trigger/notification, advanced model and worker routing, full authenticated connectors remain progressive work.
-5. **Hosted candidate checks and install**: once authorized, push only the new dedicated v0.6 development branch and run full Linux/Windows/Android/Chromium CI; resolve any actual failures. Backup and native install acceptance before any production change. No public main/dev replacement assumed.
-6. **Reset**: verified disposal of expressly initialized test data only; actual live account/user directory full reset and full restore deliberately blocked. No external calls or real user files wiped.
-
-## Cost and verdict
-No new paid API, model, subscription, provider token, cloud VM or purchase was used. Local CPU model and optional Chrome already available; local laptop memory/CPU are limited (see RESOURCE_REPORT.md). All other user workflows and projects untouched.
-**GO** for controlled local development and verified beta slices in an isolated test workspace. **NO-GO** for unrestricted/product-wide production release, actual full remote agent, Android sign-off, authenticated-account workflows or replacement of the existing installed app. Do not claim full Muse/Dot parity.
+## Final candidate build verification
+- Exact product source commit: d095bb0a5e864d2e8fcd34affba86e1a35a460bf; [hosted CI](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52781637754) **5/5 succeeded**: Linux core, Windows unit, web typecheck/build/tests, actual Chromium E2E, Android Gradle unit/lint/debug APK/instrumentation APK compilation, APK badging + apksigner + checksum.
+- Windows archive SHA256 `fc64614901a1268c5dc33fc85261bb22ee5749528e81d3ddb9f7962669170d24`, 19,535,461 bytes, 812 verified entries, isolated extracted bundled runtime native acceptance PASS: dashboard, auth, approved workflow, actual DOCX bytes, STOP/resume, clean exit; no native Tauri, signed installer, stable replacement or bundled model tested.
+- Android APK SHA256 `3a877653f4ef1e3c2b430d59e41386d73f8ae2bd9c2d05d68b1beb8144ab56fb`, 28,824,203 bytes. CI artifact 18254466427, ZIP SHA256 e0b0731d9f65a3db491cbd1f0c075fbd94ab74037fed1cfe8756a0dcf7c169c9. CI apksigner verified v2 debug signing and package candidate, independent downloaded ZIP/extracted APK digest, CRC, manifest/resources/classes.dex and CI source SHA matched. Instrumentation artifact 18254126379 compiled only; no physical execution.
+- Prior refs unchanged across push: main 115e524a943510f1a443aab2a3ad941ebe96ea11; v0.4 60cb19bebe328cb718f3ae3d32defb5158db106c; latest v0.6 f35704589ce8ca080ea5f6bbcb849923961a9637 (run [52777241658](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52777241658), success; only docs changed vs original v0.6 baseline).
+- Capability coverage original 86: 6 verified, 54 partial, 6 blocked, 20 not started; including R01/R02: 7 verified, 55 partial, 6 blocked, 20 not started. Actual verification is narrow scope; no claim 100%.
+- Actual hardware and credentials remain blocked; candidate packages verified, production NO-GO. Reports evidence-only commit may follow product source hash; packages built from exact product source above, not a later documentation-only commit.

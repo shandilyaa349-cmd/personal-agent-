@@ -1,0 +1,32 @@
+{
+  "actual_win32": true,
+  "active_input_desktop": true,
+  "window_client_only": true,
+  "receipts": [
+    {
+      "action": "click",
+      "target": "checkbox",
+      "verified_readback": true,
+      "before_sha256": "28be064dd7b08ac5988398bffb11f9f20b8ec4efae012695a06c7890bf918925",
+      "after_sha256": "2de062634f67b7574e580181ad2a441997b850d872eba6c19d2d92702635768e",
+      "scope": "app_owned_native_windows_fixture"
+    },
+    {
+      "action": "type",
+      "target": "editor",
+      "verified_readback": true,
+      "before_sha256": "2de062634f67b7574e580181ad2a441997b850d872eba6c19d2d92702635768e",
+      "after_sha256": "b13f0be38c4f60af8236b9f58b512489e560a2bf69b4b94bc818b4cc282e94ad",
+      "scope": "app_owned_native_windows_fixture"
+    },
+    {
+      "action": "scroll",
+      "target": "editor",
+      "verified_readback": true,
+      "before_sha256": "b13f0be38c4f60af8236b9f58b512489e560a2bf69b4b94bc818b4cc282e94ad",
+      "after_sha256": "e8fcb7d25fe7301ac644aeda7ab216b9f99c0904bde4aec94295ccf535104763",
+      "scope": "app_owned_native_windows_fixture"
+    }
+  ],
+  "close_confirmed": true
+}

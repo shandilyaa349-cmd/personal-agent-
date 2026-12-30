@@ -15,6 +15,7 @@ from local_agent.engine import Engine
 from local_agent.sessions import SessionStore
 from local_agent.device_pairing import DeviceStore
 from local_agent import maintenance as m
+from local_agent import backup as bk
 from local_agent.credential_vault import CredentialVault, VaultError
 
 
@@ -26,6 +27,10 @@ class MaintenanceTests(unittest.TestCase):
         self.root=self.parent/"disposable"
         self.identity=m.initialize_disposable(self.root)["root_id"]
         self.engine=Engine(self.root)
+
+    def _backup(self):
+        import uuid
+        return bk.create_backup(self.root,self.parent/("backup-"+uuid.uuid4().hex+".paos"),passphrase="synthetic-passphrase-only")
 
     def _workspace(self):
         task=self.engine.submit("workspace create: report.md\nSynthetic fixture notes",None)
@@ -74,6 +79,7 @@ class MaintenanceTests(unittest.TestCase):
         with self.engine.tx() as c:
             c.execute("INSERT INTO paired_devices(id,label,public_key,scopes,created_at,revoked) VALUES (?,?,?,?,?,0)",
                       ("f"*32,b"synthetic",b"synthetic",json.dumps(["status.read"]),0))
+        self._backup()
         preview=m.preview_reset(self.root)
         with self.assertRaises(m.MaintenanceError):
             m.confirm_reset(self.root,"0"*32,preview["challenge"])
@@ -128,6 +134,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(outside.read_text(),"keep")
 
     def test_reset_expiry_and_ordinary_root_refused(self):
+        self._backup()
         challenge=m.preview_reset(self.root,clock=lambda:100)
         with self.assertRaises(m.MaintenanceError):
             m.confirm_reset(self.root,self.identity,challenge["challenge"],clock=lambda:500)
@@ -141,6 +148,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_interrupted_reset_blocks_runtime_and_exact_recovery(self):
         self._workspace()
+        self._backup()
         preview=m.preview_reset(self.root)
         original=m._remove
         count=[0]
@@ -171,6 +179,7 @@ class MaintenanceTests(unittest.TestCase):
         task=self.engine.submit("research: https://example.org",None)
         with self.engine.tx() as c:
             c.execute("UPDATE tasks SET status='running' WHERE id=?",(task["id"],))
+        self._backup()
         preview=m.preview_reset(self.root)
         with self.assertRaises(m.MaintenanceError):
             m.confirm_reset(self.root,self.identity,preview["challenge"])
@@ -186,6 +195,7 @@ class MaintenanceTests(unittest.TestCase):
             c.execute("INSERT INTO specialist_jobs VALUES ('synthetic-job',1,100)")
             c.execute("CREATE TABLE specialist_runs(id TEXT PRIMARY KEY,job_id TEXT NOT NULL,occurrence INTEGER NOT NULL,state TEXT NOT NULL,scheduled_at REAL NOT NULL,lease_until REAL,lease_token TEXT,result BLOB,finished_at REAL,UNIQUE(job_id,occurrence))")
             c.execute("INSERT INTO specialist_runs VALUES ('synthetic','synthetic-job',1,'running',100,200,'fixture',NULL,NULL)")
+        self._backup()
         preview=m.preview_reset(self.root)
         with self.assertRaises(m.MaintenanceError):
             m.confirm_reset(self.root,self.identity,preview["challenge"])
@@ -193,6 +203,10 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse(self.engine.stopped())
         with self.engine.tx() as c:
             c.execute("UPDATE specialist_runs SET state='completed',lease_until=NULL,lease_token=NULL")
+        with self.assertRaises(m.MaintenanceError):
+            m.confirm_reset(self.root,self.identity,preview["challenge"])
+        self._backup()
+        preview=m.preview_reset(self.root)
         result=m.confirm_reset(self.root,self.identity,preview["challenge"])
         self.assertEqual(result["state"],"complete")
         with Engine(self.root).tx() as c:
@@ -241,6 +255,7 @@ class MaintenanceTests(unittest.TestCase):
             m.preview_reset(self.root)
         # Termination deliberately tests OS crash-release of lock.
         kill(first)
+        self._backup()
         challenge=m.preview_reset(self.root)
         m.confirm_reset(self.root,self.identity,challenge["challenge"])
         second,health=start()

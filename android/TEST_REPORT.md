@@ -36,3 +36,7 @@
 - Added two JVM policy regression cases and two on-device instrumentation tests
   for refused closed speech and dialer Intent (no call). They are NOT RUN at this revision;
   hosted Gradle CI and an authorized physical phone are required.
+
+## v0.7 candidate Android private phone link
+
+See PHONE_PAIRING_ACCEPTANCE.md. Source implemented; physical phone and local Gradle blocked (empty ADB list, Java absent). Hosted test/compile and actual phone acceptance still required. Debug candidate has a distinct application ID; the INTERNET permission is for pinned loopback TLS only in source, and supersedes the older v0.3/v0.4 no-INTERNET statements for this variant.
