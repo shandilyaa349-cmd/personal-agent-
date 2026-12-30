@@ -1,0 +1,514 @@
+"""Encrypted, owner-controlled offline backup of a registered local workspace.
+
+No owner bearer token, connector credential vault, device authentication,
+imported mail, or external account restoration. The app data DB (sanitized
+in memory) and its memory key are sealed together, never separately exported.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import getpass
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import sys
+import tempfile
+import time
+import warnings
+
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+from cryptography.exceptions import InvalidTag
+from . import maintenance as m, workspace_files
+from .credential_vault import WindowsDPAPI, VaultError
+
+FORMAT = "personal-agent-encrypted-backup/v1"
+MAX_FILE = 16 * 1024 * 1024
+MAX_TOTAL = 32 * 1024 * 1024
+MAX_ENVELOPE = 64 * 1024 * 1024
+MAX_FILES = 500
+RECEIPT_TTL = 900
+_ID = re.compile(r"[0-9a-f]{32}\Z")
+_HASH = re.compile(r"[0-9a-f]{64}\Z")
+_TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","schedules","workspace_files",
+           "goals","goal_runs","chat_sessions","chat_messages","chat_profile","local_review_epoch",
+           "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
+           "projects","project_sessions","project_memories","project_templates","project_template_runs",
+           "workspace_revisions","phone_devices","phone_offers","phone_challenges"}
+_AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges"}
+_RESET_SCOPES = {"memory","conversations"}
+_ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
+
+
+class BackupError(m.MaintenanceError):
+    pass
+
+
+def _dump(value):
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",",":")).encode("utf-8")
+
+
+def _b64(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+def _unb64(value):
+    if not isinstance(value,str):
+        raise BackupError("Backup is invalid")
+    try:
+        return base64.b64decode(value,validate=True)
+    except (ValueError,TypeError):
+        raise BackupError("Backup is invalid") from None
+
+
+def _read(path,limit=MAX_FILE):
+    before=m._plain(path)
+    if before.st_size>limit:
+        raise BackupError("Backup source exceeds its size limit")
+    flags=os.O_RDONLY|getattr(os,"O_BINARY",0)|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0)
+    fd=os.open(path,flags)
+    try:
+        actual=os.fstat(fd)
+        if (before.st_dev,before.st_ino)!=(actual.st_dev,actual.st_ino) or actual.st_nlink!=1 or actual.st_size>limit:
+            raise BackupError("Unsafe backup source")
+        with os.fdopen(fd,"rb",closefd=False) as f:
+            data=f.read(limit+1)
+        if len(data)>limit:
+            raise BackupError("Backup source exceeds its size limit")
+        return data
+    finally:
+        os.close(fd)
+
+
+def _hash(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _file_path(name):
+    if not isinstance(name,str) or not name or "\\" in name:
+        raise BackupError("Invalid backup path")
+    if name.startswith("workspace/"):
+        workspace_files.validate_path(name[len("workspace/"):])
+    elif not re.fullmatch(r"(?:notes/[0-9a-f]{32}\.txt|artifacts/[0-9a-f]{32}\.(?:docx|eml))",name):
+        raise BackupError("Invalid backup path")
+    return name
+
+
+def _validate_revision_lineage(db, registered):
+    if "workspace_revisions" not in m._table_names(db):
+        return
+    for original,revision,file_path,restored_from in db.execute("SELECT root_path,revision,file_path,restored_from FROM workspace_revisions"):
+        root_name=_file_path("workspace/"+original)
+        version_name=_file_path("workspace/"+file_path)
+        if root_name not in registered or version_name not in registered or not isinstance(revision,int) or revision<1:
+            raise BackupError("Invalid workspace revision lineage")
+        if restored_from is not None and (not isinstance(restored_from,int) or restored_from<1 or restored_from>=revision):
+            raise BackupError("Invalid workspace revision lineage")
+
+
+def _registered(root, db):
+    tables=m._table_names(db)
+    expected={}
+    if "workspace_files" in tables:
+        for path,size,digest in db.execute("SELECT path,size,digest FROM workspace_files"):
+            expected[_file_path("workspace/"+path)]=(size,digest)
+    if "artifacts" in tables:
+        for name,size,digest in db.execute("SELECT path,size,digest FROM artifacts"):
+            expected[_file_path("artifacts/"+name)]=(size,digest)
+    _validate_revision_lineage(db,expected)
+    files={}
+    for folder in ("workspace","notes","artifacts"):
+        directory=root/folder
+        if not m._exists(directory):
+            continue
+        m._plain(directory,True)
+        for path in sorted(directory.rglob("*")):
+            if path.is_dir() and not path.is_symlink():
+                m._plain(path,True)
+                continue
+            rel=_file_path(path.relative_to(root).as_posix())
+            if folder in ("workspace","artifacts") and rel not in expected:
+                raise BackupError("Unregistered workspace content; review before backing up")
+            data=_read(path)
+            if rel in expected:
+                size,digest=expected[rel]
+                if len(data)!=size or not hmac.compare_digest(_hash(data),digest):
+                    raise BackupError("Workspace file integrity check failed")
+            files[rel]=data
+            if len(files)>MAX_FILES or sum(map(len,files.values()))>MAX_TOTAL:
+                raise BackupError("Backup exceeds the file limit")
+    if not expected.keys()<=files.keys():
+        raise BackupError("Registered workspace file missing")
+    return files
+
+
+def _fingerprint(root, files):
+    # Hash only backed-up source data; never read token or credential vault.
+    source={"agent.sqlite":_hash(_read(root/"agent.sqlite")),
+            "memory.key":_hash(_read(root/"memory.key"))}
+    wal=root/"agent.sqlite-wal"
+    if m._exists(wal):
+        source["agent.sqlite-wal"]=_hash(_read(wal))
+    source.update({name:_hash(data) for name,data in files.items()})
+    return _hash(_dump(source))
+
+
+def _validate_db(db):
+    # Only known app tables; no arbitrary views or triggers may enter restore.
+    db.execute("PRAGMA trusted_schema=OFF")
+    rows=db.execute("SELECT type,name FROM sqlite_master WHERE type NOT IN ('index')").fetchall()
+    if any(kind!="table" or name not in _TABLES for kind,name in rows):
+        raise BackupError("Backup database schema is unsupported")
+    if db.execute("PRAGMA integrity_check").fetchall()!=[("ok",)]:
+        raise BackupError("Backup database integrity check failed")
+
+
+def _disable(db):
+    tables=m._table_names(db)
+    if "settings" in tables:
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('stopped',1)")
+    if "tasks" in tables:
+        params=",".join("?" for _ in _ACTIVE)
+        db.execute(f"UPDATE tasks SET status='cancelled' WHERE status IN ({params})",_ACTIVE)
+    if "chat_messages" in tables:
+        db.execute("UPDATE chat_messages SET status='interrupted' WHERE status='pending'")
+    for table in ("schedules","goals","specialist_jobs"):
+        if table in tables:
+            db.execute(f"UPDATE {table} SET enabled=0")
+    if "specialist_runs" in tables:
+        db.execute("UPDATE specialist_runs SET state='cancelled' WHERE state='running'")
+        db.execute("UPDATE specialist_runs SET lease_token=NULL,lease_until=NULL")
+    if "local_review_epoch" in tables:
+        db.execute("UPDATE local_review_epoch SET epoch=epoch+1")
+    for table in _AUTH_TABLES & tables:
+        db.execute(f"DROP TABLE {table}")
+
+
+def _snapshot(root, marker):
+    with contextlib.closing(m._db_read(root)) as source:
+        # Source file bounded before opening/serializing into memory.
+        _read(root/"agent.sqlite")
+        files=_registered(root,source)
+        fingerprint=_fingerprint(root,files)
+        memory_key=_read(root/"memory.key",1024)
+        fernet=Fernet(memory_key)
+        owner_token=_read(root/"access.token",1024).strip()
+        if len(owner_token)<20 or any(owner_token in body for body in files.values()):
+            raise BackupError("Backup contains forbidden authorization material")
+        with contextlib.closing(sqlite3.connect(":memory:")) as copy:
+            source.backup(copy)
+            # Known owner-auth triggers are recreated by the app; never
+            # preserve executable DB triggers in an importable backup.
+            for name in ("device_pairing_stop","local_review_stop","phone_stop"):
+                copy.execute(f"DROP TRIGGER IF EXISTS {name}")
+            _validate_db(copy)
+            copy.execute("PRAGMA secure_delete=ON")
+            with copy: _disable(copy)
+            copy.execute("VACUUM")  # discard deleted auth data and old pages
+            for table in m._table_names(copy):
+                for row in copy.execute(f"SELECT * FROM {table}"):
+                    for value in row:
+                        if isinstance(value,str) and owner_token in value.encode():
+                            raise BackupError("Backup contains forbidden authorization material")
+                        if isinstance(value,bytes):
+                            if owner_token in value:
+                                raise BackupError("Backup contains forbidden authorization material")
+                            try:
+                                plain=fernet.decrypt(value)
+                            except InvalidToken:
+                                continue
+                            if owner_token in plain:
+                                raise BackupError("Backup contains forbidden authorization material")
+            database=copy.serialize()
+            if owner_token in database:
+                raise BackupError("Backup contains forbidden authorization material")
+        if len(database)>MAX_FILE:
+            raise BackupError("Backup database exceeds size limit")
+        if fingerprint!=_fingerprint(root,_registered(root,source)):
+            raise BackupError("Workspace changed during backup")
+    if len(database)+len(memory_key)+sum(map(len,files.values()))>MAX_TOTAL:
+        raise BackupError("Backup exceeds size limit")
+    payload={"format":FORMAT,"root_id":marker["id"],"database":_b64(database),"memory_key":_b64(memory_key),
+             "files":{name:_b64(value) for name,value in files.items()},
+             "excludes":["owner access token","credential vault","device authentication","imported mail","active leases"]}
+    return _dump(payload),fingerprint
+
+
+def _derive(passphrase,salt):
+    if not isinstance(passphrase,str) or not 12<=len(passphrase)<=256 or any(0xD800<=ord(ch)<=0xDFFF for ch in passphrase):
+        raise BackupError("Use a passphrase of at least 12 characters")
+    return Scrypt(salt=salt,length=32,n=2**15,r=8,p=1).derive(passphrase.encode())
+
+
+def _seal(payload, passphrase):
+    nonce=secrets.token_bytes(12)
+    if passphrase is None:
+        provider=WindowsDPAPI()
+        if not provider.available:
+            raise BackupError("DPAPI unavailable; use hidden-passphrase mode")
+        key=secrets.token_bytes(32)
+        header={"format":FORMAT,"mode":"dpapi-current-user","nonce":_b64(nonce),"wrapped":_b64(provider.protect(key))}
+    else:
+        salt=secrets.token_bytes(16)
+        key=_derive(passphrase,salt)
+        header={"format":FORMAT,"mode":"scrypt-aesgcm","nonce":_b64(nonce),"salt":_b64(salt)}
+    return _dump({"header":header,"ciphertext":_b64(AESGCM(key).encrypt(nonce,payload,_dump(header)))})
+
+
+def _open(raw, passphrase):
+    try:
+        envelope=json.loads(raw)
+        if not isinstance(envelope,dict) or set(envelope)!={"header","ciphertext"}:
+            raise BackupError("Invalid backup")
+        header=envelope["header"]
+        if header.get("format")!=FORMAT:
+            raise BackupError("Unsupported backup")
+        nonce=_unb64(header["nonce"])
+        if len(nonce)!=12:
+            raise BackupError("Invalid backup")
+        if header["mode"]=="dpapi-current-user":
+            if set(header)!={"format","mode","nonce","wrapped"} or passphrase is not None:
+                raise BackupError("Invalid DPAPI backup")
+            key=WindowsDPAPI().unprotect(_unb64(header["wrapped"]))
+        elif header["mode"]=="scrypt-aesgcm":
+            if set(header)!={"format","mode","nonce","salt"}:
+                raise BackupError("Invalid passphrase backup")
+            salt=_unb64(header["salt"])
+            if len(salt)!=16: raise BackupError("Invalid backup")
+            key=_derive(passphrase,salt)
+        else: raise BackupError("Unsupported backup")
+        return AESGCM(key).decrypt(nonce,_unb64(envelope["ciphertext"]),_dump(header))
+    except (ValueError,TypeError,AttributeError,KeyError,InvalidTag,VaultError):
+        raise BackupError("Backup authentication failed") from None
+
+
+def _new_file(path, data):
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_BINARY",0),0o600)
+    with os.fdopen(fd,"wb") as out:
+        out.write(data);out.flush();os.fsync(out.fileno())
+
+
+def _publish(destination,data):
+    fd,name=tempfile.mkstemp(prefix=".encrypted-backup-",dir=destination.parent)
+    try:
+        with os.fdopen(fd,"wb") as out:
+            out.write(data);out.flush();os.fsync(out.fileno())
+        os.link(name,destination)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def create_backup(root,destination,*,passphrase=None):
+    destination=Path(destination).absolute()
+    if destination.resolve()!=destination or m._exists(destination):
+        raise BackupError("Choose a fresh non-linked backup file")
+    m._plain(destination.parent,True)
+    with m.offline_guard(root) as (root,meta,marker):
+        if destination==root or root in destination.parents:
+            raise BackupError("Backup must be outside the workspace")
+        payload,fingerprint=_snapshot(root,marker)
+        encrypted=_seal(payload,passphrase)
+        if len(encrypted)>MAX_ENVELOPE or _open(encrypted,passphrase)!=payload:
+            raise BackupError("Backup verification failed")
+        _publish(destination,encrypted)
+        digest=_hash(encrypted)
+        if _hash(_read(destination,MAX_ENVELOPE))!=digest:
+            raise BackupError("Backup checksum verification failed")
+        receipt={"root_id":marker["id"],"path":str(destination),"sha256":digest,
+                 "fingerprint":fingerprint,"created":int(time.time()),"verified":True}
+        m._atomic(meta/"backup.json",receipt)
+        return {"backup":str(destination),"sha256":digest,"verified":True,
+                "root_id":marker["id"],"expires_for_reset_seconds":RECEIPT_TTL}
+
+
+def _receipt(root,meta,marker,*,fresh=True,expected=None):
+    receipt=m._json(meta/"backup.json")
+    if set(receipt)!={"root_id","path","sha256","fingerprint","created","verified"} or receipt["root_id"]!=marker["id"] or receipt["verified"] is not True or not isinstance(receipt.get("sha256"),str) or not _HASH.fullmatch(receipt["sha256"]):
+        raise BackupError("Verified backup required")
+    if expected is not None and receipt["sha256"]!=expected:
+        raise BackupError("Backup receipt mismatch")
+    path=Path(receipt["path"])
+    if not path.is_absolute() or path.resolve()!=path or root in path.parents or _hash(_read(path,MAX_ENVELOPE))!=receipt["sha256"]:
+        raise BackupError("Backup checksum verification failed")
+    if fresh:
+        if not isinstance(receipt["created"],int) or not 0<=time.time()-receipt["created"]<=RECEIPT_TTL:
+            raise BackupError("Fresh verified backup required")
+        with contextlib.closing(m._db_read(root)) as db:
+            if _fingerprint(root,_registered(root,db))!=receipt["fingerprint"]:
+                raise BackupError("Workspace changed since backup; make a fresh backup")
+    return receipt
+
+
+def _decode_payload(payload):
+    try:
+        data=json.loads(payload)
+        if set(data)!={"format","root_id","database","memory_key","files","excludes"} or data["format"]!=FORMAT or not _ID.fullmatch(data["root_id"]):
+            raise BackupError("Invalid backup contents")
+        database=_unb64(data["database"]); key=_unb64(data["memory_key"])
+        Fernet(key)
+        files={_file_path(name):_unb64(raw) for name,raw in data["files"].items()}
+        if len(files)>MAX_FILES or len(database)>MAX_FILE or len(database)+len(key)+sum(map(len,files.values()))>MAX_TOTAL:
+            raise BackupError("Backup size limit exceeded")
+        with contextlib.closing(sqlite3.connect(":memory:")) as db:
+            db.deserialize(database)
+            _validate_db(db)
+            tables=m._table_names(db)
+            if _AUTH_TABLES & tables:
+                raise BackupError("Device authentication cannot be restored")
+            registered={}
+            for table,prefix,column in (("workspace_files","workspace/","path"),("artifacts","artifacts/","path")):
+                if table in tables:
+                    for path,size,digest in db.execute(f"SELECT {column},size,digest FROM {table}"):
+                        registered[_file_path(prefix+path)]=(size,digest)
+            _validate_revision_lineage(db,registered)
+            for path,body in files.items():
+                if len(body)>MAX_FILE or (path.startswith(("workspace/","artifacts/")) and path not in registered):
+                    raise BackupError("Invalid restored file")
+                if path in registered:
+                    size,digest=registered[path]
+                    if len(body)!=size or _hash(body)!=digest:
+                        raise BackupError("Restored file digest mismatch")
+            if not registered.keys()<=files.keys():
+                raise BackupError("Registered restored file missing")
+            with db: _disable(db)
+            database=db.serialize()
+        return database,key,files
+    except (ValueError,TypeError,AttributeError,KeyError,sqlite3.Error):
+        raise BackupError("Invalid backup contents") from None
+
+
+def restore_backup(source,expected_sha256,destination,*,passphrase=None):
+    source=Path(source).absolute()
+    if source.resolve()!=source or not isinstance(expected_sha256,str) or not _HASH.fullmatch(expected_sha256.lower()):
+        raise BackupError("Exact backup checksum required")
+    raw=_read(source,MAX_ENVELOPE)
+    if not hmac.compare_digest(_hash(raw),expected_sha256.lower()):
+        raise BackupError("Backup checksum mismatch")
+    database,key,files=_decode_payload(_open(raw,passphrase))
+    destination=m._canonical(destination)
+    if source in destination.parents or destination in source.parents:
+        raise BackupError("Use a separate new disposable root")
+    m.initialize_disposable(destination)
+    root,meta,marker=m._marker(destination)
+    with m._lock(meta):
+        journal={"id":secrets.token_hex(16),"state":"in_progress","root_id":marker["id"],"operation":"restore","backup_sha256":expected_sha256.lower()}
+        m._atomic(meta/"reset.json",journal)
+        _new_file(root/"memory.key",key)
+        _new_file(root/"agent.sqlite",database)
+        for relative,body in files.items():
+            path=root/relative
+            path.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
+            m._plain(path.parent,True)
+            _new_file(path,body)
+        from .engine import Engine
+        restored=Engine(root)
+        restored.set_stop(True)
+        if not restored.stopped(): raise BackupError("Restored workspace did not enter STOP")
+        result={**journal,"state":"complete","stopped":True,"completed_at":int(time.time())}
+        m._atomic(meta/"reset.json",result)
+        return {"root_id":marker["id"],"files":len(files),"stopped":True,"owner_token":"new","external_accounts":"not restored"}
+
+
+def preview_selective(root,scope,*,clock=time.time):
+    if scope not in _RESET_SCOPES: raise BackupError("Choose memory or conversations")
+    with m.offline_guard(root) as (root,meta,marker):
+        m._require_disposable(marker)
+        m._preflight(root)
+        receipt=_receipt(root,meta,marker)
+        token=secrets.token_urlsafe(32)
+        m._atomic(meta/"selective.json",{"root_id":marker["id"],"scope":scope,"digest":_hash(token.encode()),
+                                      "backup_sha256":receipt["sha256"],"expires":clock()+300})
+        return {"root_id":marker["id"],"scope":scope,"challenge":token,"backup_sha256":receipt["sha256"],
+                "notice":"Logical selected data deletion only. Task history and unrelated data are retained."}
+
+
+def confirm_selective(root,root_id,scope,token,*,clock=time.time):
+    with m.offline_guard(root) as (root,meta,marker):
+        m._require_disposable(marker)
+        m._preflight(root)
+        request=m._json(meta/"selective.json")
+        if not isinstance(token,str) or not token.isascii() or len(token)>80 or scope not in _RESET_SCOPES or root_id!=marker["id"] or request.get("root_id")!=root_id or request.get("scope")!=scope or request.get("expires",0)<=clock() or not hmac.compare_digest(request.get("digest",""),_hash(token.encode())):
+            raise BackupError("Selective reset approval invalid or expired")
+        _receipt(root,meta,marker,expected=request["backup_sha256"])
+        # Consume before mutation; even a no-op or process crash cannot replay.
+        (meta/"selective.json").unlink()
+        db=root/"agent.sqlite";m._plain(db)
+        with contextlib.closing(sqlite3.connect(db,timeout=1)) as c,c:
+            c.execute("BEGIN IMMEDIATE")
+            tables=m._table_names(c)
+            if "tasks" in tables and c.execute("SELECT 1 FROM tasks WHERE status='running' LIMIT 1").fetchone():
+                raise BackupError("Recorded in-flight work")
+            if "specialist_runs" in tables and c.execute("SELECT 1 FROM specialist_runs WHERE state='running' LIMIT 1").fetchone():
+                raise BackupError("Recorded in-flight specialist work")
+            c.execute("INSERT OR REPLACE INTO settings VALUES ('stopped',1)")
+            if scope=="memory":
+                count=c.execute("DELETE FROM memory").rowcount
+                if "project_memories" in tables: count+=c.execute("DELETE FROM project_memories").rowcount
+            else:
+                count=c.execute("DELETE FROM chat_messages").rowcount if "chat_messages" in tables else 0
+                if "chat_sessions" in tables: c.execute("DELETE FROM chat_sessions")
+                if "project_sessions" in tables: c.execute("DELETE FROM project_sessions")
+                if "project_memories" in tables:
+                    c.execute("UPDATE project_memories SET session_id=NULL,message_id=NULL")
+                for device_table in ("paired_devices","phone_devices"):
+                    if device_table in tables:
+                        for did,scopes in c.execute(f"SELECT id,scopes FROM {device_table}").fetchall():
+                            if any(v.startswith("session.read:") for v in json.loads(scopes)):
+                                c.execute(f"UPDATE {device_table} SET revoked=1 WHERE id=?",(did,))
+                for table in ("pairing_offers","device_challenges","phone_offers","phone_challenges"):
+                    if table in tables: c.execute(f"DELETE FROM {table}")
+            if "local_review_epoch" in tables: c.execute("UPDATE local_review_epoch SET epoch=epoch+1")
+        return {"scope":scope,"deleted":count,"stopped":True,"history_retained":True}
+
+
+def _hidden(confirm=False):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise BackupError("Interactive hidden-entry terminal required")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error",getpass.GetPassWarning)
+        value=getpass.getpass("Backup passphrase (hidden): ")
+        if confirm and value!=getpass.getpass("Repeat passphrase (hidden): "):
+            raise BackupError("Passphrases differ")
+    return value
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description="Offline Personal Agent encrypted backup")
+    p.add_argument("--data-dir",required=True,type=Path)
+    sub=p.add_subparsers(dest="command",required=True)
+    b=sub.add_parser("create");b.add_argument("destination",type=Path);b.add_argument("--mode",choices=("dpapi","passphrase"),default="dpapi" if os.name=="nt" else "passphrase")
+    r=sub.add_parser("restore");r.add_argument("source",type=Path);r.add_argument("sha256");r.add_argument("--mode",choices=("dpapi","passphrase"),default="dpapi" if os.name=="nt" else "passphrase")
+    s=sub.add_parser("preview-selective");s.add_argument("scope",choices=sorted(_RESET_SCOPES))
+    s=sub.add_parser("confirm-selective");s.add_argument("scope",choices=sorted(_RESET_SCOPES))
+    args=p.parse_args(argv)
+    try:
+        if args.command=="create":
+            result=create_backup(args.data_dir,args.destination,passphrase=_hidden(True) if args.mode=="passphrase" else None)
+        elif args.command=="restore":
+            if not sys.stdin.isatty() or input("Type RESTORE INTO NEW DISPOSABLE ROOT: ")!="RESTORE INTO NEW DISPOSABLE ROOT":
+                raise BackupError("Explicit restore approval required")
+            result=restore_backup(args.source,args.sha256,args.data_dir,passphrase=_hidden() if args.mode=="passphrase" else None)
+        elif args.command=="preview-selective": result=preview_selective(args.data_dir,args.scope)
+        else:
+            if not sys.stdin.isatty(): raise BackupError("Interactive terminal required")
+            rid=input("Exact workspace ID: ").strip();token=input("One-time challenge: ").strip()
+            if input("Type DELETE SELECTED DISPOSABLE DATA: ")!="DELETE SELECTED DISPOSABLE DATA":
+                raise BackupError("Selective reset cancelled")
+            result=confirm_selective(args.data_dir,rid,args.scope,token)
+        print(json.dumps(result,ensure_ascii=True))
+        return 0
+    except (m.MaintenanceError,VaultError,OSError,sqlite3.Error,RuntimeError,ValueError,EOFError,KeyboardInterrupt,getpass.GetPassWarning):
+        print("Backup or maintenance operation refused; no credential printed.",file=sys.stderr)
+        return 1
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

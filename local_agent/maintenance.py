@@ -293,12 +293,14 @@ def preview_reset(root, *, clock=time.time):
     with offline_guard(root) as (root, meta, marker):
         _require_disposable(marker)
         _preflight(root)
+        from .backup import _receipt
+        backup = _receipt(root, meta, marker)
         token = secrets.token_urlsafe(32)
         challenge = {"root_id":marker["id"], "digest":hashlib.sha256(token.encode()).hexdigest(),
-                     "expires":clock()+300}
+                     "backup_sha256":backup["sha256"], "expires":clock()+300}
         _atomic(meta/"challenge.json", challenge)
         return {"root_id":marker["id"], "challenge":token, "expires_in_seconds":300,
-                "target":str(root), "delete_only":sorted(_TARGET_FILES | _TARGET_DIRS),
+                "target":str(root), "backup_sha256":backup["sha256"], "delete_only":sorted(_TARGET_FILES | _TARGET_DIRS),
                 "notice":"Deletes this disposable workspace, revokes local grants, cannot undo dispatched actions."}
 
 
@@ -336,9 +338,10 @@ def _pause_and_revoke(root):
         for table in ("schedules", "goals", "specialist_jobs"):
             if table in tables:
                 conn.execute(f"UPDATE {table} SET enabled=0")
-        if "paired_devices" in tables:
-            conn.execute("UPDATE paired_devices SET revoked=1")
-        for table in ("pairing_offers","device_challenges"):
+        for device_table in ("paired_devices","phone_devices"):
+            if device_table in tables:
+                conn.execute(f"UPDATE {device_table} SET revoked=1")
+        for table in ("pairing_offers","device_challenges","phone_offers","phone_challenges"):
             if table in tables: conn.execute(f"DELETE FROM {table}")
 
 def _remove(path):
@@ -381,10 +384,14 @@ def confirm_reset(root, root_id, token, *, clock=time.time):
         if challenge.get("root_id") != root_id or not isinstance(challenge.get("expires"), (int,float)) or challenge["expires"] <= clock() or not isinstance(challenge.get("digest"), str) or not hmac.compare_digest(challenge["digest"],hashlib.sha256(token.encode()).hexdigest()):
             raise MaintenanceError("Reset approval is invalid, expired or already used")
         _preflight(root)
+        from .backup import _receipt
+        if not isinstance(challenge.get("backup_sha256"),str):
+            raise MaintenanceError("Fresh verified encrypted backup required")
+        backup=_receipt(root,meta,marker,expected=challenge["backup_sha256"])
         # Persist STOP/revocation and refuse recorded in-flight work before any wipe.
         _pause_and_revoke(root)
         # Journal first, so partially completed destructive work always blocks startup.
-        journal = {"id":secrets.token_hex(16), "state":"in_progress", "root_id":root_id}
+        journal = {"id":secrets.token_hex(16), "state":"in_progress", "root_id":root_id, "backup_sha256":backup["sha256"],"operation":"reset"}
         _atomic(meta/"reset.json", journal)
         (meta/"challenge.json").unlink()
         return _finish_reset(root,meta,journal)
@@ -397,6 +404,14 @@ def recover_reset(root, root_id, reset_id):
         journal = _journal(meta)
         if not journal or journal["state"] != "in_progress" or journal["root_id"] != root_id or marker["id"] != root_id or journal["id"] != reset_id:
             raise MaintenanceError("No matching interrupted approved reset")
+        # A newly authorized full reset remains recoverable only while the
+        # exact verified backup still exists. An interrupted fresh-root restore
+        # may be discarded; that root contained no previous owner data.
+        if journal.get("operation") != "restore":
+            from .backup import _receipt
+            if not isinstance(journal.get("backup_sha256"),str):
+                raise MaintenanceError("Previous-version journal lacks verified backup; manual recovery required")
+            _receipt(root,meta,marker,fresh=False,expected=journal["backup_sha256"])
         challenge=meta/"challenge.json"
         if _exists(challenge):
             _plain(challenge); challenge.unlink()
