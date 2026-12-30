@@ -72,9 +72,11 @@ class SpecialistRequest(BaseModel):
     max_runs: int = Field(default=1,ge=1,le=10)
     idempotency_key: str | None = Field(default=None,max_length=100)
 
-def create_app(root: Path | None = None) -> FastAPI:
+def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -> FastAPI:
     engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
     sessions=SessionStore(engine)
+    from .phone_bridge import PhoneBridge, install_phone_owner
+    phone_bridge=PhoneBridge(engine,sessions) if enable_phone_bridge else None
     control_lock=threading.RLock()
     stop_incomplete=False
     from .specialists import Specialists
@@ -93,10 +95,12 @@ def create_app(root: Path | None = None) -> FastAPI:
                 try: await asyncio.to_thread(specialists.tick)
                 except Exception: pass
                 await asyncio.sleep(.5)
+        if phone_bridge is not None: await asyncio.to_thread(phone_bridge.start)
         runner=asyncio.create_task(scheduler())
         specialist_runner=asyncio.create_task(specialist_scheduler())
         try: yield
         finally:
+            if phone_bridge is not None: await asyncio.to_thread(phone_bridge.stop)
             await asyncio.to_thread(desktop_editor.stop)
             await asyncio.to_thread(computer_fixture.stop)
             runner.cancel()
@@ -108,6 +112,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             invalidate_sessions(application)
     app=FastAPI(title="Personal Agent",lifespan=lifespan)
     app.state.engine=engine
+    app.state.phone_bridge=phone_bridge
     app.state.connector_access=connector_access
     from .security_headers import PrivateAPIHeaders
     app.add_middleware(PrivateAPIHeaders)
@@ -381,6 +386,7 @@ def create_app(root: Path | None = None) -> FastAPI:
     from .custom_skills import install_custom_skills
     local_review=install_mcp(app,engine,auth)
     install_custom_skills(app,engine,auth,local_review)
+    install_phone_owner(app,phone_bridge,auth)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
         app.mount("/",StaticFiles(directory=web_root,html=True),name="dashboard")
