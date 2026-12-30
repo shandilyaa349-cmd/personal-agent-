@@ -37,3 +37,8 @@ llama-runtime-*/
 *.pem
 *.p12
 *.original
+
+# Reproducible PDF.js worker generated from the pinned package during build
+web/public/vendor/pdf.worker.min.mjs
+web/public/vendor/pdfjs-LICENSE.txt
+web/public/vendor/standard_fonts/

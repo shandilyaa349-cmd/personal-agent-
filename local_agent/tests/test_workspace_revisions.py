@@ -23,6 +23,9 @@ class RevisionTests(unittest.TestCase):
     def test_version_restore_preserves_actual_file_bytes(self):
         p=self.preview(text="Updated synthetic checklist")
         self.assertIn("Updated synthetic checklist",p["diff"])
+        self.assertIn("-Original synthetic checklist",p["diff"].splitlines())
+        self.assertIn("+Updated synthetic checklist",p["diff"].splitlines())
+        self.assertEqual(p["diff"].count("\\ No newline at end of file"),2)
         self.assertFalse((self.app.state.engine.file_root/p["new_path"]).exists())
         done=self.client.post(self.base+"/approve",headers=self.h,json=self.req(p))
         self.assertEqual(done.status_code,200,done.text)

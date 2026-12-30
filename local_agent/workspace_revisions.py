@@ -132,7 +132,10 @@ class WorkspaceRevisions:
             approval=secrets.token_urlsafe(32)
             self.pending[approval]={"root":root,"head":head["digest"],"body":body,"newpath":newpath,
                                     "revision":n,"restored_from":req.restore_revision,"expires":ts+120}
-            diff="".join(difflib.unified_diff(old.splitlines(True),body.splitlines(True),fromfile=head["file_path"],tofile=newpath))
+            # difflib preserves content line endings; a final unterminated line must
+            # not fuse with the following addition or removal in the approval preview.
+            diff="".join(line if line.endswith(("\n","\r")) else line+"\n\\ No newline at end of file\n"
+                         for line in difflib.unified_diff(old.splitlines(True),body.splitlines(True),fromfile=head["file_path"],tofile=newpath))
             return {"approval_id":approval,"root_path":root,"expected_head_digest":head["digest"],
                     "new_path":newpath,"revision":n,"new_text":body,"new_digest":hashlib.sha256(body.encode()).hexdigest(),
                     "diff":diff[:14000],"diff_truncated":len(diff)>14000,"expires_seconds":120,

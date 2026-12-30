@@ -112,3 +112,16 @@ body{background:#171b1e}
 .floating-emergency{position:fixed;right:16px;top:12px;z-index:28;box-shadow:var(--shadow)}
 .assistant-presence[data-state=chat] .assistant-character{border-color:var(--mint)}
 @media(max-width:800px){.workspace-shell .top{padding:8px 0}.floating-emergency{top:12px;right:12px}}
+
+/* Actual verified artifacts: inert PDF canvas and bounded CSV editor. */
+.pdf-canvas-wrap{overflow:auto;max-height:520px;border:1px solid var(--edge);border-radius:5px;background:#e8e8e8;padding:5px}
+.pdf-canvas-wrap canvas{display:block;width:auto;max-width:100%;height:auto;margin:auto;background:white}
+.registered-csv-grid table{border-collapse:collapse;width:100%;font-size:12px}
+.registered-csv-grid :is(th,td){border:1px solid var(--edge);padding:4px;vertical-align:top}
+.registered-csv-grid th{background:var(--raised);color:var(--muted);font-weight:600}
+.registered-csv-grid td textarea{min-width:90px;width:100%;max-width:280px;min-height:36px;height:42px;font:inherit;resize:vertical;margin:0;padding:6px}
+.revision-diff>span{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.revision-diff .diff-add{background:var(--success-bg);color:var(--success)}
+.revision-diff .diff-remove{background:var(--danger-bg);color:var(--danger)}
+.revision-diff .diff-range{color:var(--muted)}
+.revision-source{font-family:ui-monospace,Consolas,monospace;tab-size:4}
