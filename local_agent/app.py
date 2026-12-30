@@ -101,6 +101,7 @@ class SpecialistRequest(BaseModel):
     delay_seconds: int = Field(default=0,ge=0,le=86400)
     interval_seconds: int | None = Field(default=None,ge=60,le=86400)
     max_runs: int = Field(default=1,ge=1,le=10)
+    execution_mode: Literal["in_process","isolated_process"] = "in_process"
     idempotency_key: str | None = Field(default=None,max_length=100)
 
 def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -> FastAPI:
@@ -206,7 +207,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     @app.get("/api/specialists/jobs",dependencies=[Depends(auth)])
     def specialist_list(): return call(specialists.list)
     @app.post("/api/specialists/jobs",dependencies=[Depends(auth)])
-    def specialist_create(req:SpecialistRequest): return call(specialists.create,req.role,req.items,req.artifact_id,req.delay_seconds,req.interval_seconds,req.max_runs,req.idempotency_key)
+    def specialist_create(req:SpecialistRequest): return call(specialists.create,req.role,req.items,req.artifact_id,req.delay_seconds,req.interval_seconds,req.max_runs,req.idempotency_key,req.execution_mode)
     @app.get("/api/specialists/jobs/{jid}",dependencies=[Depends(auth)])
     def specialist_get(jid:str): return call(specialists.get,jid)
     @app.post("/api/specialists/jobs/{jid}/cancel",dependencies=[Depends(auth)])
