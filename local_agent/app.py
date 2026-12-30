@@ -278,6 +278,8 @@ def create_app(root: Path | None = None) -> FastAPI:
     def delete(memory_id:str,confirm:bool=Query(default=False)):
         if not confirm: raise HTTPException(409,"Explicit confirmation required")
         return call(engine.delete_memory,memory_id)
+    from .device_pairing import install_pairing
+    install_pairing(app,engine,sessions,auth)
     from .browser_lab import router as browser_lab_router
     app.include_router(browser_lab_router,dependencies=[Depends(auth)])
     from .capability_registry import router as registry_router

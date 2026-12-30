@@ -10,5 +10,5 @@ def main():
     args=p.parse_args()
     app=create_app(Path(args.data_dir))
     print("Local agent token stored in the data directory as access.token; enter it in the dashboard.",flush=True)
-    uvicorn.run(app,host="127.0.0.1",port=args.port,log_level="warning",access_log=False)
+    uvicorn.run(app,host="127.0.0.1",port=args.port,log_level="warning",access_log=False,proxy_headers=False)
 if __name__=="__main__": main()
