@@ -229,7 +229,7 @@ class _Session:
                                 except Error:pass
                                 blocked=len(route_denials)+len(proxy_denials)+len(browser_denials)>before
                                 if not blocked:raise RuntimeError("Forbidden redirect was not blocked")
-                                page.close();tabs.pop(active_id);new_page(active_id)
+                                page.close();new_page(active_id)
                             elif action=="reset":page.goto(HOME,wait_until="domcontentloaded")
                             elif action in {"preview_form","preview_download"}:
                                 kind="form" if action=="preview_form" else "download"
