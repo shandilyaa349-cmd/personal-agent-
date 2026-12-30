@@ -218,3 +218,15 @@ def run_browser(payload: BrowserLabRequest, request: Request):
             raise HTTPException(502, "Chromium could not complete the synthetic fixture.") from None
     finally:
         _SLOT.release()
+
+# Inert scoped public navigation (separate from the synthetic Chromium fixture).
+from .browser_navigation import router as navigation_router
+router.include_router(navigation_router)
+
+def invalidate_browser_approvals(app: object) -> None:
+    from .browser_navigation import invalidate_scope
+    with _PENDING_LOCK:
+        for token in list(_PENDING):
+            if _PENDING[token][2] is app:
+                _PENDING.pop(token)
+    invalidate_scope(app)

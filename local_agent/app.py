@@ -209,7 +209,11 @@ def create_app(root: Path | None = None) -> FastAPI:
     @app.get("/api/memory/search",dependencies=[Depends(auth)])
     def search(q:str=Query(min_length=1,max_length=200)): return call(engine.search_memory,q)
     @app.post("/api/stop",dependencies=[Depends(auth)])
-    def stop(): return engine.set_stop(True)
+    def stop():
+        result = engine.set_stop(True)
+        from .browser_lab import invalidate_browser_approvals
+        invalidate_browser_approvals(app)
+        return result
     @app.post("/api/resume",dependencies=[Depends(auth)])
     def resume(): return engine.set_stop(False)
     @app.delete("/api/memory/{memory_id}",dependencies=[Depends(auth)])
