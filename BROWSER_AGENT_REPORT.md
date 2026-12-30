@@ -10,3 +10,7 @@ Actual Chromium expiry, restart, multisession tab close and owner lease. Reprodu
 ## v1.1 production-hardening update
 
 Actual synthetic auth profile cookie survived two launches, exact DOM readback USD 37.50, checkout and external navigation denied; actual in-flight STOP 423, verified context exit and profile deletion. No real account/MFA, purchase or payment. Prior browser/native scopes retained.
+
+## v1.2 Full Power update
+
+Actual pinned IANA two documents, fresh approved next link, verified real Chromium identical response hash, DOM and screenshot. STOP cleanup, private IP redirect and resource blocks. Real CFR registry search source. External download-only untrusted file registry; actual source TXT/PDF digest, separate owned synthetic upload. No external credentials/JS/form submission.

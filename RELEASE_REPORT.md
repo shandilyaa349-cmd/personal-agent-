@@ -12,3 +12,7 @@ V1.0 staged candidate separate development/v1.0-autonomous-workspace; base actua
 v1.1 branch development/v1.1-production-hardening from verified fbb11ac8ea917f5673373e57576367eafffb0d27, v1.0 CI 52814267156 green. All six missing bounded implementations, 19 verified/63 partial/6 blocked/0 missing. No full parity or production GO; final exact commit CI and package checksums in separate release receipt.
 
 Actual integrated local backend regression (including real browser transaction cases): 329 discovered, 318 passed, 11 skipped, zero failures in 271.789 seconds. Two additional public social tests passed independently and actual public endpoint read returned matching profile, after main discovery began. Exact hosted CI is the source of final release state.
+
+## v1.2 Full Power update
+
+Same authorized development/v1.1-production-hardening branch from 60612c8d1a03e6a32694fb2d51b37ebcdf81c4af CI 52819699283. Five definition-scoped verified additions at initial checkpoint. 24 verified, 58 partial, 6 blocked; later integrated UI checks may add verified scopes only if passed. No full parity or production GO. Exact final SHA/CI/artifacts in final receipt.

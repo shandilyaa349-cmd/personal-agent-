@@ -10,3 +10,7 @@ Separate Android package com.aman.personalagent.candidate.v11, versionCode11, na
 ## v1.1 production-hardening update
 
 Candidate.v12/code12/name1.1.0-candidate. Finite SpeechRecognizer.stopListening, ready/speech-end states, explicit safe TTS acknowledgment, focus/mic permission/foreground/call-mode cancellation. Local Gradle blocked Java absent; ADB empty. Four host parser tests passed; hosted native emulator and package acceptance pending exact run. No physical voice or call claim.
+
+## v1.2 Full Power update
+
+Separate candidate.v13/code13/version 1.2.0-candidate, finite voice turn controller and host parser 4/4. Physical ADB absent; actual hosted compile/instrumentation and artifact SHA final receipt. No physical microphone/call proof.

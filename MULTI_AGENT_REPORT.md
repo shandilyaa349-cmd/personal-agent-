@@ -6,3 +6,7 @@
 ## v1.0 autonomous workspace candidate update
 
 Actual two concurrent pure stage worker threads and real receipts, overlapping timestamps, dependency waits, sibling failure cancels/discards late results; actual HTTP restart. 15 role IDs/12 executable local operations, not 15 LLMs. No unrestricted parallel writes.
+
+## v1.2 Full Power update
+
+Persistent Full Power owner-confirmed higher bounded workload; actual independent child exact PID and restart receipt. Same branch integrated independent workstreams; not arbitrary model-led independent specialist tools.

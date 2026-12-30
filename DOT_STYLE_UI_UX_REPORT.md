@@ -10,3 +10,7 @@ Original resizable desktop panels, pointer + keyboard sizing, limited preference
 ## v1.1 production-hardening update
 
 Actual headed Chrome: persistent selected chat, unsent draft preserved on metadata change, Ctrl+Enter, actual fixture generation events in activity rail, stored task output, sticky global STOP and mobile evidence rail emergency control, reduced 12s polling preference. No invented execution state. New explicit review panels for synthetic transaction, Google metadata, local image and public social.
+
+## v1.2 Full Power update
+
+Actual verified PDF.js local canvas pages navigation fit/zoom and zero remote requests, registered CSV editable grid exact diff and immutable revision restoration. New public document screenshot, exact resource/file registry UI, official registry batch project workflow, owner-confirmed Full Power and personal memory switch. Headed component and integrated tests stated separately.

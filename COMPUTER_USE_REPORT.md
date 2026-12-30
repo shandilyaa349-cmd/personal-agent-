@@ -10,3 +10,7 @@ Actual owned Scratch Note workflow review -> dedicated Windows launch -> checkbo
 ## v1.1 production-hardening update
 
 Prior owned native keyboard/click/scroll/takeover preserved. Actual isolated child process not unrestricted desktop control. New package acceptance pending. Stable preserved.
+
+## v1.2 Full Power update
+
+Prior actual owned native fixture click/keyboard/export/cleanup retained. Actual external browser snapshot pinned source and shared resource safeguards. General arbitrary native app control not verified.

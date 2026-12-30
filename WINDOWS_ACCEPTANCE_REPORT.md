@@ -10,3 +10,7 @@ v1.0 isolated portable paths and preview ports 8781 / model 18085. Actual indepe
 ## v1.1 production-hardening update
 
 New v1.1 isolated port 8782, data preview-v12, optional model port 18086, prior stable/feeds untouched. Actual independent scoped worker and headed Chrome per-component acceptance; exact final package and browser companion acceptance pending.
+
+## v1.2 Full Power update
+
+Isolated v1.2 preview 8783, preview-v13 private data, optional model port 18087, prior stable/current v1.1 untouched. Actual component Chromium and native child, full exact portable candidate final receipt.
