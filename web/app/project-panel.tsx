@@ -9,7 +9,7 @@ type Session={id:string;title:string;messages?:{id:string;role:string;text:strin
 type Notice={task_id:string;template_id:string;revision:number;status:string;result:string|null};
 const msg=(e:unknown)=>e instanceof Error?e.message:"Project request failed";
 const post=(b:unknown)=>({method:"POST",body:JSON.stringify(b)});
-export function ProjectPanel({token,request,stopped,onTasks}:{token:string;request:RequestFn;stopped:boolean;onTasks:()=>void}){
+export function ProjectPanel({token,request,stopped,onTasks,onProjectSelected}:{token:string;request:RequestFn;stopped:boolean;onTasks:()=>void;onProjectSelected?:(id:string)=>void}){
  const [projects,setProjects]=useState<Project[]>([]),[current,setCurrent]=useState<Project|null>(null),[name,setName]=useState(""),[description,setDescription]=useState(""),[mem,setMem]=useState<PMemory[]>([]),[query,setQuery]=useState(""),[memoryText,setMemoryText]=useState(""),[sessions,setSessions]=useState<Session[]>([]),[link,setLink]=useState(""),[sourceSession,setSourceSession]=useState(""),[sourceMessages,setSourceMessages]=useState<Session["messages"]>([]),[messageId,setMessageId]=useState(""),[templates,setTemplates]=useState<Template[]>([]),[templateTitle,setTemplateTitle]=useState(""),[steps,setSteps]=useState([""]),[editing,setEditing]=useState<Template|null>(null),[notices,setNotices]=useState<Notice[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState(""),[deleteId,setDeleteId]=useState("");
  const selected=useRef("");
  const loadList=async()=>{const [p,s]=await Promise.all([request<{projects:Project[]}>("/api/projects",token),request<{sessions:Session[]}>("/api/sessions",token)]);setProjects(p.projects);setSessions(s.sessions)};
@@ -19,7 +19,7 @@ export function ProjectPanel({token,request,stopped,onTasks}:{token:string;reque
   const [p,m,t,n]=await Promise.all([request<Project>(base(id),token),request<{memory:PMemory[]}>(base(id)+"/memory?q="+encodeURIComponent(q),token),request<{templates:Template[]}>(base(id)+"/templates",token),request<{notifications:Notice[]}>(base(id)+"/notifications",token)]);
   if(selected.current===id){setCurrent(p);setMem(m.memory);setTemplates(t.templates);setNotices(n.notifications)}
  };
- const choose=async(id:string)=>{selected.current=id;setCurrent(null);setMem([]);setTemplates([]);setNotices([]);setSourceSession("");setSourceMessages([]);setMessageId("");setLink("");setQuery("");setDeleteId("");setEditing(null);setTemplateTitle("");setSteps([""]);if(id)await load(id)};
+ const choose=async(id:string)=>{onProjectSelected?.(id);selected.current=id;setCurrent(null);setMem([]);setTemplates([]);setNotices([]);setSourceSession("");setSourceMessages([]);setMessageId("");setLink("");setQuery("");setDeleteId("");setEditing(null);setTemplateTitle("");setSteps([""]);if(id)await load(id)};
  const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError("");setNotice("");try{await fn()}catch(e){setError(msg(e))}finally{setBusy(false)}};
  const changeProject=()=>action(async()=>{const p=await request<Project>("/api/projects",token,post({title:name.trim(),description:description.trim()}));setName("");setDescription("");await loadList();await choose(p.id);setNotice("Project created. Memory retrieval stays within this project.")});
  const addMem=()=>action(async()=>{if(!current)return;await request(base(current.id)+"/memory",token,post({source:"manual",text:memoryText.trim()}));setMemoryText("");await load(current.id,query);setNotice("Project memory saved.")});

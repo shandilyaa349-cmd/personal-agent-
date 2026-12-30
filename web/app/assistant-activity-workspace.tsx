@@ -2,13 +2,13 @@
 import {useEffect,useRef,useState} from "react";
 import type {RequestFn} from "./workbench";
 import {WorkspaceRevisionPanel} from "./workspace-revision-panel";
-export type TaskSummary={id:string;text:string;status:string;kind:string;result:string|null;steps?:{index:number;text:string;status:string;result:string|null}[]};
+export type TaskSummary={projectId?:string|null;artifactIds?:string[];id:string;text:string;status:string;kind:string;result:string|null;steps?:{index:number;text:string;status:string;result:string|null}[]};
 export type EventSummary={id:string;kind:string;message:string;created_at:string};
 export type ArtifactSummary={id:string;name:string;mime_type:string;size:number;task_id:string};
 export type WorkspaceFileSummary={path:string;size:number};
 type Preview={name:string;format:string;text:string|null};
 type History={root_path:string;head:{file_path:string;digest:string;revision:number};head_text:string;versions:{file_path:string;revision:number}[]};
-type Props={token:string;request:RequestFn;stopped:boolean;tasks:TaskSummary[];events:EventSummary[];artifacts:ArtifactSummary[];workspaceFiles:WorkspaceFileSummary[];connected?:boolean;lastSync?:string|null;selectedArtifactId?:string|null;onOpenTask?:(id:string)=>void;onChanged:()=>void};
+type Props={token:string;request:RequestFn;stopped:boolean;tasks:TaskSummary[];events:EventSummary[];artifacts:ArtifactSummary[];workspaceFiles:WorkspaceFileSummary[];connected?:boolean;lastSync?:string|null;scopeId?:string;selectedArtifactId?:string|null;onOpenTask?:(id:string)=>void;onChanged:()=>void};
 const label=(s:string)=>s.replaceAll("_"," ");
 const displayTime=(s:string)=>new Date(s).toLocaleString();
 function save(data:Blob,name:string){const uri=URL.createObjectURL(data);const a=document.createElement("a");a.href=uri;a.download=name;a.click();window.setTimeout(()=>URL.revokeObjectURL(uri),1000)}
@@ -26,10 +26,10 @@ function TextPreview({text,path}:{text:string;path:string}){
  if(path.toLowerCase().endsWith(".md"))return <div aria-label="Markdown preview" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:310,overflowY:"auto"}}>{text.split(/\r?\n/).map((line,i)=>{const head=line.match(/^(#{1,6})\s+(.*)$/);if(head)return <div key={i} role="heading" aria-level={head[1].length+2} style={{fontWeight:700,fontSize:head[1].length===1?17:14}}>{head[2]}</div>;return <div key={i}>{line||"\u00a0"}</div>})}</div>;
  return <pre className="result" style={{maxHeight:310,overflowY:"auto"}}>{text}</pre>;
 }
-export function AssistantActivityWorkspace({token,request,stopped,tasks,events,artifacts,workspaceFiles,connected=true,lastSync,selectedArtifactId,onOpenTask,onChanged}:Props){
+export function AssistantActivityWorkspace({token,request,stopped,tasks,events,artifacts,workspaceFiles,connected=true,lastSync,scopeId,selectedArtifactId,onOpenTask,onChanged}:Props){
  const [tab,setTab]=useState<"activity"|"artifacts"|"revisions">("activity"),[selection,setSelection]=useState<{type:"artifact"|"workspace";id:string}|null>(null),[preview,setPreview]=useState<Preview|null>(null),[history,setHistory]=useState<History|null>(null),[pdfUrl,setPdfUrl]=useState(""),[error,setError]=useState(""),[loading,setLoading]=useState(false),[detail,setDetail]=useState<string|null>(null);
  const generation=useRef(0);const active=tasks.filter(t=>["pending","queued","running","approved","paused","scheduled","awaiting_approval"].includes(t.status));const current=active.find(t=>["running","approved","pending"].includes(t.status))??active[0];const selected=tasks.find(t=>t.id===detail);
- useEffect(()=>{setSelection(null);setDetail(null);setTab("activity")},[token]);
+ useEffect(()=>{setSelection(null);setDetail(null);setTab("activity")},[token,scopeId]);
  useEffect(()=>{if(selectedArtifactId){setTab("artifacts");setSelection({type:"artifact",id:selectedArtifactId})}},[selectedArtifactId,token]);
  const getArtifact=async(id:string,signal?:AbortSignal)=>{const response=await fetch(`/api/artifacts/${encodeURIComponent(id)}/download`,{headers:{Authorization:`Bearer ${token}`},credentials:"same-origin",cache:"no-store",signal});if(!response.ok)throw new Error(`Download denied (${response.status})`);return response};
  useEffect(()=>{
@@ -41,7 +41,7 @@ export function AssistantActivityWorkspace({token,request,stopped,tasks,events,a
  },[selection,token,request]);
  const download=async()=>{const g=generation.current;try{if(selection?.type==="artifact"){const row=artifacts.find(a=>a.id===selection.id);if(!row)throw new Error("Artifact no longer registered");const r=await getArtifact(row.id);const b=await r.blob();if(g===generation.current)save(new Blob([b],{type:"application/octet-stream"}),row.name)}else if(history){save(new Blob([history.head_text],{type:"text/plain;charset=utf-8"}),history.head.file_path.split("/").at(-1)??"workspace.txt")}}catch(e){if(g===generation.current)setError(e instanceof Error?e.message:"Download failed")}};
  const inspectTask=(task:TaskSummary)=>{setDetail(task.id);onOpenTask?.(task.id)};
- return <section className="panel rail-panel" aria-label="Assistant activity and artifact workspace" style={{minWidth:0}}><div className="panel-title"><h2>Workspace</h2><span className="tag">Local evidence</span></div>
+ return <section className="panel rail-panel" aria-label="Assistant activity and artifact workspace" style={{minWidth:0}}><div className="panel-title"><h2>Workspace</h2><span className="tag">{scopeId?"Project-scoped evidence":"Local evidence"}</span></div>
  <div role="group" aria-label="Workspace tabs" style={{display:"flex",gap:4,flexWrap:"wrap"}}>{([['activity','Activity'],['artifacts','Artifacts'],['revisions','Edit & history']] as const).map(([id,name])=><button key={id} type="button" aria-label={id==="activity"?"Workspace activity":name} aria-pressed={tab===id} className={`btn small ${tab===id?'primary':'secondary'}`} onClick={()=>setTab(id)}>{name}</button>)}</div>
  {tab==="activity"&&<><div aria-live="polite" className="record"><strong>{!connected?"Disconnected — last recorded state":stopped?"Paused by owner":current?label(current.status):"No active recorded task"}</strong>{current&&<><p>{current.text}</p><button className="btn secondary small" onClick={()=>inspectTask(current)}>View current task</button></>}<p className="fine">Based on persisted task states, not an estimated progress animation. {lastSync?"Last verified sync: "+displayTime(lastSync):"No verified sync yet."}</p></div>{selected&&<article className="record"><strong>{selected.kind} · {label(selected.status)}</strong><p>{selected.text}</p>{selected.steps?.map((s)=><div key={s.index} className="workflow-step"><strong>{s.index+1}. {s.text}</strong><p>{label(s.status)}</p>{s.result&&<pre className="result">{s.result}</pre>}</div>)}{selected.result&&<pre className="result">{selected.result}</pre>}</article>}
  <h3>Recent activity</h3>{events.slice(0,6).map(e=><div className="event" key={e.id}><span className="event-dot"/><div><strong>{label(e.kind)}</strong><p>{e.message}</p><small>{displayTime(e.created_at)}</small></div></div>)}{!events.length&&<p>No recorded events yet.</p>}</>}
