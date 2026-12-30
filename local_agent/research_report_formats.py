@@ -35,7 +35,12 @@ def _contact(source,kind):
 def _validate_sources(scope,sources):
     if len(sources)!=len(scope["sources"]):
         raise ValueError("Source record count mismatch")
+    labels=scope.get("company_labels")
+    if labels is not None and (not isinstance(labels,list) or len(labels)!=len(sources) or not scope.get("batch_mode")):
+        raise ValueError("Batch company mapping mismatch")
     for i,(url,source) in enumerate(zip(scope["sources"],sources),1):
+        if labels is not None and source.get("company_label")!=labels[i-1]:
+            raise ValueError("Batch company label mismatch")
         if source.get("id")!=f"S{i}" or source.get("url")!=url:
             raise ValueError("Source record URL mismatch")
         status=source.get("status")
@@ -85,7 +90,7 @@ def render(scope,sources):
         note="; ".join(x for x in (email_offsets,phone_offsets,s.get("note","")) if x)
         digest_cell=s.get("excerpt_sha256","")
         if version>=2:digest_cell="Raw: "+(s.get("raw_body_sha256") or "Unavailable")+"; Excerpt: "+(digest_cell or "Unavailable")
-        records.append([_cell(x) for x in [scope["company"],s["id"],s["url"],s["status"],s.get("fetched_at_utc",""),
+        records.append([_cell(x) for x in [s.get("company_label",scope["company"]),s["id"],s["url"],s["status"],s.get("fetched_at_utc",""),
                         s.get("title",""),quote.get("text",""),offset,digest_cell,email,phone,note]])
         section=[
             "",f"{s['id']} | {s['status']}",

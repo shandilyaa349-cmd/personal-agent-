@@ -43,6 +43,39 @@ class RunInput(ReportInput):
     confirm:StrictBool
 
 
+class BatchReportInput(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    prompt:str=Field(min_length=1,max_length=7500)
+
+
+class BatchRunInput(BatchReportInput):
+    approval_id:str=Field(min_length=43,max_length=43)
+    confirm:StrictBool
+
+
+def normalize_batch(body):
+    """One question and exact label | URL per company, no inferred identities."""
+    lines=[line.strip() for line in body.prompt.splitlines() if line.strip()]
+    if not 3<=len(lines)<=21 or not lines[0].casefold().startswith("question:"):
+        raise HTTPException(400,"Use Question: ... followed by 2-20 Company | https://... lines")
+    try:
+        question=safe_text(lines[0].split(":",1)[1])
+        if len(question)>500 or URL.search(question):raise ValueError()
+        labels=[];urls=[]
+        for line in lines[1:]:
+            if line.count("|")!=1:raise ValueError()
+            label,url=(p.strip() for p in line.split("|"))
+            label=safe_text(label)
+            if len(label)>100 or len(url)>MAX_URL or any(ch in label for ch in "\r\n\t"):raise ValueError()
+            exact,_,_=navigation_scope(url)
+            if len(exact)>MAX_URL:raise ValueError()
+            labels.append(label);urls.append(exact)
+        if len(set(x.casefold() for x in labels))!=len(labels) or len(set(urls))!=len(urls):raise ValueError()
+    except ValueError:raise HTTPException(400,"Use unique non-sensitive company labels and exact distinct simple public HTTPS URLs") from None
+    return {"company":"Multi-company source evidence","question":question,"sources":urls,"company_labels":labels,
+            "formats":["xlsx"],"report_version":2,"batch_mode":True}
+
+
 def normalize(body):
     # Nothing in the prompt other than exact explicitly reviewed URLs can
     # trigger network. The remaining words are local lexical selection only.
@@ -156,13 +189,13 @@ class ResearchReports:
             raise HTTPException(409,"Research report cancelled")
 
     def preview(self,pid,body):
-        scope=normalize(body)
+        scope=normalize_batch(body) if isinstance(body,BatchReportInput) else normalize(body)
         with self.engine.tx() as c:self._project(c,pid);self._discovery(c,pid,scope)
         return {"scope":scope,"approval_required":True,"network_used":False,"executed":False,
                 **self.review.issue(SCOPE,{"project_id":pid,"scope":scope})}
 
-    def _fetch(self,scope,epoch):
-        deadline=time.monotonic()+30
+    def _fetch(self,scope,epoch,on_row=None):
+        deadline=time.monotonic()+(150 if scope.get("batch_mode") else 30)
         sources=[]
         stopped=lambda:not self.review.valid(epoch)
         for i,url in enumerate(scope["sources"],1):
@@ -199,7 +232,17 @@ class ResearchReports:
                     row.update(status="blocked",note="Destination or response blocked by research safety policy")
                 except (OSError,RuntimeError,UnicodeError):
                     row.update(status="failed",note="Source could not be fetched within approved limits")
+            if scope.get("batch_mode"):
+                # Compare a supplied company name to the returned page title
+                # without claiming that corporate filings or current demand were independently validated.
+                label=scope["company_labels"][i-1]
+                row["company_label"]=label
+                if row.get("status")=="fetched":
+                    normalized=lambda x:re.sub(r"[^a-z0-9]","",x.casefold())
+                    row["label_in_page_title"]=normalized(label) in normalized(row["title"])
+                    row["note"]+=" Label matched returned title." if row["label_in_page_title"] else " Requested company label not independently matched to page title."
             sources.append(row)
+            if on_row:on_row(sources)
         return sources
 
     def _report_row(self,c,pid,rid):
@@ -235,7 +278,7 @@ class ResearchReports:
                   (status,self.engine.enc(json.dumps(data,ensure_ascii=False)),xlsx,pdf,docx,now(),pid,rid))
 
     def run(self,pid,body):
-        scope=normalize(body)
+        scope=normalize_batch(body) if isinstance(body,BatchReportInput) else normalize(body)
         if not self.slot.acquire(blocking=False):raise HTTPException(429,"Research report busy")
         try:
             with self.engine.tx() as c:
@@ -249,7 +292,14 @@ class ResearchReports:
                 c.execute("INSERT INTO project_research_reports(id,project_id,request,status,evidence,xlsx_id,pdf_id,created_at,completed_at,docx_id) VALUES(?,?,?,?,?,NULL,NULL,?,NULL,NULL)",
                           (rid,pid,self.engine.enc(json.dumps(scope,ensure_ascii=False)),"running",
                            self.engine.enc("{}"),now()))
-            sources=self._fetch(scope,epoch)
+            def checkpoint(rows):
+                # Scope-bound durable progress; never publish a completed artifact until all verified.
+                if not scope.get("batch_mode") or not self.review.valid(epoch):return
+                with self.engine.tx() as c:
+                    if self.engine._stopped(c) or c.execute("SELECT epoch FROM local_review_epoch WHERE id=1").fetchone()[0]!=epoch:return
+                    c.execute("UPDATE project_research_reports SET evidence=? WHERE id=? AND project_id=? AND status='running'",
+                              (self.engine.enc(json.dumps({"sources":rows,"network_attempted":True},ensure_ascii=False)),rid,pid))
+            sources=self._fetch(scope,epoch,checkpoint if scope.get("batch_mode") else None)
             data={"sources":sources,"network_attempted":any(s["status"] in {"fetched","failed","blocked","discarded"} for s in sources)}
             if not self.review.valid(epoch):
                 with self.engine.tx() as c:
@@ -351,6 +401,10 @@ def install_research_reports(app,engine,auth,review):
     def preview(pid:str,body:ReportInput):return store.preview(pid,body)
     @router.post("/run")
     def run(pid:str,body:RunInput):return store.run(pid,body)
+    @router.post("/batch/preview")
+    def batch_preview(pid:str,body:BatchReportInput):return store.preview(pid,body)
+    @router.post("/batch/run")
+    def batch_run(pid:str,body:BatchRunInput):return store.run(pid,body)
     @router.get("")
     def listing(pid:str):return store.list(pid)
     @router.get("/{rid}")
