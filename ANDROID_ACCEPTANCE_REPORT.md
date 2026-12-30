@@ -6,3 +6,7 @@ Separate com.aman.personalagent.candidate.v10 SDK36, no stable install replaceme
 ## v1.0 autonomous workspace candidate update
 
 Separate Android package com.aman.personalagent.candidate.v11, versionCode11, name1.0.0-candidate. 21 isolated host TLS/fixture tests passed, exact objective and artifact metadata readback, delta sync, wrong-ID/replay/revoke/STOP; Android Keystore and guarded real hosted fixture extended. Physical ADB empty; no physical acceptance or real audio claim. Exact hosted result to be finalized.
+
+## v1.1 production-hardening update
+
+Candidate.v12/code12/name1.1.0-candidate. Finite SpeechRecognizer.stopListening, ready/speech-end states, explicit safe TTS acknowledgment, focus/mic permission/foreground/call-mode cancellation. Local Gradle blocked Java absent; ADB empty. Four host parser tests passed; hosted native emulator and package acceptance pending exact run. No physical voice or call claim.

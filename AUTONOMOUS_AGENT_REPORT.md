@@ -6,3 +6,7 @@ Actual isolated Qwen 2.5 0.5B Q4_K_M llama.cpp model proposal on loopback 18082 
 
 ## Corrective acceptance evidence
 Integrated actual owner browser approved typed DAG, both dependent steps completed and exact note file once. Real isolated local Qwen actual proposal chain separately passed as above; no automatic unscoped tool calls.
+
+## v1.1 production-hardening update
+
+Measured shared resource admissions for local objective/autonomous/specialist/model slots, exact 15-stage benchmark. Independent local child checklist/artifact worker, verified PID and challenge, actual closed-browser schedule and restart lease recovery. No arbitrary general-purpose prompt execution or remote host.

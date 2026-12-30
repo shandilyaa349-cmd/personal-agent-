@@ -6,3 +6,7 @@ Independent read-only review found browser/native false-closure and stale respon
 ## v1.0 autonomous workspace candidate update
 
 Exact reviewed public source seed -> unfetched same-host candidates -> fresh approved report. No automatic crawling. Generated local tool tests/enable/run separated, bounded pure interpreter, no external permissions. Interactive file fixed CSP and network denial; iframe unverified twice and removed. Actual encrypted interactive restore with new owner token, tamper receipt 409; generated tools disabled in restore. Native/browser pending STOP fails closed and stale replay denied.
+
+## v1.1 production-hardening update
+
+No arbitrary model tools, unreviewed external mutations or passwords. Local image model requires opt-in licensed checkpoint and RAM, fixed loopback, verified sanitized raster, STOP prevents publication; external model may complete previously-started job. Google scoped metadata no credential exposure, Mastodon fixed public GET; synthetic browser exact account/quote cleanup restricted. Independent worker minimal env and exact owned process cancellation, not arbitrary OS sandbox.

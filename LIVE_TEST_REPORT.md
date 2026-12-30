@@ -6,3 +6,7 @@
 ## v1.0 autonomous workspace candidate update
 
 Actual independent v1 acceptance: real Windows native workflow and actual Chromium owned browser with deterministic closure; actual local HTTP process restart and exact dependent note+terminal suggestion; actual linked IANA source discovery, separate 2/2 HTTPS GET, verified real PDF/XLSX/DOCX; actual public GitHub root/manifest audit; actual bounded generated calculator wrong 5 -> corrected 28, real 5 browser vectors, encrypted restore; actual visible Chrome generated tool unique-line result. Full integrated and hosted rerun, final exact package and physical phone evidence pending.
+
+## v1.1 production-hardening update
+
+Actual v1.1 browser auth/transaction 2/2 including active STOP; local independent worker 9/9 including actual crash/recovery with synthetic balanced admission fixture, actual UI closed/reopened on isolated test build; Google 3 live unauthenticated 401, 15+1 skip targeted, Mastodon actual public read; resource 15-stage repeated actual receipts; image real local HTTP fixture only. Final integrated CI/package acceptance pending exact result. No fake real model or physical phone.

@@ -6,3 +6,7 @@ v0.10 candidate, branch development/v0.10-dot-workspace. Base exact 9964a0e5047a
 ## v1.0 autonomous workspace candidate update
 
 V1.0 staged candidate separate development/v1.0-autonomous-workspace; base actual v0.10 3bda85b hosted 6/6. Current definition-scoped ledger 19 verified, 57 partial, 6 not started, 6 blocked = 88; full vendor parity not claimed. Real test workstreams independent; exact final integrated CI/packaged native acceptance and APK hash pending. Stable and older green branches untouched.
+
+## v1.1 production-hardening update
+
+v1.1 branch development/v1.1-production-hardening from verified fbb11ac8ea917f5673373e57576367eafffb0d27, v1.0 CI 52814267156 green. All six missing bounded implementations, 19 verified/63 partial/6 blocked/0 missing. No full parity or production GO; final exact commit CI and package checksums in separate release receipt.
