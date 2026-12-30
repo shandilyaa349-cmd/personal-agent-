@@ -20,8 +20,8 @@ import zipfile
 ROOT=Path(__file__).resolve().parent.parent
 PRIOR_SHA="64cefe30d403b0faed5c629ff8ce512d6247cb5ac72e2f8620f54712d5377c2f"
 PRIOR_PREFIX="PersonalAgentOS-v04/runtime/"
-CANDIDATE_PREFIX="PersonalAgentOS-v09-Preview/"
-PREVIEW_PORT=8779
+CANDIDATE_PREFIX="PersonalAgentOS-v10-Preview/"
+PREVIEW_PORT=8780
 FIXED_TIMESTAMP=(2020,1,1,0,0,0)
 PRIVATE_SUFFIXES=(".gguf",".sqlite",".sqlite3",".db",".key",".pem",".p12",".jks",".keystore")
 PRIVATE_NAMES={"access.token","memory.key","model.access","private","credentials.json"}
@@ -166,10 +166,10 @@ def main():
     entries["Start_Phone_Bridge.cmd"]=entries["Start_Personal_Agent.cmd"].replace(b"desktop.preview_launch",b"desktop.preview_launch --phone-bridge")
     entries["Start_Local_AI_Phone_Bridge.cmd"]=entries["Start_Local_AI.cmd"].replace(b"--preview",b"--preview --phone-bridge")
     entries["README_FIRST.txt"]=(
-      "PERSONAL AGENT OS v0.9 - ISOLATED WINDOWS PREVIEW CANDIDATE\r\n"
+      "PERSONAL AGENT OS v0.10 - ISOLATED WINDOWS PREVIEW CANDIDATE\r\n"
       "Extract the entire ZIP to a new folder. Do not copy over your current installation.\r\n"
       "Double-click Start_Personal_Agent.cmd. No Python or Node installation is needed to launch.\r\n"
-      "Dashboard: http://127.0.0.1:8779/; candidate data: LocalAppData/PersonalAgentOS-preview-v09.\r\n"
+      "Dashboard: http://127.0.0.1:8780/; candidate data: LocalAppData/PersonalAgentOS-preview-v10.\r\n"
       "Open only the candidate access.token path printed in the console, then paste into this local dashboard.\r\n"
       "Keep the console open; Ctrl+C stops the candidate. Existing stable port 8765 and its data are untouched.\r\n"
       "Optional Start_Local_AI.cmd explicitly asks before any download, uses the candidate model cache, and refuses occupied model/backend ports. It is not required.\r\n"
@@ -179,9 +179,9 @@ def main():
       "Synthetic native acceptance: runtime\\python.exe -m desktop.candidate_acceptance --confirm-synthetic\r\n"
     ).encode("utf-8")
     if len({name.casefold() for name in entries})!=len(entries):raise RuntimeError("Case-insensitive path collision")
-    manifest={"format":1,"candidate":"v0.9-windows-x64-portable-preview","source_sha":sha,"runtime_prior_archive_sha256":PRIOR_SHA,
+    manifest={"format":1,"candidate":"v0.10-windows-x64-portable-preview","source_sha":sha,"runtime_prior_archive_sha256":PRIOR_SHA,
               "runtime_origin":"Only runtime/ bytes reused from verified v0.4 archive","preview_port":PREVIEW_PORT,
-              "preview_data_dir":"LocalAppData/PersonalAgentOS-preview-v09","model_bundled":False,
+              "preview_data_dir":"LocalAppData/PersonalAgentOS-preview-v10","model_bundled":False,
               "status":"Candidate archive; actual Windows acceptance tracked separately",
               "source_files":{name:sha_bytes(data) for name,data in sorted(source.items())},
               "static_files":{name:sha_bytes(data) for name,data in sorted(web.items())},
@@ -190,7 +190,7 @@ def main():
               "entry_sha256":{name:sha_bytes(data) for name,data in sorted(entries.items())}}
     entries["PORTABLE_MANIFEST.json"]=(json.dumps(manifest,indent=2,sort_keys=True)+"\n").encode("utf-8")
     output=args.output_dir.resolve();output.mkdir(parents=True,exist_ok=True)
-    name=f"Personal_Agent_OS_Windows_x64_v0.9_Preview_{sha[:12]}.zip"
+    name=f"Personal_Agent_OS_Windows_x64_v0.10_Preview_{sha[:12]}.zip"
     target=output/name;checksum=output/(name+".sha256")
     if target.exists() or checksum.exists():raise RuntimeError("Candidate output already exists; use a new output directory")
     fd,temp=tempfile.mkstemp(prefix=name+".",suffix=".part",dir=output);os.close(fd);temp=Path(temp)
