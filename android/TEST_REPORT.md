@@ -44,3 +44,7 @@ See PHONE_PAIRING_ACCEPTANCE.md. Source implemented; physical phone and local Gr
 ## v0.8 Android explicit scoped sync and permission gate
 
 See PHONE_SYNC_ACCEPTANCE.md. Candidate source and seven additional JVM plus one Android instrumentation regressions added. Local Gradle blocked (Java absent) and ADB returned no connected devices; existing AVD untouched due low RAM. No physical/emulator acceptance claim.
+
+## v0.9 voice consent, local transcript and Android fixture acceptance
+
+See VOICE_TRANSCRIPT_ACCEPTANCE.md. Added four JVM and four Android instrumentation test cases. The actual local Gradle attempt was blocked by absent Java and no authorized ADB devices; no emulator booted. Hosted compile/test and physical speech/calling/USB acceptance must be reported separately, with fixture-only flag on disposable emulator.
