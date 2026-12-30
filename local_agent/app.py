@@ -81,6 +81,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     stop_incomplete=False
     from .specialists import Specialists
     specialists=Specialists(engine)
+    from .autonomous import AutonomousRuns, install_autonomous
+    autonomous=AutonomousRuns(engine)
     from .connector_access import ConnectorAccess
     connector_access=ConnectorAccess(engine)
     @contextlib.asynccontextmanager
@@ -93,6 +95,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         async def specialist_scheduler():
             while True:
                 try: await asyncio.to_thread(specialists.tick)
+                except Exception: pass
+                try: await asyncio.to_thread(autonomous.tick)
                 except Exception: pass
                 await asyncio.sleep(.5)
         if phone_bridge is not None: await asyncio.to_thread(phone_bridge.start)
@@ -350,6 +354,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             for name, cleanup in (
                 ("sessions", sessions.cancel_all),
                 ("specialists", specialists.stop_running),
+                ("autonomous", autonomous.stop),
                 ("owned_desktop_editor", desktop_editor.stop),
                 ("owned_computer_fixture", computer_fixture.stop),
                 ("connector_approval", connector_access.invalidate),
@@ -376,6 +381,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     desktop_editor=install_editor(app,engine,auth)
     from .workspace_revisions import install_workspace_revisions
     workspace_revisions=install_workspace_revisions(app,engine,auth)
+    install_autonomous(app,autonomous,auth,call,choose_model)
     from .project_store import install_projects
     install_projects(app,engine,auth,call)
     from .computer_fixture import install_computer
