@@ -1,0 +1,34 @@
+[
+  {
+    "operation": "metadata",
+    "http_status": 200,
+    "source": "https://api.github.com/repos/shandilyaa349-cmd/personal-agent-",
+    "count": null,
+    "numbers": [],
+    "credential_exposed": false,
+    "replay": 403
+  },
+  {
+    "operation": "issues",
+    "http_status": 200,
+    "source": "https://api.github.com/repos/shandilyaa349-cmd/personal-agent-/issues?state=all&per_page=5&sort=updated&direction=desc",
+    "count": 0,
+    "numbers": [],
+    "credential_exposed": false,
+    "replay": 403
+  },
+  {
+    "operation": "pulls",
+    "http_status": 200,
+    "source": "https://api.github.com/repos/shandilyaa349-cmd/personal-agent-/pulls?state=all&per_page=5&sort=updated&direction=desc",
+    "count": 4,
+    "numbers": [
+      4,
+      3,
+      2,
+      1
+    ],
+    "credential_exposed": false,
+    "replay": 403
+  }
+]
