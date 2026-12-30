@@ -83,6 +83,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     specialists=Specialists(engine)
     from .autonomous import AutonomousRuns, install_autonomous
     autonomous=AutonomousRuns(engine)
+    from .goal_insights import GoalInsights, install_insights
+    insights=GoalInsights(engine)
     from .connector_access import ConnectorAccess
     connector_access=ConnectorAccess(engine)
     @contextlib.asynccontextmanager
@@ -97,6 +99,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 try: await asyncio.to_thread(specialists.tick)
                 except Exception: pass
                 try: await asyncio.to_thread(autonomous.tick)
+                except Exception: pass
+                try: await asyncio.to_thread(insights.tick)
                 except Exception: pass
                 await asyncio.sleep(.5)
         if phone_bridge is not None: await asyncio.to_thread(phone_bridge.start)
@@ -357,6 +361,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("sessions", sessions.cancel_all),
                 ("specialists", specialists.stop_running),
                 ("autonomous", autonomous.stop),
+                ("goal_insights", insights.stop),
                 ("owned_desktop_editor", desktop_editor.stop),
                 ("owned_computer_fixture", computer_fixture.stop),
                 ("connector_approval", connector_access.invalidate),
@@ -384,6 +389,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .workspace_revisions import install_workspace_revisions
     workspace_revisions=install_workspace_revisions(app,engine,auth)
     install_autonomous(app,autonomous,auth,call,choose_model)
+    install_insights(app,insights,auth,call)
     from .project_store import install_projects
     install_projects(app,engine,auth,call)
     from .computer_fixture import install_computer
