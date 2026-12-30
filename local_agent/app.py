@@ -4,6 +4,7 @@ import contextlib
 import os
 import json
 import secrets
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, Header, HTTPException, Query, Request
@@ -74,6 +75,8 @@ class SpecialistRequest(BaseModel):
 def create_app(root: Path | None = None) -> FastAPI:
     engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
     sessions=SessionStore(engine)
+    control_lock=threading.RLock()
+    stop_incomplete=False
     from .specialists import Specialists
     specialists=Specialists(engine)
     from .connector_access import ConnectorAccess
@@ -94,6 +97,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         specialist_runner=asyncio.create_task(specialist_scheduler())
         try: yield
         finally:
+            await asyncio.to_thread(desktop_editor.stop)
             runner.cancel()
             specialist_runner.cancel()
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
@@ -325,19 +329,38 @@ def create_app(root: Path | None = None) -> FastAPI:
         return call(engine.set_memory_enabled,memory_id,req.enabled,req.expected_revision)
     @app.post("/api/stop",dependencies=[Depends(auth)])
     def stop():
-        result = engine.set_stop(True)
-        sessions.cancel_all()
-        specialists.stop_running()
-        connector_access.invalidate()
+        nonlocal stop_incomplete
         from .browser_lab import invalidate_browser_approvals
-        invalidate_browser_approvals(app)
-        return result
+        # Serialise STOP and resume: an immediate resume must not slip in before
+        # all independently scoped approval/lease invalidations have finished.
+        with control_lock:
+            result = engine.set_stop(True)
+            failures = []
+            for name, cleanup in (
+                ("sessions", sessions.cancel_all),
+                ("specialists", specialists.stop_running),
+                ("owned_desktop_editor", desktop_editor.stop),
+                ("connector_approval", connector_access.invalidate),
+                ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
+            ):
+                try: cleanup()
+                except Exception: failures.append(name)
+            stop_incomplete=bool(failures)
+            if failures:
+                return JSONResponse(status_code=503,content={"detail":"Emergency STOP set; cleanup requires attention. Retry STOP before resuming.", "stopped":True,"cleanup_failed":failures})
+            return {**result,"cleanup":"local_leases_invalidated"}
     @app.post("/api/resume",dependencies=[Depends(auth)])
-    def resume(): return engine.set_stop(False)
+    def resume():
+        with control_lock:
+            if stop_incomplete:
+                raise HTTPException(409,"Retry emergency STOP cleanup before resuming")
+            return engine.set_stop(False)
     @app.delete("/api/memory/{memory_id}",dependencies=[Depends(auth)])
     def delete(memory_id:str,confirm:bool=Query(default=False)):
         if not confirm: raise HTTPException(409,"Explicit confirmation required")
         return call(engine.delete_memory,memory_id)
+    from .desktop_editor import install_editor
+    desktop_editor=install_editor(app,engine,auth)
     from .device_pairing import install_pairing
     install_pairing(app,engine,sessions,auth)
     from .browser_lab import router as browser_lab_router
