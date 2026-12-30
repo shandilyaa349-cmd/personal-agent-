@@ -1,0 +1,21 @@
+# RESOURCE_REPORT — measured Windows runtime
+Sample UTC: 2026-12-30 14:43:00.442466. Source: actual owner-authenticated local v0.6 /api/resources on isolated disposable fresh data; no host identifier or private file content read.
+
+| Metric | Actual measured value |
+|---|---|
+| OS / architecture | Windows 10, AMD64; OS build 10.0.19045 observed earlier |
+| Visible logical CPUs | 4 |
+| Total visible physical RAM | 8,401,317,888 bytes (7.82 GiB, approximately 8 GB) |
+| Available RAM at sample | 2,220,032,000 bytes (2.07 GiB); earlier reading during development 1,724.75 MiB available |
+| Mounted workspace volume total | 255,402,758,144 bytes (237.86 GiB) |
+| Mounted volume used/free | 152,314,077,184 bytes used (141.85 GiB); 103,088,680,960 bytes free (96.01 GiB) |
+| Disposable app data aggregate | 196,695 bytes (192.08 KiB), 3 regular files, 6 entries inspected, complete bounded metadata scan. This is a fresh synthetic workspace, not the owner's production usage. |
+| Measured original isolated source checkout | 1,295,902 bytes / 198 files (including Git metadata, before new dependencies and implementation) at 14:26 UTC |
+| Pinned local Qwen 2.5 0.5B Q4_K_M GGUF | 491,400,032 bytes (468.64 MiB); reused existing verified local model, no new provider purchase |
+| Per-agent disk or VM quota | UNKNOWN / not separately enforced. Mounted disk size is not a guaranteed app quota. |
+| GPU allocation | Not measured or claimed. Actual tested inference CPU local. |
+| Toolchain | System Python 3.12.10, FastAPI 0.170.6, httpx 0.29.0, cryptography 50.0.2, uvicorn 0.58.0, Playwright 1.62.0; earlier verified embedded Windows Python runtime used for Qwen live test; Node v26.15.1, Next.js 16.5.3. |
+
+Resource dashboard actual Chromium rendering and refreshed owner sample passed. Returns aggregate counters only, no token, vault, root paths or host identity. App-owned metadata measurement capped at 5,000 entries and 0.5 seconds, skips links/hardlinks and labels partial scans. Windows GlobalMemoryStatusEx actual counters; Unix visible page counters fallback. Default application limits: model stream 128 output tokens / 2,000 text characters / 45 s request deadline; research response 262,144 bytes, bounded deadline and only exact allowed HTTPS. Two bounded local specialists (max 100 job records, 10 occurrences/job, interval 60–86,400s), fixture browser and owned editor bounded lifetime, approval expirations. These are application controls, not OS resource quotas or cloud machine allocation.
+
+No private Muse account inspected. The user-supplied reference does not establish a guaranteed Muse hardware allocation. We do not infer a 150 GB cloud workspace, CPU/RAM guarantee, free service quota or GPU entitlement. This laptop's ~8GB visible RAM motivated CPU-only Qwen and capped concurrency. Recommend more RAM (16 GB+) only if user later needs multiple model/browser workers. Browser and jobs are local; laptop asleep/off means no background execution unless an independently configured always-on worker exists. No paid/cloud API or subscription incurred by this batch.

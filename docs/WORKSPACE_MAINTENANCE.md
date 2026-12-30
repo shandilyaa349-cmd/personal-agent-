@@ -1,4 +1,4 @@
-# Offline workspace maintenance (v0.5 development)
+# Offline workspace maintenance (v0.6 development)
 
 This is a deliberately narrow **offline-only** maintenance CLI, not production account reset or backup restore. Stop the official local service first. It uses an OS advisory lock that is automatically released if the owning process exits, including forced termination. Do not run multiple local servers against one data directory or bypass the official `python -m local_agent` runner.
 
@@ -34,3 +34,5 @@ Interrupted confirmed resets block official service startup. Recovery requires t
 ## Windows verification
 
 Actual isolated Windows tests include registered export, exact approval, expiry/replay denial, ordinary/live/active root refusal, unknown-entry denial, durable fault-injected recovery, revoked local DPAPI grant and pending challenge, old token denial and fresh STOP. The native process test starts a real loopback service at an ephemeral port, verifies busy maintenance denial, terminates only that owned process, resets the disposable root, restarts the service and verifies old token HTTP 401, new token HTTP 200 and STOP. No real user data, external account, communication, action or installed service touched.
+
+Integrated v0.6 LIVE-05 additionally verified the actual public GitHub/IANA reads, local real DPAPI synthetic grant revocation before any credential-backed call, registered text export and disposable reset with old owner token denied and fresh STOP. Actual authenticated external account is still unavailable.

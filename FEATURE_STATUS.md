@@ -1,108 +1,106 @@
-# FEATURE_STATUS — Personal Agent OS
+# FEATURE_STATUS — Personal Agent OS v0.6
 
-Baseline: GitHub `main` 1ff4803 and `development/v0.4-core` 60cb19b, both hosted-green 30 December 2026. Local candidate `development/v0.5-secure`, not pushed. See docs/SECURE_V05_ACCEPTANCE.md. All 86 master-spec capability IDs accounted for. VERIFIED means tested within the stated scope, not product parity; partial coverage is called out. Partial capabilities stay IMPLEMENTED_UNVERIFIED or BLOCKED; do not treat a tested subset as complete product parity. The external coding assistant's own tools are not product capabilities.
+Read entire 294-line user-provided Muse deep-dive (37,847 bytes). Appendix A actually lists 86 distinct IDs A01–I10, not 88; R01 (verified reset/recovery) and R02 (real resource inventory) are the two separately explicit requirements from the prompt. No invented proprietary features. The 88 ledger below retains each original expected behavior.
 
-| ID | Priority | Capability | Status | Implementation / evidence and remaining limit |
+Baseline local v0.5 candidate 3e1a1db, public development/v0.4-core 60cb19b. Existing public main 115e524, both current GitHub workflows verified green. This v0.6 integration is separate and not yet hosted-tested. VERIFIED is only the tested declared local scope, not a production sign-off. IMPLEMENTED_UNVERIFIED includes partial/limited features or unverified requirements; BLOCKED and NOT_STARTED are explicit.
+
+| ID | Priority | Capability / expected behavior | Status | Actual evidence and remaining limit |
 |---|---|---|---|---|
-| A01 | P0 | Text chat | IMPLEMENTED_UNVERIFIED | local_agent/sessions.py, web workbench: actual CPU Qwen answered and saved same-session chat; user history and auth verified; actual Qwen SSE streaming/cancellation and Chromium UI passed; edit/resubmit/attachments incomplete. |
-| A02 | P0 | Personal profile | IMPLEMENTED_UNVERIFIED | sessions.py and profile UI: actual encrypted name, language, timezone persisted across restart; working hours/preferences beyond profile incomplete. |
-| A03 | P0 | Multi-session inbox | IMPLEMENTED_UNVERIFIED | sessions.py and web Inbox: real browser create/rename/archive/search/delete and separate messages passed; pin/labels/tab status incomplete. |
-| A04 | P1 | Multiple agents | NOT_STARTED | —: Single local engine, not genuinely independent specialist workers |
-| A05 | P1 | Voice input/output | IMPLEMENTED_UNVERIFIED | android app voice API: Native source and unit tests; physical voice input/output and interruption unverified |
-| A06 | P2 | Live voice conversation | NOT_STARTED | —: No duplex live voice service |
-| A07 | P1 | File understanding | IMPLEMENTED_UNVERIFIED | workspace_files.py; local_mail.py: Scoped plain-text registered files and EML preview tested; PDF/DOCX/CSV/images retrieval incomplete |
-| A08 | P1 | User-created spaces | IMPLEMENTED_UNVERIFIED | engine.py; web tasks/files: Goals/files available, no independent project pages or scoped spaces |
-| A09 | P1 | Cross-device continuity | NOT_STARTED | —: No secure paired cross-device synchronization |
-| A10 | P2 | Custom personality/avatar | NOT_STARTED | —: Original app visual identity only; configurable behavior/avatar/voice incomplete |
-| B01 | P0 | Web research | IMPLEMENTED_UNVERIFIED | research.py: Actual Windows IANA fetch and source evidence; no search provider/discovery and not all websites fetch |
-| B02 | P0 | Browser navigation | IMPLEMENTED_UNVERIFIED | browser_lab.py: actual Chromium navigates owned synthetic site; exact approved public HTTPS inert reader verified against IANA; no interactive external navigation.  |
-| B03 | P0 | Browser actions | IMPLEMENTED_UNVERIFIED | browser_lab.py: actual rendered form fill, exact one-time approval, real HTTP server receipt, cross-instance/denied/STOP tests passed; external submissions not supported. |
-| B04 | P1 | Live browser preview | NOT_STARTED | —: No general live browser stream or persistent screenshots |
-| B05 | P1 | Browser takeover | NOT_STARTED | —: No exclusive interactive takeover |
-| B06 | P1 | Authenticated browsing | NOT_STARTED | —: No authenticated browser profile or MFA workflow |
-| B07 | P1 | Downloads/uploads | IMPLEMENTED_UNVERIFIED | artifacts.py; app.py: Authenticated generated DOCX/EML downloads verified, no general browser uploads |
-| B08 | P1 | Multiple browser tabs | NOT_STARTED | —: No tab session management |
-| B09 | P1 | Research monitoring | IMPLEMENTED_UNVERIFIED | engine.py goal scheduler: Scheduled local jobs verified; recurring external research denied by design |
-| B10 | P2 | Transaction assistance | NOT_STARTED | —: No transactions or purchases |
-| C01 | P0 | File tools | IMPLEMENTED_UNVERIFIED | workspace_files.py: Actual Windows create/list/read and exact bytes; no edit/organize arbitrary approved directory |
-| C02 | P0 | Command execution | NOT_STARTED | —: No arbitrary shell; secure isolated command worker needed |
-| C03 | P1 | Desktop computer use | IMPLEMENTED_UNVERIFIED | desktop_actions.py: Actual Windows Calculator process, approved dispatch; screenshots/accessibility/pointer absent |
-| C04 | P1 | Local device pairing | NOT_STARTED | —: No pairing protocol; only single-owner loopback |
-| C05 | P1 | Live desktop control | NOT_STARTED | —: No live remote screen or takeover |
-| C06 | P1 | Code development | NOT_STARTED | —: The external coding assistant performs engineering, not product's agent |
-| C07 | P1 | Git operations | NOT_STARTED | —: Source repo pushed by owner-approved Windows Git, not an in-product Git tool |
-| C08 | P2 | Remote computer | NOT_STARTED | —: No remote isolated worker |
-| C09 | P2 | Android companion actions | IMPLEMENTED_UNVERIFIED | android app: Compiled intents and tests; actual device not available |
-| C10 | P2 | Document/meeting audio | NOT_STARTED | —: No meeting capture or participant consent flow |
-| D01 | P0 | Task planning | IMPLEMENTED_UNVERIFIED | engine.py; app.py: Real Qwen note plan and explicit ordered steps; no general dependency graph/planning benchmark |
-| D02 | P0 | Durable jobs | VERIFIED | engine.py SQLite: Real durable local jobs, restart and recovery regression; bounded single-owner engine only |
-| D03 | P0 | Scheduler | VERIFIED | engine.py: Actual timed reminder and recurring UTC local goals; timezone conversion not comprehensive |
-| D04 | P0 | Pause/resume/cancel | IMPLEMENTED_UNVERIFIED | engine.py; web: Real STOP/resume/cancel and in-flight boundaries; per-job pause/resume beyond global stop incomplete |
-| D05 | P1 | Goal tracking | IMPLEMENTED_UNVERIFIED | engine.py; web: Real local goals and run history, no metrics/target/deadline model |
-| D06 | P1 | Event triggers | NOT_STARTED | —: No authorized connectors/webhooks |
-| D07 | P1 | Proactive suggestions | NOT_STARTED | —: No personalized autonomous relevance suggestions |
-| D08 | P1 | Parallel agents | NOT_STARTED | —: No parallel specialist workers |
-| D09 | P1 | Retry/recovery | IMPLEMENTED_UNVERIFIED | engine.py: Idempotency and restart recovery verified; general backoff/retry graph not implemented |
-| D10 | P1 | Activity timeline | VERIFIED | engine.py; web: Actual local events rendered via poll and real task status; bounded current tools |
-| D11 | P1 | Notifications | IMPLEMENTED_UNVERIFIED | engine.py; Android WorkManager: Local reminder events tested; OS push/physical delivery pending |
-| D12 | P1 | Task dependencies | IMPLEMENTED_UNVERIFIED | engine.py: Sequential approval-gated workflows stop later steps on failure; no DAG |
-| E01 | P0 | Personal memory | IMPLEMENTED_UNVERIFIED | engine.py: Encrypted user-requested memory tested; provenance/scoped context incomplete |
-| E02 | P0 | Conversation memory | VERIFIED | sessions.py: authenticated encrypted per-session conversation, relevant recent context; actual Qwen recalled mango on second turn, separate session empty, restart persistence tested; no cross-session retrieval. |
-| E03 | P1 | Project memory | NOT_STARTED | —: No project-scoped memory |
-| E04 | P1 | Semantic retrieval | NOT_STARTED | —: Keyword memory search only; no embeddings/semantic retrieval |
-| E05 | P1 | Procedural memory | IMPLEMENTED_UNVERIFIED | capability_registry.py: versioned declarative built-in skill preview -> reviewed workflow actual browser test completed; no learned or imported executable procedure. |
-| E06 | P1 | Memory controls | IMPLEMENTED_UNVERIFIED | engine.py + web: Memory list/search/delete tested; editing/disable/export/exclusions incomplete |
-| E07 | P1 | Context reconciliation | NOT_STARTED | —: No context reconciliation model |
-| F01 | P0 | Connector registry | IMPLEMENTED_UNVERIFIED | capability_registry.py: actual authenticated read-only registry lists local tools and explicit unavailable external connectors; no credentials or external account health test. |
-| F02 | P0 | MCP client | NOT_STARTED | —: No MCP client; do not claim integration |
-| F03 | P0 | REST connector | NOT_STARTED | —: No general OAuth/API-key REST connector |
-| F04 | P1 | Gmail | BLOCKED | local_mail.py: Only local synthetic imported EML and unsent draft; no live authorized Gmail account |
-| F05 | P1 | Calendar | BLOCKED | Android calendar intent: Compiled draft/open actions; no actual remote calendar connector or physical proof |
-| F06 | P1 | Drive/Documents/Sheets | BLOCKED | artifacts.py: DOCX creation only; Google scopes not configured |
-| F07 | P1 | GitHub | BLOCKED | —: GitHub product connector not implemented; external engineering Git push is not proof |
-| F08 | P2 | Notion/Slack/Teams | BLOCKED | —: External workspace connectors absent |
-| F09 | P2 | WhatsApp messaging | IMPLEMENTED_UNVERIFIED | Android notification code: Supported opt-in RemoteInput not physical tested; official business API absent |
-| F10 | P2 | Calls | BLOCKED | Android call screening: Supported observation code built, no official telephony/VoIP or physical acceptance |
-| F11 | P2 | Other social platforms | NOT_STARTED | —: No social integrations or automated outreach |
-| F12 | P1 | Connector builder | NOT_STARTED | —: No reviewed connector builder |
-| G01 | P0 | Skills | IMPLEMENTED_UNVERIFIED | capability_registry.py: versioned reviewed skill templates and real exact approval workflow; external SKILL.md installation/execution not implemented. |
-| G02 | P1 | Skill library | IMPLEMENTED_UNVERIFIED | web skills panel: discover and instantiate fixed templates with exact input; import/install/disable/edit not implemented. |
-| G03 | P1 | Workflows | IMPLEMENTED_UNVERIFIED | engine.py: Ordered safe workflow with exact approval, actual 5 live tests; conditional DAG/reuse incomplete |
-| G04 | P1 | Model providers | VERIFIED | llama.py; ollama.py; app.py: Real local llama.cpp Windows inference; optional local Ollama adapter tested fixtures, cloud intentionally disabled |
-| G05 | P1 | Model routing | IMPLEMENTED_UNVERIFIED | app.py provider config: Configured local provider choice; no capability/budget router |
-| G06 | P1 | Custom tool generation | NOT_STARTED | —: No generated code quarantine |
-| G07 | P2 | CLI and remote client | NOT_STARTED | —: No user CLI client beyond developer launchers |
-| G08 | P2 | Workspace import/export | NOT_STARTED | —: No full safe history export/import |
-| H01 | P0 | Reports and artifacts | IMPLEMENTED_UNVERIFIED | artifacts.py; workspace_files.py: Actual DOCX/EML and local CSV/MD creation; no rich report export |
-| H02 | P1 | Office artifacts | IMPLEMENTED_UNVERIFIED | artifacts.py: DOCX real readback; PDF/XLSX/PPTX not supported |
-| H03 | P1 | Interactive pages | IMPLEMENTED_UNVERIFIED | web app: Actual task/goal/file dashboard; no user-generated dynamic pages |
-| H04 | P1 | Rich document editing | NOT_STARTED | —: No rich document editor/versioning |
-| H05 | P2 | Image creation | NOT_STARTED | —: No model image generator |
-| H06 | P2 | Small app generation | NOT_STARTED | —: No product app generation sandbox |
-| H07 | P1 | File preview/diff | IMPLEMENTED_UNVERIFIED | workspace_files.py; web: Exact approved text readback; no revisions/diff/restore |
-| I01 | P0 | Approval system | IMPLEMENTED_UNVERIFIED | engine.py: Exact approval gate and STOP verified; generalized expiry/hash binding not complete |
-| I02 | P0 | Secret storage | IMPLEMENTED_UNVERIFIED | engine.py; llama.py: Local key/DB encrypted sensitive rows, no secrets in public source; distinct Windows CurrentUser DPAPI vault actual encryption/tamper/revoke verified; other OS vaults fail closed; authenticated private connector not live |
-| I03 | P0 | Isolation | IMPLEMENTED_UNVERIFIED | workspace_files.py; research.py: Bounded local workspace, symlink and SSRF tests; no true worker isolation/multi-user VM |
-| I04 | P0 | Audit log | IMPLEMENTED_UNVERIFIED | engine.py; web: Real task events and receipts; no full tamper-evident audit export |
-| I05 | P0 | Global stop | VERIFIED | engine.py; research.py: Actual STOP regression prevents subsequent distinct requests; cannot recall already dispatched action |
-| I06 | P0 | Prompt-injection defenses | IMPLEMENTED_UNVERIFIED | research.py; local_mail.py; engine.py: Untrusted source data not executed; broader adversarial connector coverage pending |
-| I07 | P1 | Permissions UI | IMPLEMENTED_UNVERIFIED | web and registry: Scoped per-action review; owner vault grants and local device status-only offer/revoke UI verified; no remote pairing UI or broad connector permissions |
-| I08 | P1 | Budget limits | IMPLEMENTED_UNVERIFIED | engine.py; research.py: Bounded sizes and goal repetitions/timeouts; no comprehensive per-job budget |
-| I09 | P1 | Data management | IMPLEMENTED_UNVERIFIED | engine.py; backup manual: Memory deletion, additive migration and prior DB backup; no complete export/retention/isolation |
-| I10 | P1 | Auth/security monitoring | IMPLEMENTED_UNVERIFIED | app.py: Local bearer token and origin guard tested, no multi-device session/auth alerts |
+| A01 | P0 | Text chat: Streaming responses, history, edit/resubmit, attachments, cancel | IMPLEMENTED_UNVERIFIED | Actual Qwen streaming/cancel and service restart persisted final history, no extra deltas after cancellation; edit/resubmit/attachments pending. |
+| A02 | P0 | Personal profile: Name, language, timezone, working hours, preferences | IMPLEMENTED_UNVERIFIED | sessions.py and profile UI: actual encrypted name, language, timezone persisted across restart; working hours/preferences beyond profile incomplete. |
+| A03 | P0 | Multi-session inbox: Separate conversations, rename, search, archive, pin, status, labels | IMPLEMENTED_UNVERIFIED | sessions.py and web Inbox: real browser create/rename/archive/search/delete and separate messages passed; pin/labels/tab status incomplete. |
+| A04 | P1 | Multiple agents: Personal assistant plus specialist workers with distinct responsibilities | IMPLEMENTED_UNVERIFIED | Two real bounded specialist workers with distinct typed capabilities and durable state; no open-ended model-led specialist delegation or external tools. |
+| A05 | P1 | Voice input/output: Speech recognition, spoken responses, interruptions, text fallback | IMPLEMENTED_UNVERIFIED | Android foreground-only offline supported STT/TTS source, cancellation and text fallback; current candidate compile and physical voice acceptance blocked. |
+| A06 | P2 | Live voice conversation: Low-latency turn taking, microphone consent, visible mute | NOT_STARTED | —: No duplex live voice service |
+| A07 | P1 | File understanding: Text/PDF/DOCX/CSV/images where supported, citations and extraction | IMPLEMENTED_UNVERIFIED | workspace_files.py; local_mail.py: Scoped plain-text registered files and EML preview tested; PDF/DOCX/CSV/images retrieval incomplete |
+| A08 | P1 | User-created spaces: Project pages, attached files, goal board, scoped context | IMPLEMENTED_UNVERIFIED | engine.py; web tasks/files: Goals/files available, no independent project pages or scoped spaces |
+| A09 | P1 | Cross-device continuity: Web/mobile/desktop sync with explicit device authorization | NOT_STARTED | —: No secure paired cross-device synchronization |
+| A10 | P2 | Custom personality/avatar: Original visual identity, adjustable behavior and voice | NOT_STARTED | —: Original app visual identity only; configurable behavior/avatar/voice incomplete |
+| B01 | P0 | Web research: Search or configured search source, retrieve pages, cite sources | IMPLEMENTED_UNVERIFIED | research.py: Actual Windows IANA fetch and source evidence; no search provider/discovery and not all websites fetch |
+| B02 | P0 | Browser navigation: Open pages, navigate, inspect rendered elements | IMPLEMENTED_UNVERIFIED | Actual owned Chromium page and DOM inspection; exact IANA public HTTPS inert text reader live; no arbitrary external interactive navigation. |
+| B03 | P0 | Browser actions: Click, type, scroll, select and submit permitted forms | IMPLEMENTED_UNVERIFIED | Actual fixture fill/click/approved form receipt; exact scope, no real external interactive or submit. |
+| B04 | P1 | Live browser preview: Visible progress, screenshots or interactive stream | IMPLEMENTED_UNVERIFIED | Actual Chromium screenshots and DOM state in controlled fixture; dashboard preview and tests; not arbitrary website or live video stream. |
+| B05 | P1 | Browser takeover: User gains exclusive control, then explicitly returns it | IMPLEMENTED_UNVERIFIED | Actual exclusive owner lease, denied automation during takeover, explicit return, expiry and STOP on fixture; no arbitrary native browser takeover. |
+| B06 | P1 | Authenticated browsing: Isolated persistent sessions; user handles login and MFA securely | NOT_STARTED | —: No authenticated browser profile or MFA workflow |
+| B07 | P1 | Downloads/uploads: Explicit file scope, safe destinations, file scanning and receipt | IMPLEMENTED_UNVERIFIED | artifacts.py; app.py: Authenticated generated DOCX/EML downloads verified, no general browser uploads |
+| B08 | P1 | Multiple browser tabs: Manage, identify, switch, close tabs safely | NOT_STARTED | —: No tab session management |
+| B09 | P1 | Research monitoring: Track specified changes, compare with previous run, cite evidence | IMPLEMENTED_UNVERIFIED | engine.py goal scheduler: Scheduled local jobs verified; recurring external research denied by design |
+| B10 | P2 | Transaction assistance: Prepare bookings/orders/refunds; commit only with applicable approval | NOT_STARTED | —: No transactions or purchases |
+| C01 | P0 | File tools: Read, write, search and organize files within authorized directories | IMPLEMENTED_UNVERIFIED | Registered app-owned workspace create/list/read and offline export tested; safe revision/edit/search/organize still incomplete. |
+| C02 | P0 | Command execution: Run scoped commands in isolated worker; capture output and exit code | NOT_STARTED | —: No arbitrary shell; secure isolated command worker needed |
+| C03 | P1 | Desktop computer use: Screenshots, accessibility tree, keyboard, pointer, app launch | IMPLEMENTED_UNVERIFIED | Actual Windows owned native editor exact approved insertion/receipt; previous allowlisted app launch; no arbitrary desktop screenshots, pointer, other app typing or accessibility tree. |
+| C04 | P1 | Local device pairing: User approves pairing, scope, expiry, revocation | IMPLEMENTED_UNVERIFIED | Real loopback-only Ed25519 exact scoped read grants, nonce one-use, expiry/revocation and STOP; no physical remote phone connection. |
+| C05 | P1 | Live desktop control: Show actual screen while working; stop and manual takeover | IMPLEMENTED_UNVERIFIED | Owned local Windows editor manual takeover revokes agent permission, actual owner-specific window insert and STOP; human native takeover click and general desktop preview unverified. |
+| C06 | P1 | Code development: Inspect repositories, edit files, run builds/tests, show diffs | NOT_STARTED | —: The external coding assistant performs engineering, not product's agent |
+| C07 | P1 | Git operations: Branch, commit, prepare PR; push only to authorized repository | NOT_STARTED | —: Source repo pushed by owner-approved Windows Git, not an in-product Git tool |
+| C08 | P2 | Remote computer: Optional always-on Linux worker with isolated workspace | NOT_STARTED | —: No remote isolated worker |
+| C09 | P2 | Android companion actions: Use OS-approved intents and supported accessibility features with consent | IMPLEMENTED_UNVERIFIED | android app: Compiled intents and tests; actual device not available |
+| C10 | P2 | Document/meeting audio: Capture only with participant consent; summarize and produce notes | NOT_STARTED | —: No meeting capture or participant consent flow |
+| D01 | P0 | Task planning: Convert request into milestones, ordered steps and dependencies | IMPLEMENTED_UNVERIFIED | engine.py; app.py: Real Qwen note plan and explicit ordered steps; no general dependency graph/planning benchmark |
+| D02 | P0 | Durable jobs: Persist tasks, steps, output, progress and recovery checkpoints | VERIFIED | Local durable engine and worker queue with encrypted persisted typed jobs/results, exact occurrence and restart recovery tested. |
+| D03 | P0 | Scheduler: One-time and repeating jobs, timezone-aware scheduling | VERIFIED | Actual local one-time + recurring scheduled job; restart before due, single completion, cancel next and wait beyond due; UTC and bounded interval support, full automatic local TZ conversion incomplete. |
+| D04 | P0 | Pause/resume/cancel: Real execution controls, not decorative UI | IMPLEMENTED_UNVERIFIED | Real chat cancellation, worker cancel/lease invalidation, fixture and native editor STOP; STOP/resume serialization and fail-closed cleanup. Arbitrary tool sequencing pause not implemented. |
+| D05 | P1 | Goal tracking: Targets, measurable indicators, milestones, next actions | IMPLEMENTED_UNVERIFIED | engine.py; web: Real local goals and run history, no metrics/target/deadline model |
+| D06 | P1 | Event triggers: Authorized webhooks, incoming data, changes, reminders | NOT_STARTED | —: No authorized connectors/webhooks |
+| D07 | P1 | Proactive suggestions: Notice relevant changes; propose useful follow-up without noise | NOT_STARTED | —: No personalized autonomous relevance suggestions |
+| D08 | P1 | Parallel agents: Independent task workers, bounded concurrency and context | IMPLEMENTED_UNVERIFIED | 2 worker thread concurrency verified for two distinct pure typed roles; not LLM-driven distributed agents. |
+| D09 | P1 | Retry/recovery: Backoff, checkpoints, idempotency and failed-run inspection | IMPLEMENTED_UNVERIFIED | Durable occurrence idempotency, expired pure local lease claim, stale result rejected, actual restart; no general side-effect retry or DAG. |
+| D10 | P1 | Activity timeline: Timestamped actions, user decisions, source links and outputs | VERIFIED | engine.py; web: Actual local events rendered via poll and real task status; bounded current tools |
+| D11 | P1 | Notifications: In-app; optional email/push when configured | IMPLEMENTED_UNVERIFIED | engine.py; Android WorkManager: Local reminder events tested; OS push/physical delivery pending |
+| D12 | P1 | Task dependencies: Block steps on prerequisite completion or missing approvals | IMPLEMENTED_UNVERIFIED | engine.py: Sequential approval-gated workflows stop later steps on failure; no DAG |
+| E01 | P0 | Personal memory: Approved durable facts and preferences with provenance | IMPLEMENTED_UNVERIFIED | Actual encrypted explicit memory, source task provenance, revision migration/edit and per-entry disable; cross-project/context reconciliation incomplete. |
+| E02 | P0 | Conversation memory: Retrieve relevant context and past instructions, not all chats blindly | VERIFIED | sessions.py: authenticated encrypted per-session conversation, relevant recent context; actual Qwen recalled mango on second turn, separate session empty, restart persistence tested; no cross-session retrieval. |
+| E03 | P1 | Project memory: Isolated project decisions, documents, milestones, issues | NOT_STARTED | —: No project-scoped memory |
+| E04 | P1 | Semantic retrieval: Index authorized content; return relevant passages and sources | NOT_STARTED | —: Keyword memory search only; no embeddings/semantic retrieval |
+| E05 | P1 | Procedural memory: Reusable workflows and skills, versioned and reviewed | IMPLEMENTED_UNVERIFIED | Built-in and reviewed immutable versioned declarative custom skill import, preview with existing workflow approval; executable/learned skills not supported. |
+| E06 | P1 | Memory controls: Inspect, edit, delete, exclude sensitive items, disable memory | IMPLEMENTED_UNVERIFIED | Actual independent memory provenance UI and edit/revision/delete/disable/re-enable; disabled excluded from active retrieval, historical task retention disclosed; full global memory disable/export not complete. |
+| E07 | P1 | Context reconciliation: Detect contradictions, favor recent explicit corrections | NOT_STARTED | —: No context reconciliation model |
+| F01 | P0 | Connector registry: Discover configured tools, schemas, health, credentials and scopes | IMPLEMENTED_UNVERIFIED | Actual authenticated registry, scoped public GitHub, DPAPI grant metadata and fixed MCP discovery; external connector health and general scopes incomplete. |
+| F02 | P0 | MCP client: Connect authorized MCP servers; validate tool inputs/outputs | IMPLEMENTED_UNVERIFIED | Actual MCP 2025-11-25 stdio initialize/list/call of fixed bundled synthetic tools, schema validation, exact approval, bounded output and STOP; no arbitrary external MCP server. |
+| F03 | P0 | REST connector: OAuth/API-key authentication and structured HTTP operations | IMPLEMENTED_UNVERIFIED | Actual public GitHub REST metadata and narrow exact scoped authenticated adapter backed by DPAPI; authenticated external account blocked; no general REST/OAuth. |
+| F04 | P1 | Gmail: Read/search, draft, thread follow-up; controlled sending | BLOCKED | local_mail.py: Only local synthetic imported EML and unsent draft; no live authorized Gmail account |
+| F05 | P1 | Calendar: Read, free/busy, propose and authorize event changes | BLOCKED | Android calendar intent: Compiled draft/open actions; no actual remote calendar connector or physical proof |
+| F06 | P1 | Drive/Documents/Sheets: Search, read, create and edit approved documents/spreadsheets | BLOCKED | artifacts.py: DOCX creation only; Google scopes not configured |
+| F07 | P1 | GitHub: Repo/issue/PR inspection and approved modifications | IMPLEMENTED_UNVERIFIED | Actual real public GitHub repo metadata on user's repo, fixed GET no credentials, replay denied; exact credential-backed adapter tested synthetic only; no issue/PR/write scope. |
+| F08 | P2 | Notion/Slack/Teams: Workspace search, authorized edits and messaging | BLOCKED | —: External workspace connectors absent |
+| F09 | P2 | WhatsApp messaging: Official supported business messaging integration only; consent/templates as required | BLOCKED | Android notification opt-in source is not physical verified or official business messaging; official account API eligibility/zero-cost not configured. |
+| F10 | P2 | Calls: Optional official telephony/approved calling integration, consent and usage cost controls | BLOCKED | Android call screening: Supported observation code built, no official telephony/VoIP or physical acceptance |
+| F11 | P2 | Other social platforms: Official APIs or permitted browser workflow; no automated spam | NOT_STARTED | —: No social integrations or automated outreach |
+| F12 | P1 | Connector builder: Generate manifest, tool schema, auth config and tests; review before enablement | NOT_STARTED | —: No reviewed connector builder |
+| G01 | P0 | Skills: Versioned SKILL.md instructions and tool requirements | IMPLEMENTED_UNVERIFIED | Versioned approved declarative custom skill validation/import/preview, real workflow approval from built-ins; no executable arbitrary SKILL.md. |
+| G02 | P1 | Skill library: Create, import, update, disable and test skills | IMPLEMENTED_UNVERIFIED | Reviewed custom immutable versions import/list/preview and UI; no remote executable skills, edit-in-place or disable lifecycle. |
+| G03 | P1 | Workflows: Structured sequence with conditions, inputs, outputs and approval gates | IMPLEMENTED_UNVERIFIED | engine.py: Ordered safe workflow with exact approval, actual 5 live tests; conditional DAG/reuse incomplete |
+| G04 | P1 | Model providers: Local model endpoint plus optional authorized cloud provider | VERIFIED | Actual local CPU Qwen llama.cpp streaming/plan; optional Ollama protocol fixture tested, no paid provider required. |
+| G05 | P1 | Model routing: Choose by capability, context, speed, budget and data sensitivity | IMPLEMENTED_UNVERIFIED | app.py provider config: Configured local provider choice; no capability/budget router |
+| G06 | P1 | Custom tool generation: Generate code in quarantine, inspect/test, then approve registration | NOT_STARTED | —: No generated code quarantine |
+| G07 | P2 | CLI and remote client: Run and inspect tasks from terminal with scoped authentication | IMPLEMENTED_UNVERIFIED | Owner local vault and offline maintenance CLI; no general remote or task terminal client. |
+| G08 | P2 | Workspace import/export: Portable data, configuration, skills, history without leaking secrets | IMPLEMENTED_UNVERIFIED | Actual registered digest-verified text export excluding secrets/raw DB/vault/mail/unregistered files; no general restore, full history or backup. |
+| H01 | P0 | Reports and artifacts: Create Markdown, CSV and downloadable files | IMPLEMENTED_UNVERIFIED | artifacts.py; workspace_files.py: Actual DOCX/EML and local CSV/MD creation; no rich report export |
+| H02 | P1 | Office artifacts: Generate PDF, DOCX, XLSX, PPTX with validation | IMPLEMENTED_UNVERIFIED | artifacts.py: DOCX real readback; PDF/XLSX/PPTX not supported |
+| H03 | P1 | Interactive pages: Tables, trackers, dashboards and forms using safe UI primitives | IMPLEMENTED_UNVERIFIED | web app: Actual task/goal/file dashboard; no user-generated dynamic pages |
+| H04 | P1 | Rich document editing: Headings, tasks, checklists, attachments, comments/history | NOT_STARTED | —: No rich document editor/versioning |
+| H05 | P2 | Image creation: Optional licensed local or configured image model | NOT_STARTED | —: No model image generator |
+| H06 | P2 | Small app generation: Scaffold and test app; preview inside sandbox before deployment | NOT_STARTED | —: No product app generation sandbox |
+| H07 | P1 | File preview/diff: Preview safe formats; compare previous revision and restore if authorized | IMPLEMENTED_UNVERIFIED | workspace_files.py; web: Exact approved text readback; no revisions/diff/restore |
+| I01 | P0 | Approval system: Proposed high-impact action shows target, scope, payload summary and expiry | IMPLEMENTED_UNVERIFIED | Independent exact owner scopes and one-use approval for browser, editor, connector, MCP, reviewed skill and reset. Some legacy task approvals lack universal expiry/hash. |
+| I02 | P0 | Secret storage: No credentials in model context, logs, Git or generated files | IMPLEMENTED_UNVERIFIED | Actual distinct Windows DPAPI vault, ciphertext tamper/reopen/revoke, metadata redacted, hidden local credential provision; non-Windows credential storage fail-closed, no authenticated external account. |
+| I03 | P0 | Isolation: Separate execution environments and files; least privilege by default | IMPLEMENTED_UNVERIFIED | Local loopback, pinned public HTTPS, controlled Chromium route + deny proxy, fixed scoped MCP process, restricted file workspace; not true multi-tenant OS VM sandbox. |
+| I04 | P0 | Audit log: Record real operations, policy decisions, receipts and errors | IMPLEMENTED_UNVERIFIED | engine.py; web: Real task events and receipts; no full tamper-evident audit export |
+| I05 | P0 | Global stop: Revoke leases and stop new tool calls; report any in-flight action | VERIFIED | Actual local STOP/cancel in model, specialist, browser, owned editor, device/MCP approval epochs and connector invalidation; cleanup failure refuses resume; cannot recall dispatched effects. |
+| I06 | P0 | Prompt-injection defenses: External text is untrusted data, never higher-priority instructions | IMPLEMENTED_UNVERIFIED | research.py; local_mail.py; engine.py: Untrusted source data not executed; broader adversarial connector coverage pending |
+| I07 | P1 | Permissions UI: View and revoke connector/device/skill access and standing rules | IMPLEMENTED_UNVERIFIED | Owner vault/device/skill and browser/desktop specialist UI controls; exact permissions and revoke; no broad standing authorization backend. |
+| I08 | P1 | Budget limits: Set model tokens, task time, storage and monetary ceilings | IMPLEMENTED_UNVERIFIED | Real resource counters and configured model/output/time, queue roles/size/concurrency limits; no comprehensive enforced OS quota or monetary budget. |
+| I09 | P1 | Data management: Export, delete, backup, retention and workspace isolation | IMPLEMENTED_UNVERIFIED | Registered private workspace text export and disposable reset tested, local credential invalidation, safe runtime lock, interrupted journal recovery; ordinary user reset/backup restore deliberately blocked. |
+| I10 | P1 | Auth/security monitoring: Session management, device list, audit alerts, rate limiting | IMPLEMENTED_UNVERIFIED | app.py: Local bearer token and origin guard tested, no multi-device session/auth alerts |
+| R01 | P0 | Verified reset and recovery: Confirmed exact workspace reset, cancel schedules, revoke credentials/leases, recover safely after interruption | IMPLEMENTED_UNVERIFIED | Actual disposable reset and crash recovery; recorded active work refused, schedules and grants purged, old token denied and fresh STOP. Live user reset blocked. |
+| R02 | P0 | Actual resource inventory: Report real visible CPU/RAM/disk/workspace usage and limits, not vendor quotas | VERIFIED | Actual owner-auth resource API real CPU/RAM/volume and bounded app-owned workspace metadata, no path/secret or fake vendor quota. UI sample tested. |
 
-## Exact live acceptance spec (not the previous narrower five tests)
+## Coverage counts
 
-- LIVE-01: actual local model preview and real local DOCX verified independently in v0.3.1; required full streaming report chain not verified — PARTIAL.
-- LIVE-02: actual Chromium rendered owned loopback form, filled exact data, denied invalid approval, accepted one-time exact approval, matched real server receipt; STOP, cross-instance and missing fixture auth rejection tested — PASS for this specified synthetic website, not general external browsing.
-- LIVE-03: Windows local app dispatch and file tests verified, pairing/takeover/revoke missing — BLOCKED.
-- LIVE-04: actual local process scheduled a short reminder, client closed, worker stopped before due, restarted after due, completed once and duplicate idempotency returned same ID; reminder event recorded — PASS for local restart scenario, not remote/long-running worker.
-- LIVE-05: imported EML, document and draft verified; no real sandbox external account authorization/remote receipt — BLOCKED.
+- VERIFIED: 7
+- IMPLEMENTED_UNVERIFIED: 53
+- BLOCKED: 6
+- NOT_STARTED: 22
+- Total: 88
 
-Hosted baseline fixes verified: main [52764376894](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52764376894) 4/4 success and dev [52764383505](https://github.com/shandilyaa349-cmd/personal-agent-/actions/runs/52764383505) 5/5 success. Local v0.5 candidate not yet hosted-tested. Android build/device blocked. See secure acceptance report.
-
-## v0.4 actual evidence
-
-- Local Qwen multi-session chat: first response OK, second response mango, 3.91s second turn; four messages in intended session, other session empty, zero tasks. Real persistent HTTP model test.
-- Browser lab: seven tests with real Chromium; strict isolated synthetic site only.
-- Previous provider references do not imply proprietary parity; no external account setup or general browser automation.
+See LIVE_TEST_REPORT.md for the five current live-test gates and RELEASE_REPORT.md for exact local/hosted status. No 100% completion claim.

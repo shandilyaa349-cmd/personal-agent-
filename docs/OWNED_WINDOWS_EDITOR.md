@@ -63,3 +63,5 @@ Actual Android device acceptance still blocked: local adb devices -l had no devi
 This gives LIVE-03 evidence for **only the app-owned local Windows editor**. General
 desktop/browser takeover, remote device pairing transport, arbitrary apps, screenshots,
 keyboard/mouse injection, phone control and terminal are **not enabled or verified**.
+
+Integrated v0.6 repeated physical Windows acceptance: process 10532, Windows session 1, receipt 79b53fd31862467e97b9f9f4ba37824a, one exact native readback, same sample SHA-256, STOP and replay denied. Native human takeover and arbitrary desktop screenshots/control remain unverified.
