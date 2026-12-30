@@ -48,6 +48,34 @@ class ComputerFixturePolicy(unittest.TestCase):
 @unittest.skipUnless(sys.platform=="win32" and os.getenv("PERSONAL_AGENT_NATIVE_COMPUTER_LIVE")=="1",
                      "Opt-in interactive Windows native fixture test")
 class ActualNativeComputer(unittest.TestCase):
+    def test_owned_window_external_close_status_restart_and_replay(self):
+        # Send WM_CLOSE to the exact HWND proved by this test's owned fixture;
+        # no desktop enumeration or unrelated window access.
+        import ctypes
+        from ctypes import wintypes as W
+        with TemporaryDirectory() as folder:
+            app=create_app(Path(folder));base="/api/computer-fixture"
+            with TestClient(app) as c:
+                self.assertEqual(c.get(base+"/status").status_code,401)
+                c.headers["Authorization"]="Bearer "+app.state.engine.token
+                self.assertEqual(c.get(base+"/status").json()["state"],"none")
+                started=c.post(base+"/start",json={});self.assertEqual(started.status_code,200,started.text[:200]);obs=started.json();ident=obs["session_id"];path=base+"/"+ident
+                status=c.get(base+"/status").json();self.assertEqual(status["state"],"active");self.assertNotIn("text",status)
+                plan=c.post(path+"/plan",json={"observation_nonce":obs["observation_nonce"],"action":"click","target":"checkbox"}).json()
+                self.assertEqual(obs["proof"]["process_id"],os.getpid())
+                u=ctypes.WinDLL("user32",use_last_error=True);u.IsWindow.argtypes=[W.HWND];u.IsWindow.restype=W.BOOL
+                u.PostMessageW.argtypes=[W.HWND,W.UINT,W.WPARAM,W.LPARAM];u.PostMessageW.restype=W.BOOL
+                hwnd=int(obs["proof"]["window_handle"],16);self.assertTrue(u.IsWindow(hwnd));self.assertTrue(u.PostMessageW(hwnd,0x0010,0,0))
+                deadline=time.monotonic()+8
+                while time.monotonic()<deadline:
+                    status=c.get(base+"/status").json()
+                    if status["closed"]:break
+                    time.sleep(.1)
+                self.assertTrue(status["closed"],status);self.assertFalse(u.IsWindow(hwnd));self.assertEqual(c.post(path+"/execute",json={"approval_token":plan["approval_token"]}).status_code,423)
+                self.assertTrue(c.delete(path).json()["closed"])
+                restarted=c.post(base+"/start",json={});self.assertEqual(restarted.status_code,200,restarted.text[:200]);self.assertNotEqual(restarted.json()["session_id"],ident)
+                self.assertEqual(c.delete(path).status_code,404);self.assertEqual(c.post("/api/stop").status_code,200);self.assertTrue(c.get(base+"/status").json()["closed"])
+
     def test_one_prompt_owned_workflow(self):
         with TemporaryDirectory() as folder:
             app=create_app(Path(folder))

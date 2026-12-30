@@ -42,6 +42,29 @@ export function BrowserLivePanel({token,request,stopped}:Props){
  const accept=(v:BrowserSnapshot,version:number)=>{if(!alive.current||version!==generation.current){void request("/api/browser-lab/session/"+encodeURIComponent(v.session_id),token,{method:"DELETE"}).catch(()=>{});return false}setSession(v);current.current=v.session_id;if(v.lease_token)setLease(v.lease_token);if(!v.owner_leased)setLease("");setApproval(v.approval??null);if(v.verified_download)setDownload(v.verified_download);return true};
  const start=()=>perform(async version=>{if(stopped)return;setDownload(null);accept(await request<BrowserSnapshot>("/api/browser-lab/session/start",token,post({})),version)});
  const endpoint=()=>"/api/browser-lab/session/"+encodeURIComponent(current.current);
+ const [lifecycle,setLifecycle]=useState("unknown");
+ useEffect(()=>{
+   if(busy)return;
+   let cancelled=false, polling=false;
+   const check=async()=>{if(polling)return;polling=true;const version=generation.current;try{
+     const status=await request<{session_id:string|null;state:string;closed:boolean;closing:boolean;expires_seconds:number}>("/api/browser-lab/session/status",token);
+     if(cancelled||version!==generation.current)return;
+     setLifecycle(status.state);
+     if(status.session_id&&status.state!=="closed"&&status.state!=="none"&&!current.current){
+       current.current=status.session_id;setNotice("An owned session is still recorded. Close it before starting again.");
+     }
+     if(status.session_id===current.current&&status.closed&&current.current){
+       ++generation.current;current.current="";setSession(null);setLease("");setApproval(null);setDownload(null);setNotice("Controlled fixture closed.");
+     }else if(status.session_id===current.current&&["closing","cleanup_unconfirmed"].includes(status.state)){
+       setSession(null);setLease("");setApproval(null);setDownload(null);
+       if(status.state==="cleanup_unconfirmed")setNotice("Actions revoked; shutdown could not be verified. Restart local service before reopening.");
+     }else if(status.state==="none"&&current.current){
+       ++generation.current;current.current="";setSession(null);setLease("");setApproval(null);setDownload(null);setNotice("Previous session receipt unavailable after service restart; no active session recorded.");
+     }
+   }catch{if(!cancelled&&version===generation.current)setLifecycle("unknown")}finally{polling=false}};
+   void check();const timer=window.setInterval(()=>void check(),1500);return()=>{cancelled=true;window.clearInterval(timer)};
+ },[busy,token,request]);
+
  const action=(a:string,tabId?:string,approvalToken?:string)=>perform(async version=>{if(stopped||!current.current)return;
    if(!a.startsWith("preview_")&&a!=="inspect")setApproval(null);
    if(a==="approve_download")setDownload(null);
@@ -58,7 +81,7 @@ export function BrowserLivePanel({token,request,stopped}:Props){
    const id=current.current, path=endpoint();
    // The backend immediately revokes every action. Do not report closed
    // until the owned native browser worker has actually terminated.
-   let result=await request<{closed:boolean;closing:boolean;session_id:string}>(path,token,{method:"DELETE"});
+   let result=await request<{closed:boolean;closing:boolean;session_id:string;state:string}>(path,token,{method:"DELETE"});
    if(result.session_id!==id)throw new Error("Unexpected browser close receipt.");
    if(version!==generation.current)return;
    setSession(null);setLease("");setApproval(null);setDownload(null);
@@ -67,12 +90,12 @@ export function BrowserLivePanel({token,request,stopped}:Props){
      setNotice("Browser actions revoked; waiting for owned browser shutdown.");
      await new Promise(resolve=>setTimeout(resolve,250));
      if(!alive.current||version!==generation.current)return;
-     result=await request<{closed:boolean;closing:boolean;session_id:string}>(path,token,{method:"DELETE"});
+     result=await request<{closed:boolean;closing:boolean;session_id:string;state:string}>(path,token,{method:"DELETE"});
      if(result.session_id!==id)throw new Error("Unexpected browser close receipt.");
    }
    if(!alive.current||version!==generation.current)return;
-   if(result.closed){current.current="";setNotice("Controlled fixture closed.")}
-   else setNotice("Browser actions revoked; shutdown pending. Retry close before reopening.");
+   setLifecycle(result.state);if(result.closed){current.current="";setNotice("Controlled fixture closed.")}
+   else setNotice(result.state==="cleanup_unconfirmed"?"Browser actions revoked; shutdown unconfirmed. Restart local service.":"Browser actions revoked; shutdown pending. Retry close before reopening.");
  });
  const save=async()=>{
    if(!download||stopped)return;setError("");
@@ -86,7 +109,7 @@ export function BrowserLivePanel({token,request,stopped}:Props){
  };
  const png=session?.screenshot_png_base64;
  const atHome=session?.active_url==="https://fixture.personal-agent.invalid/";
- return <section className="panel"><div className="panel-title"><h2>Live controlled browser</h2><span className="tag">{lease?"Owner takeover":session?"Fixture active":current.current?"Shutdown pending":stopped?"Stopped":"Closed"}</span></div><p>Actual isolated Chromium rendering of up to three owned synthetic tabs. The deny-only proxy and exact route allowlist block outside navigation. Form and download previews require separate one-time approval; no real external form, website login, arbitrary URL, account or filesystem access.</p>
+ return <section className="panel"><div className="panel-title"><h2>Live controlled browser</h2><span className="tag">{lease?"Owner takeover":session?"Fixture active":current.current?(lifecycle==="cleanup_unconfirmed"?"Cleanup unconfirmed":"Shutdown pending"):stopped?"Stopped":lifecycle==="unknown"?"Status unavailable":"Closed"}</span></div><p>Actual isolated Chromium rendering of up to three owned synthetic tabs. The deny-only proxy and exact route allowlist block outside navigation. Form and download previews require separate one-time approval; no real external form, website login, arbitrary URL, account or filesystem access.</p>
  {error&&<div role="alert" className="notice error">{error}</div>}{notice&&<div role="status" className="notice">{notice}</div>}
  {!session&&(current.current?<button className="btn danger" disabled={busy} onClick={()=>void close()}>Retry close</button>:<button className="btn primary" disabled={busy||stopped} onClick={()=>void start()}>Open live fixture</button>)}
  {session&&<><div className="settings-actions" aria-label="Owned browser tabs">{(session.tabs??[]).map((tab,i)=><button className={tab.id===session.active_tab_id?"btn primary small":"btn secondary small"} key={tab.id} disabled={busy||stopped||tab.id===session.active_tab_id} onClick={()=>void action("switch_tab",tab.id)}>Tab {i+1}: {tab.title}</button>)}<button className="btn secondary small" disabled={busy||stopped||session.tabs.length>=3} onClick={()=>void action("new_tab")}>New owned tab</button><button className="btn secondary small" disabled={busy||stopped||session.tabs.length<=1} onClick={()=>void action("close_tab",session.active_tab_id)}>Close active tab</button></div>
