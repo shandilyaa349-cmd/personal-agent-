@@ -63,8 +63,23 @@ class GeneratedToolsTests(unittest.TestCase):
         self.post("/"+ident+"/disable",{"confirm":True}).raise_for_status()
         self.assertEqual(self.post(path,{"text":"Inspect","approval_id":key,"confirm":True}).status_code,403)
         self.assertIn("generated_tools",backup._TABLES)
-        # Actual encrypted backup validates newly registered table and excludes transient grants.
-        receipt=backup.create_backup(self.root,Path(self.temp.name)/"artifact.paos",passphrase="synthetic-backup-passphrase")
+        # Re-enable in source, then prove actual restored registry cannot execute
+        # until separately reviewed again and old owner token is not accepted.
+        preview=self.post("/"+ident+"/enable/preview",{}).json()
+        self.post("/"+ident+"/enable",{"approval_id":preview["approval_id"],"confirm":True}).raise_for_status()
+        pending=self.post(path+"/preview",{"text":"Inspect"}).json()["approval_id"]
+        file=Path(self.temp.name)/"artifact.paos";phrase="synthetic-backup-passphrase"
+        receipt=backup.create_backup(self.root,file,passphrase=phrase)
         self.assertTrue(receipt["verified"])
+        restored=Path(self.temp.name)/"restore"
+        restored_result=backup.restore_backup(file,receipt["sha256"],restored,passphrase=phrase)
+        self.assertTrue(restored_result["stopped"])
+        app=create_app(restored);client=TestClient(app);headers={"Authorization":"Bearer "+app.state.engine.token}
+        self.assertNotEqual(headers,self.h)
+        self.assertEqual(client.get(self.base,headers=self.h).status_code,401)
+        client.post("/api/resume",headers=headers).raise_for_status()
+        row=client.get(self.base,headers=headers).json()["tools"][0]
+        self.assertFalse(row["enabled"])
+        self.assertEqual(client.post(self.base+path,json={"text":"Inspect","approval_id":pending,"confirm":True},headers=headers).status_code,403)
 
 if __name__=="__main__":unittest.main()
