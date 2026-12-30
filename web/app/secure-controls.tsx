@@ -5,10 +5,11 @@ import type {RequestFn} from "./workbench";
 
 type Grant={grant_id:string;connector:string;scopes:string[];status:string};
 type VaultInfo={available:boolean;grants:Grant[];provisioning:string};
-type RepoPreview={repository:string;grant_id:string;destination:string;approval_token:string;expires_seconds:number};
+type RepoPreview={repository:string;grant_id:string;destination:string;approval_token:string;expires_seconds:number;operation_scope?:string};
 type RepoResult={repository:string;private:boolean;archived:boolean;default_branch:string;source:string;status:string;authorization:string};
 type Device={device_id:string;label:string;fingerprint:string;scopes:string[];revoked:boolean};
 type Offer={offer_id:string;fingerprint:string;expires_at:number;message:string;scopes:string[]};
+type WorkResult={repository:string;operation:string;source:string;items:{number:number;title:string;state:string;url:string;updated_at:string|null}[];note:string};
 type Props={token:string;request:RequestFn;stopped:boolean};
 const message=(e:unknown)=>e instanceof Error?e.message:"Local request failed";
 
@@ -16,6 +17,7 @@ export function SecureControls({token,request,stopped}:Props) {
  const [vault,setVault]=useState<VaultInfo|null>(null);
  const [devices,setDevices]=useState<Device[]>([]);
  const [grant,setGrant]=useState("");const [owner,setOwner]=useState("");const [repo,setRepo]=useState("");
+ const [operation,setOperation]=useState("metadata");const [work,setWork]=useState<WorkResult|null>(null);
  const [preview,setPreview]=useState<RepoPreview|null>(null);const [result,setResult]=useState<RepoResult|null>(null);
  const [label,setLabel]=useState("");const [publicKey,setPublicKey]=useState("");const [fingerprint,setFingerprint]=useState("");
  const [offer,setOffer]=useState<Offer|null>(null);const [pendingRevoke,setPendingRevoke]=useState<{id:string;kind:"grant"|"device"}|null>(null);
@@ -30,14 +32,16 @@ export function SecureControls({token,request,stopped}:Props) {
  const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError("");setNotice("");try{await fn()}catch(e){setError(message(e))}finally{setBusy(false)}};
  const createPreview=()=>action(async()=>{
    if(stopped||!grant)return;
-   setPreview(null);setResult(null);
-   setPreview(await request<RepoPreview>("/api/connectors/github/preview",token,{method:"POST",body:JSON.stringify({grant_id:grant,owner:owner.trim(),repo:repo.trim()})}));
+   setPreview(null);setResult(null);setWork(null);
+   setPreview(await request<RepoPreview>("/api/connectors/github/preview",token,{method:"POST",body:JSON.stringify({grant_id:grant,owner:owner.trim(),repo:repo.trim(),operation})}));
  });
  const read=()=>action(async()=>{
    if(stopped||!preview)return;
    const exact=preview;setPreview(null);
    const [o,r]=exact.repository.split("/");
-   setResult(await request<RepoResult>("/api/connectors/github/read",token,{method:"POST",body:JSON.stringify({grant_id:exact.grant_id,owner:o,repo:r,approval_token:exact.approval_token})}));
+   const payload={grant_id:exact.grant_id,owner:o,repo:r,operation:exact.operation_scope??"metadata",approval_token:exact.approval_token};
+   if(payload.operation==="metadata")setResult(await request<RepoResult>("/api/connectors/github/read",token,{method:"POST",body:JSON.stringify(payload)}));
+   else setWork(await request<WorkResult>("/api/connectors/github/read",token,{method:"POST",body:JSON.stringify(payload)}));
  });
  const createOffer=()=>action(async()=>{
    if(stopped||!label.trim()||!publicKey.trim())return;
@@ -62,12 +66,14 @@ export function SecureControls({token,request,stopped}:Props) {
  {vault?.grants.map(g=><article className="record" key={g.grant_id}><strong>{g.connector} · {g.scopes.join(", ")}</strong><p className="fine">Grant {g.grant_id.slice(-8)} · {g.status}</p><button className="btn subtle-danger small" disabled={busy} onClick={()=>setPendingRevoke({id:g.grant_id,kind:"grant"})}>Revoke grant</button></article>)}
  {!vault?.grants.length&&<p className="fine">No local credential grants provisioned.</p>}
  <form className="profile-form" onSubmit={e=>{e.preventDefault();void createPreview()}}>
- <label htmlFor="vault-grant">Exact GitHub read grant</label><select id="vault-grant" value={grant} onChange={e=>{setGrant(e.target.value);setPreview(null);setResult(null)}} disabled={busy||stopped}><option value="">Choose read scope</option><option value="public">Public repository metadata (no credential)</option>{(vault?.grants??[]).filter(g=>g.connector==="github"&&g.scopes.includes("github.read")).map(g=><option key={g.grant_id} value={g.grant_id}>GitHub · {g.grant_id.slice(-8)}</option>)}</select>
- <label htmlFor="vault-owner">Repository owner</label><input id="vault-owner" value={owner} maxLength={39} onChange={e=>{setOwner(e.target.value);setPreview(null);setResult(null)}} disabled={busy||stopped}/>
- <label htmlFor="vault-repo">Repository name</label><input id="vault-repo" value={repo} maxLength={100} onChange={e=>{setRepo(e.target.value);setPreview(null);setResult(null)}} disabled={busy||stopped}/>
- <button className="btn secondary" disabled={busy||stopped||!grant||!owner.trim()||!repo.trim()}>Preview exact metadata read</button></form>
- {preview&&<article className="record"><h3>Approve one read-only request</h3><p>{preview.destination}</p><p>Expires in {preview.expires_seconds} seconds. No issue, file, message or write permission.</p><button className="btn primary" disabled={busy||stopped} onClick={()=>void read()}>Approve GitHub metadata read</button></article>}
+ <label htmlFor="vault-grant">Exact GitHub read grant</label><select id="vault-grant" value={grant} onChange={e=>{setGrant(e.target.value);setOperation("metadata");setPreview(null);setResult(null);setWork(null)}} disabled={busy||stopped}><option value="">Choose read scope</option><option value="public">Public repository metadata (no credential)</option>{(vault?.grants??[]).filter(g=>g.connector==="github"&&g.scopes.includes("github.read")).map(g=><option key={g.grant_id} value={g.grant_id}>GitHub · {g.grant_id.slice(-8)}</option>)}</select>
+ {grant==="public"&&<><label htmlFor="vault-operation">Public repository read type</label><select id="vault-operation" value={operation} disabled={busy||stopped} onChange={e=>{setOperation(e.target.value);setPreview(null);setResult(null);setWork(null)}}><option value="metadata">Repository metadata</option><option value="issues">Recent public issues</option><option value="pulls">Recent public pull requests</option></select></>}
+ <label htmlFor="vault-owner">Repository owner</label><input id="vault-owner" value={owner} maxLength={39} onChange={e=>{setOwner(e.target.value);setPreview(null);setResult(null);setWork(null)}} disabled={busy||stopped}/>
+ <label htmlFor="vault-repo">Repository name</label><input id="vault-repo" value={repo} maxLength={100} onChange={e=>{setRepo(e.target.value);setPreview(null);setResult(null);setWork(null)}} disabled={busy||stopped}/>
+ <button className="btn secondary" disabled={busy||stopped||!grant||!owner.trim()||!repo.trim()}>{operation==="metadata"?"Preview exact metadata read":"Preview exact public work read"}</button></form>
+ {preview&&<article className="record"><h3>Approve one read-only request</h3><p>{preview.destination}</p><p>Expires in {preview.expires_seconds} seconds. Only this exact read, no file, message or write permission.</p><button className="btn primary" disabled={busy||stopped} onClick={()=>void read()}>{preview.operation_scope==="metadata"||!preview.operation_scope?"Approve GitHub metadata read":"Approve public GitHub work read"}</button></article>}
  {result&&<article className="record"><h3>{result.repository}</h3><p>Default branch: {result.default_branch} · {result.private?"Private":"Public"} · {result.archived?"Archived":"Active"}</p><p className="fine">Fetched read-only from {result.source}. {result.authorization==="public_no_credential"?"No credential was sent.":"Vault grant used."} Untrusted external metadata.</p></article>}
+ {work&&<article className="record"><h3>Public {work.operation==="issues"?"issues":"pull requests"}: {work.repository}</h3><p className="fine">{work.note}</p>{work.items.length===0?<p>No matching records in this bounded page.</p>:work.items.map(item=><article key={item.number} className="record"><strong>#{item.number} {item.title}</strong><p>{item.state} · {item.updated_at??"Date unavailable"}</p><p className="fine">{item.url}</p></article>)}<p className="fine">Read-only, untrusted external content. {work.source}</p></article>}
  </section><section className="panel"><div className="panel-title"><h2>Local device permissions</h2><span className="tag">Loopback only</span></div>
  <p>No phone connection or private tunnel is enabled. This is an owner-side status-only pairing foundation. Use a separately verified device public key; never paste a private key or share the owner access token.</p>
  {devices.map(d=><article className="record" key={d.device_id}><strong>{d.label}</strong><p className="fine">{d.scopes.join(", ")} · {d.revoked?"Revoked":"Enrolled locally"}</p>{!d.revoked&&<button className="btn subtle-danger small" disabled={busy} onClick={()=>setPendingRevoke({id:d.device_id,kind:"device"})}>Revoke device access</button>}</article>)}
