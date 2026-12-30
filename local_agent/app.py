@@ -6,6 +6,7 @@ import json
 import secrets
 import threading
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, Depends, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -61,6 +62,36 @@ class ProfileRequest(BaseModel):
     name: str = Field(max_length=80)
     language: str = Field(max_length=20)
     timezone: str = Field(max_length=120)
+
+class SessionChatRequest(TaskRequest):
+    attachment_id: str | None = Field(default=None,min_length=32,max_length=32)
+class InboxRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pinned: bool = Field(strict=True)
+    labels: list[str] = Field(max_length=5)
+    status: Literal["open","follow_up","done"]
+class BranchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message_id: str = Field(min_length=32,max_length=32)
+    title: str | None = Field(default=None,max_length=120)
+    text: str = Field(min_length=1,max_length=2000)
+    confirm: bool = Field(strict=True)
+class AttachmentPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1,max_length=160)
+class AttachmentCommit(AttachmentPreview):
+    approval_token: str = Field(min_length=1,max_length=100)
+    confirm: bool = Field(strict=True)
+class WorkingHours(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start: str = Field(min_length=5,max_length=5)
+    end: str = Field(min_length=5,max_length=5)
+    days: list[Literal["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]] = Field(min_length=1,max_length=7)
+class ProfilePreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reply_style: Literal["concise","balanced","detailed"]
+    tone: Literal["neutral","friendly","professional"]
+    working_hours: WorkingHours | None = None
 
 class SpecialistRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -163,8 +194,14 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     def profile(): return call(sessions.profile)
     @app.post("/api/profile",dependencies=[Depends(auth)])
     def set_profile(req:ProfileRequest): return call(sessions.set_profile,req.name,req.language,req.timezone)
+    @app.get("/api/profile/preferences",dependencies=[Depends(auth)])
+    def profile_preferences(): return call(sessions.preferences)
+    @app.post("/api/profile/preferences",dependencies=[Depends(auth)])
+    def set_profile_preferences(req:ProfilePreferences):
+        return call(sessions.set_preferences,req.reply_style,req.tone,req.working_hours.model_dump() if req.working_hours else None)
     @app.get("/api/sessions",dependencies=[Depends(auth)])
-    def session_list(q:str="",include_archived:bool=False): return call(sessions.list,q,include_archived)
+    def session_list(q:str="",include_archived:bool=False,label:str="",inbox_status:str="",pinned_only:bool=False):
+        return call(sessions.list,q,include_archived,label,inbox_status,pinned_only)
     @app.post("/api/sessions",dependencies=[Depends(auth)])
     def session_create(req:SessionTitle): return call(sessions.create,req.title)
     @app.get("/api/sessions/{sid}",dependencies=[Depends(auth)])
@@ -177,11 +214,25 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     def session_delete(sid:str,confirm:bool=False):
         if not confirm: raise HTTPException(409,"Explicit deletion confirmation required")
         return call(sessions.delete,sid)
+    @app.post("/api/sessions/{sid}/inbox",dependencies=[Depends(auth)])
+    def session_inbox(sid:str,req:InboxRequest): return call(sessions.update_inbox,sid,req.pinned,req.labels,req.status)
+    @app.post("/api/sessions/{sid}/branch",dependencies=[Depends(auth)])
+    def session_branch(sid:str,req:BranchRequest):
+        if not req.confirm:raise HTTPException(409,"Explicit branch confirmation required")
+        return call(sessions.branch,sid,req.message_id,req.text,req.title)
+    @app.get("/api/sessions/{sid}/attachment-options",dependencies=[Depends(auth)])
+    def attachment_options(sid:str):return call(sessions.attachment_options,sid)
+    @app.post("/api/sessions/{sid}/attachments/preview",dependencies=[Depends(auth)])
+    def attachment_preview(sid:str,req:AttachmentPreview):return call(sessions.preview_attachment,sid,req.path)
+    @app.post("/api/sessions/{sid}/attachments/attach",dependencies=[Depends(auth)])
+    def attachment_commit(sid:str,req:AttachmentCommit):
+        if not req.confirm:raise HTTPException(409,"Explicit attachment confirmation required")
+        return call(sessions.attach,sid,req.path,req.approval_token)
     @app.post("/api/sessions/{sid}/cancel",dependencies=[Depends(auth)])
     def session_cancel(sid:str): return call(sessions.cancel,sid)
     @app.post("/api/sessions/{sid}/stream",dependencies=[Depends(auth)])
-    async def session_stream(sid:str,req:TaskRequest,request:Request):
-        mid,prompt=await asyncio.to_thread(call,sessions.begin,sid,req.text)
+    async def session_stream(sid:str,req:SessionChatRequest,request:Request):
+        mid,prompt=await asyncio.to_thread(call,sessions.begin,sid,req.text,req.attachment_id)
         def event(name,value): return "event: "+name+"\ndata: "+json.dumps(value,ensure_ascii=True)+"\n\n"
         async def generate():
             stream=None;pending=None;finished=False;answer="";status="model_unavailable";deadline=time.monotonic()+45
@@ -226,8 +277,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
         return StreamingResponse(generate(),media_type="text/event-stream",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"},background=BackgroundTask(cleanup))
     @app.post("/api/sessions/{sid}/messages",dependencies=[Depends(auth)])
-    def session_message(sid:str,req:TaskRequest):
-        mid,prompt=call(sessions.begin,sid,req.text)
+    def session_message(sid:str,req:SessionChatRequest):
+        mid,prompt=call(sessions.begin,sid,req.text,req.attachment_id)
         answer=None;status="model_unavailable"
         try:
             choice=choose_model()

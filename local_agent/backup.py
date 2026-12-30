@@ -41,6 +41,7 @@ _ID = re.compile(r"[0-9a-f]{32}\Z")
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","schedules","workspace_files",
            "goals","goal_runs","chat_sessions","chat_messages","chat_profile","local_review_epoch",
+           "chat_session_meta","chat_attachments","chat_message_attachments",
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
            "projects","project_sessions","project_memories","project_templates","project_template_runs",
            "workspace_revisions","phone_devices","phone_offers","phone_challenges","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts"}
@@ -539,6 +540,8 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
                 if "project_memories" in tables: count+=c.execute("DELETE FROM project_memories").rowcount
             else:
                 count=c.execute("DELETE FROM chat_messages").rowcount if "chat_messages" in tables else 0
+                for table in ("chat_session_meta","chat_attachments","chat_message_attachments"):
+                    if table in tables:c.execute(f"DELETE FROM {table}")
                 if "chat_sessions" in tables: c.execute("DELETE FROM chat_sessions")
                 if "project_sessions" in tables: c.execute("DELETE FROM project_sessions")
                 if "project_memories" in tables:
