@@ -2,6 +2,9 @@ package com.aman.personalagent.notifications
 
 import android.app.KeyguardManager
 import android.app.Notification
+import android.app.NotificationManager
+import android.content.ComponentName
+import com.aman.personalagent.agent.PermissionGate
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Context
@@ -47,14 +50,25 @@ object NotificationBridge {
     @Volatile var onSafeMessage: ((PendingMessage) -> Unit)? = null
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    fun isEnabled(context: Context) = prefs(context).getBoolean("enabled", false)
-    @Synchronized fun setEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean("enabled", enabled).commit()
-        if (!enabled) {
+    private fun stopped(context: Context) = context.getSharedPreferences("agent_control",Context.MODE_PRIVATE).getBoolean("stopped",false)
+    fun systemGranted(context: Context): Boolean = runCatching {
+        context.getSystemService(NotificationManager::class.java)?.isNotificationListenerAccessGranted(
+            ComponentName(context,WhatsAppNotificationListener::class.java)) == true
+    }.getOrDefault(false)
+    fun isEnabled(context: Context) = PermissionGate.monitorAllowed(stopped(context),systemGranted(context),prefs(context).getBoolean("enabled",false))
+    @Synchronized fun setEnabled(context: Context, enabled: Boolean): Boolean {
+        val actual=PermissionGate.monitorAllowed(stopped(context),systemGranted(context),enabled)
+        val persisted=prefs(context).edit().putBoolean("enabled",actual).commit()
+        val accepted=actual && persisted
+        if (!accepted) {
+            if(!persisted) prefs(context).edit().putBoolean("enabled",false).apply()
             pendingKeys.clear()
             _messages.value = emptyList()
         }
+        return accepted
     }
+
+    fun reconcileSystemPermission(context: Context) { if (!systemGranted(context) || stopped(context)) setEnabled(context,false) }
 
     @Synchronized fun revokeAllConversations(context: Context) {
         val settings = prefs(context)

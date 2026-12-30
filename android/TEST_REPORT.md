@@ -40,3 +40,7 @@
 ## v0.7 candidate Android private phone link
 
 See PHONE_PAIRING_ACCEPTANCE.md. Source implemented; physical phone and local Gradle blocked (empty ADB list, Java absent). Hosted test/compile and actual phone acceptance still required. Debug candidate has a distinct application ID; the INTERNET permission is for pinned loopback TLS only in source, and supersedes the older v0.3/v0.4 no-INTERNET statements for this variant.
+
+## v0.8 Android explicit scoped sync and permission gate
+
+See PHONE_SYNC_ACCEPTANCE.md. Candidate source and seven additional JVM plus one Android instrumentation regressions added. Local Gradle blocked (Java absent) and ADB returned no connected devices; existing AVD untouched due low RAM. No physical/emulator acceptance claim.

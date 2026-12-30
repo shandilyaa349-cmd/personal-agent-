@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
+import com.aman.personalagent.agent.PermissionGate
+import com.aman.personalagent.notifications.NotificationBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,15 +26,21 @@ object CallBridge {
     // Only process-local identifiers for notification deduplication. Never persisted or logged.
     private val seen = LinkedHashSet<Int>()
 
+    private fun stopped(context: Context) = context.getSharedPreferences("agent_control",Context.MODE_PRIVATE).getBoolean("stopped",false)
+    fun routeAvailable(context: Context): Boolean = hasRole(context) || NotificationBridge.isEnabled(context)
     fun isEnabled(context: Context): Boolean = synchronized(lock) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, false)
+        PermissionGate.callObservationAllowed(stopped(context),hasRole(context),NotificationBridge.isEnabled(context),
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, false))
     }
 
-    fun setEnabled(context: Context, enabled: Boolean): Unit = synchronized(lock) {
+    fun setEnabled(context: Context, enabled: Boolean): Boolean = synchronized(lock) {
+        val actual=PermissionGate.callObservationAllowed(stopped(context),hasRole(context),NotificationBridge.isEnabled(context),enabled)
         // Synchronous opt-out blocks further processing immediately and survives restart.
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(ENABLED, enabled).commit()
-        if (!enabled) clear()
+        val prefs=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
+        val stored=prefs.edit().putBoolean(ENABLED,actual).commit()
+        val accepted=actual && stored
+        if (!accepted) { if(!stored) prefs.edit().putBoolean(ENABLED,false).apply();clear() }
+        accepted
     }
 
     fun clear(): Unit = synchronized(lock) {
@@ -46,11 +54,10 @@ object CallBridge {
         return Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))
     }
 
-    fun hasRole(context: Context): Boolean {
-        val role = context.getSystemService(RoleManager::class.java) ?: return false
-        return role.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) &&
-            role.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
-    }
+    fun hasRole(context: Context): Boolean = runCatching {
+        val role = context.getSystemService(RoleManager::class.java) ?: return@runCatching false
+        role.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) && role.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+    }.getOrDefault(false)
 
     fun roleRequest(context: Context): Intent? {
         val role = context.getSystemService(RoleManager::class.java) ?: return null

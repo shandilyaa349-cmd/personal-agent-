@@ -132,6 +132,12 @@ internal class PhonePairingClient(
             .put("device_id",grant.deviceId).put("challenge_id",id).put("signature",proof),ticket)
         require(result.getString("operation") == operation)
         val data = result.getJSONObject("result")
+        validateSnapshot(operation,data)
+        checkpoint(ticket)
+        return data.toString(2)
+    }
+
+    private fun validateSnapshot(operation: String, data: JSONObject) {
         if (operation == "status.read") {
             require(data.keys().asSequence().toSet() == setOf("status","transport") && data.getString("status")=="ok" && data.getString("transport")=="private-loopback-tls")
         } else {
@@ -150,8 +156,54 @@ internal class PhonePairingClient(
                 for (i in 0 until messages.length()) require(messages.getJSONObject(i).keys().asSequence().toSet() == setOf("id","role","text","created_at","status"))
             }
         }
+    }
+
+    private fun encodeReads(reads: List<PhoneRead>): JSONArray = JSONArray().apply {
+        reads.forEach { put(JSONObject().put("operation",it.operation).put("cursor",it.cursor ?: JSONObject.NULL)) }
+    }
+    private fun parseReads(array: JSONArray): List<PhoneRead> = (0 until array.length()).map { i ->
+        val item=array.getJSONObject(i)
+        require(item.keys().asSequence().toSet() == setOf("operation","cursor"))
+        PhoneRead(item.getString("operation"),if(item.isNull("cursor")) null else item.getString("cursor"))
+    }
+
+    /** One explicit batch over the exact selected operations, never a feed/poller.
+     * The caller owns the transient prior snapshots and must clear them on interruption.
+     */
+    fun sync(grant: PhoneGrant, operations: List<String>, retained: Map<String,PhoneSyncItem>): Map<String,PhoneSyncItem> {
+        val ticket=start()
+        require(grant == this.grant() && PhoneProtocol.scopes(operations) && operations.all { it in grant.scopes })
+        val reads=operations.map { operation -> PhoneRead(operation,retained[operation]?.cursor) }
+        require(PhoneProtocol.reads(reads))
+        val challenge=post(PinnedLoopback.Route.SYNC_CHALLENGE,grant.certificate,JSONObject()
+            .put("device_id",grant.deviceId).put("reads",encodeReads(reads)),ticket)
+        require(challenge.keys().asSequence().toSet() == setOf("challenge_id","reads","message","expires_at"))
+        require(parseReads(challenge.getJSONArray("reads")) == reads)
+        val id=challenge.getString("challenge_id")
+        val expires=challenge.getLong("expires_at")
+        val raw=PhoneProtocol.decode(challenge.getString("message"),4096)
+        val claims=JSONObject(String(raw,Charsets.US_ASCII))
+        PhoneProtocol.verifySync(raw,grant.deviceId,id,reads,expires,claims.getString("nonce"),grant.certificate,now())
         checkpoint(ticket)
-        return data.toString(2)
+        val signature=identity.sign(raw,grant.fingerprint)
+        val result=post(PinnedLoopback.Route.SYNC_EXECUTE,grant.certificate,JSONObject()
+            .put("device_id",grant.deviceId).put("challenge_id",id).put("signature",signature),ticket)
+        require(result.keys().asSequence().toSet() == setOf("results","sync") && result.get("sync")==true)
+        val items=result.getJSONArray("results")
+        require(items.length() == reads.size)
+        val returned=(0 until items.length()).map { i ->
+            val row=items.getJSONObject(i)
+            require(row.keys().asSequence().toSet() == setOf("operation","cursor","changed","result"))
+            val operation=row.getString("operation")
+            require(operation==reads[i].operation)
+            val changed=row.get("changed") as? Boolean ?: error("Invalid changed flag")
+            val data=if(changed) row.getJSONObject("result").also { validateSnapshot(operation,it) }.toString(2)
+                else { require(row.isNull("result"));null }
+            PhoneSyncItem(operation,row.getString("cursor"),changed,data)
+        }
+        val merged=PhoneProtocol.mergeSync(reads,returned,retained)
+        checkpoint(ticket)
+        return merged
     }
 
     /** Delete the non-exportable identity locally; revoke the desktop grant separately. */
