@@ -375,6 +375,10 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     def workspace(): return call(engine.workspace_files)
     @app.get("/api/artifacts",dependencies=[Depends(auth)])
     def artifacts(): return call(engine.list_artifacts)
+    @app.get("/api/artifacts/{artifact_id}/preview",dependencies=[Depends(auth)])
+    def artifact_preview(artifact_id:str):
+        from .artifact_preview import preview
+        return call(preview,engine,artifact_id)
     @app.get("/api/artifacts/{artifact_id}/download",dependencies=[Depends(auth)])
     def download(artifact_id:str):
         data,name,mime=call(engine.artifact_download,artifact_id)
