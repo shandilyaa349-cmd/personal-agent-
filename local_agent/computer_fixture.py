@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .desktop_editor import exact_text
-from .native_computer import NativeComputerWindow
+from .native_computer import NativeComputerWindow, NoChange
 
 
 class Empty(BaseModel):
@@ -24,11 +24,17 @@ class Empty(BaseModel):
 
 class Plan(Empty):
     observation_nonce: str=Field(min_length=1,max_length=80)
-    action: Literal["click","type","scroll"]
+    action: Literal["click","type","scroll","navigate","export"]
     target: Literal["checkbox","editor"]
     text: str | None=Field(default=None,max_length=120)
     lines: int | None=Field(default=None,ge=-4,le=4,strict=True)
 
+
+class Launch(Empty):
+    application_id: Literal["owned_scratch_note"]
+
+class ApproveLaunch(Launch):
+    approval_token: str=Field(min_length=1,max_length=80)
 
 class Execute(Empty):
     approval_token: str=Field(min_length=1,max_length=80)
@@ -57,11 +63,17 @@ def _typed(plan):
             raise HTTPException(422,"Only bounded non-sensitive synthetic text is accepted.") from None
     if plan.action=="scroll" and plan.target=="editor" and plan.text is None and plan.lines and -4<=plan.lines<=4:
         return plan.lines
+    if plan.action=="navigate" and plan.target=="editor" and plan.text in ("top","bottom") and plan.lines is None:
+        return plan.text
+    if plan.action=="export" and plan.target=="editor" and plan.text is None and plan.lines is None:
+        return None
     raise HTTPException(422,"Action and target do not match the owned control plan.")
 
 
 class Session:
-    def __init__(self, stopped):
+    def __init__(self, stopped, factory=NativeComputerWindow, engine=None):
+        self.factory=factory
+        self.engine=engine
         self.id=secrets.token_urlsafe(24)
         self.stopped=stopped
         self.stop=threading.Event()
@@ -105,6 +117,10 @@ class Session:
         self.before_hash=hashlib.sha256(png).hexdigest()
         return {"session_id":self.id,"scope":"app_owned_native_windows_fixture",
                 "mode":"actual_win32_target_only","proof":state["proof"],
+                "application_id":state["proof"].get("application_id","owned_fixture"),
+                "dedicated_process":state["proof"].get("dedicated_process",False),
+                "screen_semantics":{"checkbox_checked":state["checked"],"first_visible_line":state["first_visible_line"],
+                                    "source":"verified_native_control_tree_not_vision_ocr"},
                 "control_tree":state["controls"],"text":state["text"],"checked":state["checked"],
                 "first_visible_line":state["first_visible_line"],
                 "screenshot_png_base64":base64.b64encode(png).decode("ascii"),
@@ -138,10 +154,19 @@ class Session:
             return self._observe(native)
         if kind=="plan":
             value=_typed(payload)
+            current=native.state()
             if (time.monotonic()-self.observed_at>60 or not _match(payload.observation_nonce,self.nonce)
-                    or _digest(native.state())!=self.observed):
+                    or _digest(current)!=self.observed):
                 self._invalidate()
                 raise HTTPException(409,"Stale observation. Observe again before planning.")
+            if payload.action=="export":
+                if not current["proof"].get("dedicated_process") or self.engine is None:
+                    raise HTTPException(422,"Export requires the approved dedicated scratch-note app.")
+                try:
+                    body=exact_text(current["text"].splitlines()[0])
+                except (ValueError,IndexError):
+                    raise HTTPException(422,"Only the bounded synthetic first line may be exported.") from None
+                value={"path":"scratch-note.txt","text":body}
             token=secrets.token_urlsafe(32)
             self.plan=(token,payload.action,payload.target,value,self.observed,self.before_hash,time.monotonic()+30)
             return {"session_id":self.id,"action":payload.action,"target":payload.target,"value":value,
@@ -156,13 +181,48 @@ class Session:
             if _digest(native.state())!=p[4]:
                 raise HTTPException(409,"Fixture changed; approved action cancelled.")
             self._active()
-            native.act(p[1],p[3])
+            file_receipt=None
+            try:
+                if p[1]=="export":
+                    value=p[3]
+                    task=self.engine.submit("workspace create: "+value["path"]+"\n"+value["text"],None)
+                    if task["status"]!="awaiting_approval":
+                        raise NoChange("Workspace task not pending.")
+                    try:
+                        self._active()
+                        result=self.engine.approve(task["id"])
+                    except BaseException:
+                        # A STOP/race cannot leave a scratch export queued for
+                        # execution after resume. Never remove a completed file.
+                        try:
+                            self.engine.cancel(task["id"])
+                        except (ValueError,KeyError):
+                            pass
+                        raise
+                    if result["status"]!="completed":
+                        raise NoChange("Workspace export failed or destination exists.")
+                    from .workspace_files import read_file
+                    data=value["text"].encode("utf-8")
+                    digest=hashlib.sha256(data).hexdigest()
+                    if read_file(self.engine.file_root,value["path"],len(data),digest)!=value["text"]:
+                        raise OSError("Workspace export readback mismatch.")
+                    file_receipt={"path":value["path"],"size":len(data),"sha256":digest,"task_id":task["id"],
+                                  "registered_workspace":True,"exact_readback":True}
+                else:
+                    native.act(p[1],p[3])
+            except NoChange:
+                after=self._observe(native)
+                return {**after,"action_status":"not_completed","recovery_required":True,
+                        "recovery_reason":"No verified change or export failed; observe and approve a new plan.",
+                        "receipt":None}
             self._active()
             after=self._observe(native)
             receipt={"id":secrets.token_urlsafe(20),"action":p[1],"target":p[2],"verified_readback":True,
                      "scope":"app_owned_native_windows_fixture","before_sha256":p[5],
                      "after_sha256":after["screenshot_sha256"],"timestamp_unix":time.time(),
                      "proof":after["proof"]}
+            if file_receipt is not None:
+                receipt["file"]=file_receipt
             self.receipts.append(receipt)
             self.receipts=self.receipts[-20:]
             after["receipt"]=receipt
@@ -179,7 +239,7 @@ class Session:
                     self._begin_takeover(native)
                 except (HTTPException,OSError):
                     self.stop.set()
-            native=NativeComputerWindow(self.id,manual,self.stop.set)
+            native=self.factory(self.id,manual,self.stop.set)
             self.initial=self._observe(native)
             self.ready.set()
             while not native.closed and not self.stop.is_set():
@@ -239,21 +299,52 @@ class Manager:
         self.engine=engine
         self.lock=threading.Lock()
         self.current=None
+        self.launch_approval=None
 
-    def start(self):
-        if sys.platform!="win32":
-            raise HTTPException(503,"Interactive Windows native fixture required.")
+    def preview_launch(self,payload):
         with self.lock:
             if self.engine.stopped():
                 raise HTTPException(423,"Emergency STOP active.")
-            if self.current and not self.current.done.is_set():
-                raise HTTPException(409,"Close the existing native fixture first.")
-            self.current=Session(self.engine.stopped)
-            current=self.current
-        if not current.ready.wait(8) or current.initial is None or current.stop.is_set():
+            token=secrets.token_urlsafe(32)
+            self.launch_approval=(token,time.monotonic()+60)
+            return {"application_id":payload.application_id,"approval_token":token,"expires_seconds":60,
+                    "launched":False,"scope":"dedicated_owned_application_only"}
+
+    def approve_launch(self,payload):
+        from .scratch_application import ScratchApplication
+        with self.lock:
+            token=self.launch_approval
+            if self.engine.stopped():
+                raise HTTPException(423,"Emergency STOP active.")
+            if token is None or token[1]<=time.monotonic() or not _match(payload.approval_token,token[0]):
+                raise HTTPException(403,"Dedicated launch approval invalid, expired or used.")
+            self.launch_approval=None
+            current=self._allocate(ScratchApplication)
+        return self._await_start(current)
+
+    def _allocate(self,factory):
+        # Caller holds the same lock STOP uses to invalidate launch approval
+        # and stop any newly allocated child.
+        if sys.platform!="win32":
+            raise HTTPException(503,"Interactive Windows native fixture required.")
+        if self.engine.stopped():
+            raise HTTPException(423,"Emergency STOP active.")
+        if self.current and not self.current.done.is_set():
+            raise HTTPException(409,"Close the existing native fixture first.")
+        self.current=Session(self.engine.stopped,factory,self.engine)
+        return self.current
+
+    @staticmethod
+    def _await_start(current):
+        if not current.ready.wait(15) or current.initial is None or current.stop.is_set():
             current.stop.set()
             raise HTTPException(503,"Owned native window or target-only screenshot unavailable.")
         return current.initial
+
+    def start(self,factory=NativeComputerWindow):
+        with self.lock:
+            current=self._allocate(factory)
+        return self._await_start(current)
 
     def get(self,ident):
         with self.lock:
@@ -268,6 +359,7 @@ class Manager:
 
     def stop(self):
         with self.lock:
+            self.launch_approval=None
             current=self.current
         if current:
             current.stop.set()
@@ -278,6 +370,12 @@ class Manager:
 def install_computer(app,engine,auth):
     manager=Manager(engine)
     guard=[Depends(auth)]
+    @app.post("/api/computer-fixture/launch/preview",dependencies=guard)
+    def preview_launch(payload:Launch):
+        return manager.preview_launch(payload)
+    @app.post("/api/computer-fixture/launch/approve",dependencies=guard)
+    def approve_launch(payload:ApproveLaunch):
+        return manager.approve_launch(payload)
     @app.post("/api/computer-fixture/start",dependencies=guard)
     def start(payload:Empty):
         return manager.start()

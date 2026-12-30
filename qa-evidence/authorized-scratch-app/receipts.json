@@ -1,0 +1,42 @@
+{
+  "actual_win32": true,
+  "dedicated_child_distinct": true,
+  "child_exit_confirmed": true,
+  "scope": "app-owned scratch note only",
+  "no_change_recovery_verified": true,
+  "duplicate_no_overwrite_verified": true,
+  "screen_interpretation": "verified native control semantics, not OCR",
+  "receipts": [
+    {
+      "action": "navigate",
+      "target": "editor",
+      "verified_readback": true,
+      "before_sha256": "5240b96bf8828475576c3a5bd470aa7598c14e703cf93c72055a45bd2670a0e1",
+      "after_sha256": "fda23013c92c8fc54442961741288ae31c0f51a1ed93efe29d33ad94ba2ec161",
+      "scope": "app_owned_native_windows_fixture"
+    },
+    {
+      "action": "type",
+      "target": "editor",
+      "verified_readback": true,
+      "before_sha256": "fda23013c92c8fc54442961741288ae31c0f51a1ed93efe29d33ad94ba2ec161",
+      "after_sha256": "356d49016ceb8ebde08a0defd6b2f181cbaa7e06cbda115a248763d760515459",
+      "scope": "app_owned_native_windows_fixture"
+    },
+    {
+      "action": "export",
+      "target": "editor",
+      "verified_readback": true,
+      "before_sha256": "356d49016ceb8ebde08a0defd6b2f181cbaa7e06cbda115a248763d760515459",
+      "after_sha256": "356d49016ceb8ebde08a0defd6b2f181cbaa7e06cbda115a248763d760515459",
+      "scope": "app_owned_native_windows_fixture",
+      "file": {
+        "path": "scratch-note.txt",
+        "size": 23,
+        "sha256": "d568d5b2ea42c26cf81ddb00951852bea4b6c8008222ec9129527f26ee2ecebf",
+        "exact_readback": true,
+        "registered_workspace": true
+      }
+    }
+  ]
+}
