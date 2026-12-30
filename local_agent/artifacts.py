@@ -17,6 +17,9 @@ ET.register_namespace('w', _WORD)
 _KINDS = {
     'document': ('.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
     'email_draft': ('.eml', 'message/rfc822'),
+    'pdf': ('.pdf', 'application/pdf'),
+    'spreadsheet': ('.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+    'presentation': ('.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'),
 }
 
 
@@ -81,16 +84,23 @@ def _email(title: str, body: str) -> bytes:
 
 
 def _directory(path: Path) -> None:
-    if path.is_symlink() or not path.is_dir() or path.resolve(strict=True) != path:
+    if path.is_symlink() or not path.is_dir() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400 or path.resolve(strict=True) != path:
         raise ValueError('artifact directory is not a real app-owned directory')
 
 
-def _assert_exact(path: Path, expected: bytes) -> None:
+def _assert_exact(path: Path, expected: bytes, linked: Path | None = None) -> None:
     if path.is_symlink():
         raise ValueError('artifact symlink rejected')
-    if not stat.S_ISREG(path.lstat().st_mode):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
         raise ValueError('artifact is not a regular file')
-    # NONBLOCK avoids a hang if an attacker races a FIFO into the private folder.
+    if linked is None:
+        if info.st_nlink != 1:
+            raise ValueError('artifact hardlink rejected')
+    else:
+        temporary = linked.lstat()
+        if info.st_nlink != 2 or (info.st_dev,info.st_ino)!=(temporary.st_dev,temporary.st_ino):
+            raise ValueError('artifact publication link mismatch')
     flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
              | getattr(os, 'O_NONBLOCK', 0))
     try:
@@ -98,8 +108,9 @@ def _assert_exact(path: Path, expected: bytes) -> None:
     except OSError as exc:
         raise ValueError('artifact cannot be read safely') from exc
     with os.fdopen(descriptor, 'rb') as existing:
-        if not stat.S_ISREG(os.fstat(existing.fileno()).st_mode):
-            raise ValueError('artifact is not a regular file')
+        actual=os.fstat(existing.fileno())
+        if not stat.S_ISREG(actual.st_mode) or actual.st_nlink!=info.st_nlink or (actual.st_dev,actual.st_ino)!=(info.st_dev,info.st_ino):
+            raise ValueError('artifact identity changed')
         if existing.read(len(expected) + 1) != expected:
             raise ValueError('artifact exists with different content')
 
@@ -124,7 +135,13 @@ def create_artifact(root: Path, artifact_id: str, kind: str, title: str, body: s
     extension, mime_type = _KINDS[kind]
     name = f'{artifact_id}{extension}'
     target = folder / name
-    payload = _docx(title, body) if kind == 'document' else _email(title, body)
+    if kind == 'document':
+        payload = _docx(title, body)
+    elif kind == 'email_draft':
+        payload = _email(title, body)
+    else:
+        from .office_formats import create
+        payload = create(kind, title, body)
     if target.is_symlink():
         raise ValueError('artifact symlink rejected')
     if target.exists():
@@ -142,9 +159,11 @@ def create_artifact(root: Path, artifact_id: str, kind: str, title: str, body: s
             try:
                 os.link(temp, target)
             except FileExistsError:
-                pass
-            _assert_exact(target, payload)
+                _assert_exact(target, payload)
+            else:
+                _assert_exact(target, payload, linked=temp)
         finally:
             temp.unlink(missing_ok=True)
+        _assert_exact(target, payload)
     _directory(folder)
     return {'path': target, 'name': name, 'mime_type': mime_type, 'size': len(payload)}

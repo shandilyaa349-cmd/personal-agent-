@@ -97,7 +97,7 @@ def _file_path(name):
         raise BackupError("Invalid backup path")
     if name.startswith("workspace/"):
         workspace_files.validate_path(name[len("workspace/"):])
-    elif not re.fullmatch(r"(?:notes/[0-9a-f]{32}\.txt|artifacts/[0-9a-f]{32}\.(?:docx|eml))",name):
+    elif not re.fullmatch(r"(?:notes/[0-9a-f]{32}\.txt|artifacts/[0-9a-f]{32}\.(?:docx|eml|pdf|xlsx|pptx))",name):
         raise BackupError("Invalid backup path")
     return name
 

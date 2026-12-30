@@ -49,7 +49,7 @@ class ArtifactTests(unittest.TestCase):
     def test_reject_validation(self):
         for artifact_id, kind, title, body in [
             ('../outside', 'document', 'title', 'text'),
-            (self.identifier, 'pdf', 'title', 'text'),
+            (self.identifier, 'zip', 'title', 'text'),
             (self.identifier, 'email_draft', 'Subject\r\nBcc: victim@example.com', 'text'),
             (self.identifier, 'document', 'title', 'control\x00'),
             (self.identifier, 'document', 'title', '\ud800'),
