@@ -236,6 +236,10 @@ def create_app(root: Path | None = None) -> FastAPI:
             else: state="disabled"
         except ValueError: state="invalid_configuration"
         return {"status":"ok","version":"0.5.0-dev","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
+    @app.get("/api/resources",dependencies=[Depends(auth)])
+    def resources():
+        from .resource_report import collect_resources
+        return collect_resources(engine.root)
     @app.get("/api/dashboard",dependencies=[Depends(auth)])
     def dashboard(): return engine.dashboard()
     @app.post("/api/task",dependencies=[Depends(auth)])
