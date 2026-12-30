@@ -55,8 +55,8 @@ def commands_to_steps(commands):
     return validate_steps(steps)
 
 class AutonomousRuns:
-    def __init__(self,engine):
-        self.engine=engine;self.tick_lock=threading.Lock()
+    def __init__(self,engine,policy=None):
+        self.engine=engine;self.policy=policy;self.tick_lock=threading.Lock()
         with engine.tx() as c:
             c.execute('''CREATE TABLE IF NOT EXISTS autonomous_runs(id TEXT PRIMARY KEY,title BLOB NOT NULL,plan_hash TEXT NOT NULL,state TEXT NOT NULL,created_at REAL NOT NULL,updated_at REAL NOT NULL,idem TEXT UNIQUE)''')
             c.execute('''CREATE TABLE IF NOT EXISTS autonomous_steps(run_id TEXT NOT NULL,step_id TEXT NOT NULL,ordinal INTEGER NOT NULL,receipt_id TEXT UNIQUE NOT NULL,tool TEXT NOT NULL,args BLOB NOT NULL,deps BLOB NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL,next_try REAL NOT NULL,lease_until REAL,lease_token TEXT,result BLOB,PRIMARY KEY(run_id,step_id))''')
@@ -180,13 +180,19 @@ class AutonomousRuns:
                 self._refresh(c,rid)
     def tick(self):
         if not self.tick_lock.acquire(blocking=False):return
+        token=None
         try:
+            token=self.policy.try_worker() if self.policy is not None else "legacy"
+            if token is None:return
             claim=self._claim()
             if claim:self._perform(*claim)
-        finally:self.tick_lock.release()
+        finally:
+            if self.policy is not None and token:self.policy.release(token)
+            self.tick_lock.release()
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel,ConfigDict,Field
 import httpx
+from .resource_policy import ResourceDeferred
 class PlanRequest(BaseModel):
     model_config=ConfigDict(extra='forbid')
     text:str=Field(min_length=1,max_length=1500)
@@ -223,6 +229,7 @@ def install_autonomous(app,store,auth,call,choose_model):
                 provider,model,draft=choice
                 answer=draft('Return a JSON array of local commands. Allowed: note: TEXT; checklist: ITEM|ITEM. Example: ["note: Prepare report","checklist: Read|Review"]. No external action. Request: '+text,model,planning=True)
                 steps=commands_to_steps(json.loads(answer));source=provider
+            except ResourceDeferred as error:raise HTTPException(503,str(error))
             except (ValueError,RuntimeError,httpx.HTTPError):raise HTTPException(422,'Local model did not produce a valid supported plan')
         if store.engine.stopped():raise HTTPException(409,'Emergency stop active')
         return {'steps':steps,'source':source,'executed':False}

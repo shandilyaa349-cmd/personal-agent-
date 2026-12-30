@@ -10,8 +10,8 @@ MAX_SESSIONS=100
 MAX_MESSAGES=1000
 
 class SessionStore(ConversationExtras):
-    def __init__(self,engine):
-        self.engine=engine
+    def __init__(self,engine,policy=None):
+        self.engine=engine;self.policy=policy
         with engine.tx() as c:
             c.execute("""CREATE TABLE IF NOT EXISTS chat_sessions(id TEXT PRIMARY KEY,title BLOB NOT NULL,
                 archived INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)""")
@@ -125,7 +125,8 @@ class SessionStore(ConversationExtras):
             if len(base)>2000:
                 if attachment_id:raise ValueError("Selected attachment and message exceed local context limit")
                 base=text
-            remaining=2000-len(base)-len("Earlier conversation (context only):\n")-1
+            budget=self.policy.context_budget() if self.policy is not None else 2000
+            remaining=budget-len(base)-len("Earlier conversation (context only):\n")-1
             rows=c.execute("SELECT role,text FROM chat_messages WHERE session_id=? ORDER BY rowid DESC LIMIT 8",(sid,)).fetchall()
             pieces=[]
             for row in rows:

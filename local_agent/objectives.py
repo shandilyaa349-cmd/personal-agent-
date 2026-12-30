@@ -89,8 +89,8 @@ def parse_commands(commands,project_id=None):
     return validate_objective(steps,project_id)
 
 class ObjectiveStore:
-    def __init__(self,engine,app):
-        self.engine=engine;self.app=app;self.tick_lock=threading.Lock()
+    def __init__(self,engine,app,policy=None):
+        self.engine=engine;self.app=app;self.policy=policy;self.tick_lock=threading.Lock()
         from .goal_insights import GoalInsights
         self.insights=GoalInsights(engine)
         with engine.tx() as c:
@@ -305,21 +305,35 @@ class ObjectiveStore:
                 self._refresh(c,rid)
     def tick(self):
         if not self.tick_lock.acquire(blocking=False):return
+        tokens=[]
         try:
+            first=self.policy.try_worker() if self.policy is not None else "legacy"
+            if first is None:return
+            tokens.append(first)
             claim=self._claim()
             if claim is None:return
-            second=self._claim(parallel_only=True) if _parallel_safe(claim[4],claim[5]) else None
+            second=None
+            if _parallel_safe(claim[4],claim[5]):
+                slot=self.policy.try_worker() if self.policy is not None else "legacy"
+                if slot is not None:
+                    tokens.append(slot);second=self._claim(parallel_only=True)
+                    if second is None:
+                        tokens.pop()
+                        if self.policy is not None:self.policy.release(slot)
             if second is None:self._perform(*claim)
             else:
-                # Two bounded independent claims, same owner approval and durable leases.
                 with ThreadPoolExecutor(max_workers=2,thread_name_prefix='objective-read') as pool:
                     jobs=[pool.submit(self._perform,*item) for item in (claim,second)]
                     for job in jobs:job.result()
-        finally:self.tick_lock.release()
+        finally:
+            if self.policy is not None:
+                for token in tokens:self.policy.release(token)
+            self.tick_lock.release()
 
 from fastapi import Depends,HTTPException
 from pydantic import BaseModel,ConfigDict,Field
 import httpx
+from .resource_policy import ResourceDeferred
 class ObjectiveStep(BaseModel):
     model_config=ConfigDict(extra='forbid')
     id:str=Field(min_length=1,max_length=32)
@@ -358,6 +372,7 @@ def install_objectives(app,store,auth,call,choose_model):
             provider,model,draft=choice
             answer=draft('Return JSON array of safe local commands: note: TEXT; checklist: ITEM|ITEM; research: QUERY; memory: QUERY; report: TITLE. No external actions. Example ["note: Draft","checklist: Review|Finish"]. Request: '+prompt,model,planning=True)
             return parse_commands(json.loads(answer),req.project_id),prompt,provider
+        except ResourceDeferred as error:raise HTTPException(503,str(error))
         except (ValueError,RuntimeError,httpx.HTTPError):raise HTTPException(422,'Local model did not return a valid objective plan')
     @app.post('/api/objectives/plan',dependencies=guard)
     def plan(req:ObjectiveInput):

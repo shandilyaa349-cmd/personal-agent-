@@ -72,5 +72,6 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(result.headers["cache-control"],"no-store")
             self.assertEqual(result.json()["runtime"]["os"],__import__("platform").system())
             self.assertNotIn(app.state.engine.token,result.text)
-            self.assertEqual(result.json()["workers"]["specialist_limit"],2)
+            self.assertIn(result.json()["policy"]["worker_limit"],(1,2))
+            self.assertEqual(result.json()["workers"]["specialist_limit"],result.json()["policy"]["worker_limit"])
             self.assertEqual(result.json()["workers"]["specialist_running"],0)

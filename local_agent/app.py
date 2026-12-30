@@ -105,15 +105,17 @@ class SpecialistRequest(BaseModel):
 
 def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -> FastAPI:
     engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
-    sessions=SessionStore(engine)
+    from .resource_policy import ResourcePolicy, ResourceDeferred
+    policy=ResourcePolicy()
+    sessions=SessionStore(engine,policy)
     from .phone_bridge import PhoneBridge, install_phone_owner
     phone_bridge=PhoneBridge(engine,sessions) if enable_phone_bridge else None
     control_lock=threading.RLock()
     stop_incomplete=False
     from .specialists import Specialists
-    specialists=Specialists(engine)
+    specialists=Specialists(engine,policy)
     from .autonomous import AutonomousRuns, install_autonomous
-    autonomous=AutonomousRuns(engine)
+    autonomous=AutonomousRuns(engine,policy)
     from .goal_insights import GoalInsights, install_insights
     insights=GoalInsights(engine)
     from .connector_access import ConnectorAccess
@@ -184,7 +186,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         except KeyError: raise HTTPException(404,"Task not found")
         except RuntimeError as e: raise HTTPException(409,str(e))
     model_state={}
-    def choose_model():
+    def configured_model_choice():
         ollama_model=ollama.configured_model()
         llama_model=llama.configured_model()
         if ollama_model and llama_model:
@@ -192,6 +194,15 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         if ollama_model: return ("ollama",ollama_model,ollama.draft)
         if llama_model: return ("llama.cpp",llama_model,llama.draft)
         return None
+    def choose_model():
+        choice=configured_model_choice()
+        if choice is None:return None
+        provider,model,draft=choice
+        def guarded_draft(*args,**kwargs):
+            token=policy.try_model()
+            try:return draft(*args,**kwargs)
+            finally:policy.release(token)
+        return provider,model,guarded_draft
     @app.get("/api/specialists/jobs",dependencies=[Depends(auth)])
     def specialist_list(): return call(specialists.list)
     @app.post("/api/specialists/jobs",dependencies=[Depends(auth)])
@@ -245,12 +256,13 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         mid,prompt=await asyncio.to_thread(call,sessions.begin,sid,req.text,req.attachment_id)
         def event(name,value): return "event: "+name+"\ndata: "+json.dumps(value,ensure_ascii=True)+"\n\n"
         async def generate():
-            stream=None;pending=None;finished=False;answer="";status="model_unavailable";deadline=time.monotonic()+45
+            stream=None;pending=None;finished=False;answer="";status="model_unavailable";model_token=None;deadline=time.monotonic()+45
             try:
                 yield event("start",{"session_id":sid,"user_id":mid})
                 choice=choose_model()
                 if choice:
                     provider,model,_=choice
+                    model_token=policy.try_model()
                     stream=model_stream(provider,model,prompt)
                     while True:
                         if not await asyncio.to_thread(sessions.active,sid,mid) or await request.is_disconnected():
@@ -268,20 +280,26 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 result=await asyncio.to_thread(sessions.finish,sid,mid,answer if status=="completed" else None,status)
                 finished=True
                 yield event("done",result)
+            except ResourceDeferred:
+                result=await asyncio.to_thread(sessions.finish,sid,mid,None,"resource_deferred")
+                finished=True;yield event("done",result)
             except (ValueError,httpx.HTTPError,RuntimeError,TimeoutError):
                 result=await asyncio.to_thread(sessions.finish,sid,mid,None,"model_unavailable")
                 finished=True;yield event("done",result)
             except KeyError:
                 finished=True;yield event("error",{"detail":"Session no longer exists"})
             finally:
-                if pending and not pending.done():
-                    pending.cancel()
-                    with contextlib.suppress(asyncio.CancelledError,Exception):await pending
-                if stream is not None:
-                    with contextlib.suppress(Exception):await stream.aclose()
-                if not finished:
-                    # Synchronous bounded transaction survives ASGI cancellation scope.
-                    with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
+                try:
+                    if pending and not pending.done():
+                        pending.cancel()
+                        with contextlib.suppress(asyncio.CancelledError,Exception):await pending
+                    if stream is not None:
+                        with contextlib.suppress(asyncio.CancelledError,Exception):await stream.aclose()
+                finally:
+                    if model_token is not None:policy.release(model_token)
+                    if not finished:
+                        # Synchronous bounded transaction survives ASGI cancellation scope.
+                        with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
         def cleanup():
             if sessions.active(sid,mid):
                 with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
@@ -297,6 +315,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 answer=draft_fn(prompt,model)
                 status="completed"
                 model_state[(provider,model)]="responded"
+        except ResourceDeferred:
+            status="resource_deferred"
         except (ValueError,httpx.HTTPError,RuntimeError):
             status="model_unavailable"
         return call(sessions.finish,sid,mid,answer,status)
@@ -312,6 +332,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             model_state[(provider,model)]="responded"
             if engine.stopped(): raise HTTPException(409,"Emergency stop active; draft discarded")
             return {"draft":answer,"model":model,"executed":False,"provider":provider}
+        except ResourceDeferred as e: raise HTTPException(503,str(e))
         except ValueError as e: raise HTTPException(400,str(e))
         except (httpx.HTTPError,RuntimeError):
             model_state[(provider,model)]="unreachable_or_invalid"
@@ -343,6 +364,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 if any(p[1] not in ("remember","note","list_memory","reminder","document","email_draft","workspace_list","workspace_read","workspace_create") for p in prepared):
                     raise ValueError("Proposed action not allowed")
                 source=provider
+            except ResourceDeferred as e:
+                raise HTTPException(503,str(e))
             except (ValueError,RuntimeError,httpx.HTTPError):
                 raise HTTPException(422,"Local model did not produce a valid safe plan")
         if engine.stopped(): raise HTTPException(409,"Emergency stop active")
@@ -351,10 +374,10 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     def health():
         provider=None
         try:
-            choice=choose_model()
+            choice=configured_model_choice()
             if choice:
                 provider,model,_=choice
-                state=model_state.get((provider,model),"not_checked")
+                state=model_state.get((provider,model),"not_checked") if policy.snapshot()["model_allowed"] else "resource_deferred"
             else: state="disabled"
         except ValueError: state="invalid_configuration"
         return {"status":"ok","version":"1.1.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
@@ -362,9 +385,10 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     def resources():
         from .resource_report import collect_resources
         result=collect_resources(engine.root)
+        result["policy"]=policy.snapshot()
         with specialists.lock:
             result["workers"]={"specialist_running":sum(not f.done() for f in specialists.futures),
-                               "specialist_limit":2,"scheduler_process":"local only",
+                               "specialist_limit":result["policy"]["worker_limit"],"scheduler_process":"local only",
                                "always_on_cloud":False}
         result["workers"]["autonomous_run_states"]=autonomous.metrics()["run_states"]
         result["workers"]["autonomous_step_states"]=autonomous.metrics()["step_states"]
@@ -489,10 +513,10 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     install_local_pages(app,engine,auth)
     from .project_retrieval import install_retrieval
     from .project_facts import install_facts
-    retrieval=install_retrieval(app,engine,auth,local_review)
+    retrieval=install_retrieval(app,engine,auth,local_review,policy)
     install_facts(app,engine,auth,retrieval)
     from .objectives import ObjectiveStore, install_objectives
-    objectives=ObjectiveStore(engine,app)
+    objectives=ObjectiveStore(engine,app,policy)
     install_objectives(app,objectives,auth,call,choose_model)
     from .project_research_reports import install_research_reports
     install_research_reports(app,engine,auth,local_review)

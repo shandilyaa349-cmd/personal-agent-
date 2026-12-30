@@ -43,8 +43,8 @@ def bm25(query,content):
 
 
 class ProjectRetrieval:
-    def __init__(self,engine,review):
-        self.engine=engine;self.review=review
+    def __init__(self,engine,review,policy=None):
+        self.engine=engine;self.review=review;self.policy=policy
         with engine.tx() as c:
             c.execute("""CREATE TABLE IF NOT EXISTS project_documents(
                 id TEXT PRIMARY KEY,project_id TEXT NOT NULL,kind TEXT NOT NULL,reference TEXT NOT NULL,
@@ -233,9 +233,17 @@ class ProjectRetrieval:
             if not items:raise HTTPException(409,"No eligible indexed chunks for semantic retrieval")
             def check():
                 if not self.review.valid(epoch):raise HTTPException(409,"Retrieval cancelled")
-            try:scores,provider=local_embedding.similarity(query,texts,check)
+            from .resource_policy import ResourceDeferred
+            token=None
+            try:
+                if self.policy is not None:token=self.policy.try_model()
+                scores,provider=local_embedding.similarity(query,texts,check)
+            except ResourceDeferred as error:
+                check();raise HTTPException(503,str(error)) from error
             except (RuntimeError,ValueError,httpx.HTTPError) as error:
                 check();raise HTTPException(503,"Configured local embedding provider unavailable or unsupported") from error
+            finally:
+                if token is not None:self.policy.release(token)
             label="local_ollama_embeddings"
         else:
             scores=bm25(query,texts);label="lexical_bm25"
@@ -275,8 +283,8 @@ class SearchInput(BaseModel):
     include_superseded:bool=False
 
 
-def install_retrieval(app,engine,auth,review):
-    store=ProjectRetrieval(engine,review)
+def install_retrieval(app,engine,auth,review,policy=None):
+    store=ProjectRetrieval(engine,review,policy)
     router=APIRouter(prefix="/api/projects/{pid}",dependencies=[Depends(auth)])
     @router.post("/documents/preview")
     def preview(pid:str,body:Selector):return store.preview(pid,body.kind,body.ref())

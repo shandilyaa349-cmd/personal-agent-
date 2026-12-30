@@ -11,8 +11,8 @@ import uuid
 from .engine import safe_text
 
 class Specialists:
-    def __init__(self,engine):
-        self.engine=engine;self.pool=concurrent.futures.ThreadPoolExecutor(max_workers=2,thread_name_prefix='local-specialist')
+    def __init__(self,engine,policy=None):
+        self.engine=engine;self.policy=policy;self.pool=concurrent.futures.ThreadPoolExecutor(max_workers=2,thread_name_prefix='local-specialist')
         self.lock=threading.Lock();self.futures=set();self.closed=False
         with engine.tx() as c:
             c.execute('''CREATE TABLE IF NOT EXISTS specialist_jobs(id TEXT PRIMARY KEY,role TEXT NOT NULL,payload BLOB NOT NULL,
@@ -23,7 +23,7 @@ class Specialists:
                 UNIQUE(job_id,occurrence))''')
     def create(self,role,items,artifact_id,delay_seconds,interval_seconds,max_runs,idem):
         if role=='checklist_builder':
-            if artifact_id is not None or not isinstance(items,list) or not 1<=len(items)<=20:raise ValueError('Checklist needs 1–20 explicit items')
+            if artifact_id is not None or not isinstance(items,list) or not 1<=len(items)<=20:raise ValueError('Checklist needs 1â€“20 explicit items')
             payload={'items':[safe_text(item) for item in items]}
             if sum(map(len,payload['items']))>4000:raise ValueError('Checklist content too long')
         elif role=='artifact_verifier':
@@ -32,7 +32,7 @@ class Specialists:
         else:raise ValueError('Unknown specialist role')
         if not 0<=delay_seconds<=86400 or not 1<=max_runs<=10:raise ValueError('Schedule bounds exceeded')
         if interval_seconds is None and max_runs!=1:raise ValueError('One-off job has exactly one run')
-        if interval_seconds is not None and not 60<=interval_seconds<=86400:raise ValueError('Repeat interval must be 60–86400 seconds')
+        if interval_seconds is not None and not 60<=interval_seconds<=86400:raise ValueError('Repeat interval must be 60â€“86400 seconds')
         if idem is not None and not re.fullmatch('[A-Za-z0-9_-]{1,100}',idem):raise ValueError('Invalid idempotency key')
         digest=hmac.new(self.engine.key_material,json.dumps([role,payload,delay_seconds,interval_seconds,max_runs],sort_keys=True).encode(),hashlib.sha256).hexdigest()
         with self.engine.tx() as c:
@@ -105,14 +105,28 @@ class Specialists:
             if self.engine._stopped(c):state='cancelled';result=None
             changed=c.execute("UPDATE specialist_runs SET state=?,result=?,finished_at=?,lease_until=NULL,lease_token=NULL WHERE id=? AND state='running' AND lease_token=?",(state,self.engine.enc(json.dumps(result)) if result is not None else None,time.time(),rid,token)).rowcount
             if changed:self._advance(c,jid,occurrence)
+    def _reserved_perform(self,token,*claim):
+        try:self._perform(*claim)
+        finally:
+            if self.policy is not None:self.policy.release(token)
     def tick(self):
         with self.lock:
             if self.closed:return
             self.futures={f for f in self.futures if not f.done()}
             while len(self.futures)<2:
-                claim=self._claim()
-                if claim is None:break
-                self.futures.add(self.pool.submit(self._perform,*claim))
+                token=self.policy.try_worker() if self.policy is not None else "legacy"
+                if token is None:break
+                try:
+                    claim=self._claim()
+                    if claim is None:
+                        if self.policy is not None:self.policy.release(token)
+                        break
+                    future=self.pool.submit(self._reserved_perform,token,*claim)
+                    if self.policy is not None:future.add_done_callback(lambda f,t=token:self.policy.release(t) if f.cancelled() else None)
+                    self.futures.add(future)
+                except BaseException:
+                    if self.policy is not None:self.policy.release(token)
+                    raise
     def close(self):
         with self.lock:self.closed=True
         self.pool.shutdown(wait=False,cancel_futures=True)
