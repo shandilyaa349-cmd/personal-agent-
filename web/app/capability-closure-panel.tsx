@@ -85,3 +85,10 @@ export function ConnectorBuilderPanel({token,request,stopped}:Props){
  {receipt!=null&&<pre className="preview-output">{pretty(receipt)}</pre>}
  </section>
 }
+
+export function AuditSnapshotPanel({token,request}:Props){
+ const {busy,error,perform}=useActions();const [receipt,setReceipt]=useState<unknown>(null),[input,setInput]=useState(""),[result,setResult]=useState<{valid:boolean;scope:string}|null>(null);
+ const download=()=>{if(!receipt)return;const blob=new Blob([pretty(receipt)],{type:"application/json"});const u=URL.createObjectURL(blob);const a=document.createElement("a");a.href=u;a.download="local-audit-snapshot.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
+ return <section className="panel"><h2>Local signed activity evidence</h2><p>Bounded snapshot of actual recorded event IDs, kind, timestamps and ciphertext digest. No messages or credentials. Signature verifies this export under this workspace only, not a tamper-proof log at rest.</p>{error&&<p role="alert" className="notice error">{error}</p>}<button className="btn secondary" disabled={busy} onClick={()=>void perform(async()=>{const r=await request("/api/audit/snapshot",token);setReceipt(r);setInput(pretty(r));setResult(null)})}>Generate signed audit snapshot</button>{receipt!=null&&<><button className="btn secondary" onClick={download}>Download audit receipt</button><pre className="preview-output">{pretty(receipt)}</pre></>}
+ <label>Audit receipt JSON to verify<textarea value={input} onChange={e=>{setInput(e.target.value);setResult(null)}} maxLength={100000}/></label><button className="btn" disabled={busy||!input.trim()} onClick={()=>void perform(async()=>setResult(await request<{valid:boolean;scope:string}>("/api/audit/verify",token,post(JSON.parse(input)))))}>Verify local audit signature</button>{result&&<div className="notice" role="status"><strong>{result.valid?"Audit export signature valid":"Audit export signature invalid"}</strong><p>{result.scope}</p></div>}</section>
+}

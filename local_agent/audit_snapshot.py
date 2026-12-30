@@ -17,7 +17,7 @@ class EventDigest(BaseModel):
     ciphertext_sha256:str=Field(pattern=r"^[a-f0-9]{64}$")
 class Snapshot(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
-    schema:Literal["personal-agent-audit-snapshot-v1"]
+    schema_version:Literal["personal-agent-audit-snapshot-v1"]
     exported_at:str=Field(min_length=1,max_length=80)
     event_count:int=Field(ge=0,le=200)
     events:list[EventDigest]=Field(max_length=200)
@@ -38,7 +38,7 @@ def install_audit_snapshot(app,engine,auth):
         for r in reversed(rows):
             cipher=r["message"].encode() if isinstance(r["message"],str) else bytes(r["message"])
             events.append({"id":r["id"],"kind":r["kind"],"created_at":r["created_at"],"ciphertext_sha256":hashlib.sha256(cipher).hexdigest()})
-        data=Snapshot(schema="personal-agent-audit-snapshot-v1",exported_at=now(),event_count=len(events),events=[EventDigest(**x) for x in events]).model_dump()
+        data=Snapshot(schema_version="personal-agent-audit-snapshot-v1",exported_at=now(),event_count=len(events),events=[EventDigest(**x) for x in events]).model_dump()
         return {"snapshot":data,"signature":_sign(engine,data)}
     @app.post("/api/audit/verify",dependencies=[Depends(auth)])
     def verify(receipt:Receipt):
