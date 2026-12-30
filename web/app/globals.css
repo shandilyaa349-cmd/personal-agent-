@@ -99,3 +99,10 @@ body{background:#171b1e}
 .artifact-tab [role=tab]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .artifact-tab [role=tab][aria-selected=true]{background:var(--accent-soft);color:var(--mint);font-weight:600}
 .artifact-tab button:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
+
+/* Focused chat reader and reduced-motion accessible output layout. */
+.chat-messages:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.jump-latest{align-self:center;margin:4px auto;display:block}
+.workspace-shell .session[aria-current=true]{border-color:var(--mint)}
+.rail-panel details > summary{cursor:pointer;overflow-wrap:anywhere}
+.rail-panel details[open]>summary{margin-bottom:8px}
