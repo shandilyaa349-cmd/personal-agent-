@@ -162,6 +162,8 @@ jobs:
           python web/tests/isolated_worker_ui_smoke.py
           python web/tests/artifact_workspace_smoke.py
           python web/tests/registry_batch_smoke.py
+          python web/tests/public_render_ui_smoke.py
+          python web/tests/website_workbench_ui_smoke.py
 
   android-emulator:
     if: github.event_name != 'schedule'
