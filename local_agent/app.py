@@ -390,7 +390,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 state=model_state.get((provider,model),"not_checked") if policy.snapshot()["model_allowed"] else "resource_deferred"
             else: state="disabled"
         except ValueError: state="invalid_configuration"
-        return {"status":"ok","version":"1.1.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
+        return {"status":"ok","version":"1.2.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
     @app.get("/api/resources",dependencies=[Depends(auth)])
     def resources():
         from .resource_report import collect_resources

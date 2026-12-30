@@ -14,8 +14,8 @@ from . import launch
 
 ROOT=Path(__file__).resolve().parent.parent
 HOST="127.0.0.1"
-DEFAULT_PORT=8782
-PREVIEW_NAME="PersonalAgentOS-preview-v12"
+DEFAULT_PORT=8783
+PREVIEW_NAME="PersonalAgentOS-preview-v13"
 
 
 def preview_data_dir():
@@ -52,8 +52,8 @@ def environment(local_model=False,local_image=False):
             value=source.get(name)
             if not value:raise RuntimeError("Optional local model launcher is not configured.")
             env[name]=value
-        port=source.get("PERSONAL_AGENT_STREAM_LLAMA_PORT","18086")
-        if port!="18086":raise RuntimeError("Preview model must use isolated loopback port 18086.")
+        port=source.get("PERSONAL_AGENT_STREAM_LLAMA_PORT","18087")
+        if port!="18087":raise RuntimeError("Preview model must use isolated loopback port 18087.")
         env["PERSONAL_AGENT_STREAM_LLAMA_PORT"]=port
     if local_image:
         for name in ('PERSONAL_AGENT_IMAGE_ENABLED','PERSONAL_AGENT_IMAGE_LICENSE_ACK','PERSONAL_AGENT_IMAGE_CHECKPOINT'):
@@ -78,7 +78,7 @@ def ready(proc,url,timeout=25):
 
 
 def main():
-    parser=argparse.ArgumentParser(description="Start isolated Personal Agent v1.1 candidate")
+    parser=argparse.ArgumentParser(description="Start isolated Personal Agent v1.2 candidate")
     parser.add_argument("--no-browser",action="store_true")
     parser.add_argument("--port",type=int,default=DEFAULT_PORT)
     parser.add_argument("--test-data-dir",help="Disposable synthetic acceptance directory only")
@@ -88,7 +88,7 @@ def main():
     args=parser.parse_args()
     try:
         if os.name!="nt":raise RuntimeError("Windows candidate requires Windows.")
-        if not 1024<=args.port<=65535 or args.port in (8765,8081,11434,18083,18084,18086,18787,8779,8780,8781,18085):
+        if not 1024<=args.port<=65535 or args.port in (8765,8081,11434,18083,18084,18087,18787,8779,8780,8781,18085,8782,18086):
             raise ValueError("Select an isolated preview port, not a stable/model port.")
         if args.test_data_dir and not args.no_browser:raise ValueError("Acceptance directory requires --no-browser.")
         directory=test_data_dir(args.test_data_dir) if args.test_data_dir else preview_data_dir()

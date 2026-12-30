@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import type {RequestFn} from "./workbench";
+import {PdfPageViewer} from "./pdf-page-viewer";
 
 type Format="xlsx"|"pdf"|"docx";
 type Scope={company:string;question:string;sources:string[];formats:Format[];discovery_id?:string;company_labels?:string[];batch_mode?:boolean};
@@ -29,19 +30,18 @@ export function ProjectResearchReportPanel({projectId,token,request,stopped,onCh
  const [discoveryHistory,setDiscoveryHistory]=useState<Discovery[]>([]),[links,setLinks]=useState<string[]>([]),[discoveryId,setDiscoveryId]=useState<string|null>(null);
  const [review,setReview]=useState<{input:Input;data:Reviewed;batch:boolean}|null>(null),[reports,setReports]=useState<Report[]>([]);
  const [selected,setSelected]=useState<Report|null>(null),[preview,setPreview]=useState<Preview|null>(null);
- const [pdfUrl,setPdfUrl]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const [pdfBytes,setPdfBytes]=useState<ArrayBuffer|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const version=useRef(0);
  const base="/api/projects/"+encodeURIComponent(projectId)+"/research-reports";
  const discoveryBase="/api/projects/"+encodeURIComponent(projectId)+"/source-discoveries";
  useEffect(()=>{
    const current=++version.current;
-   setReview(null);setReports([]);setSelected(null);setPreview(null);setPdfUrl(null);setBusy(false);setError("");setPrompt("");setCompany("");setBatch(false);setFormats(["xlsx","pdf"]);setSeedUrl("");setRegistry(false);setRegistryQuery("");setSeedQuestion("Find contact, about and product pages");setSeedReview(null);setDiscovery(null);setDiscoveryHistory([]);setLinks([]);setDiscoveryId(null);
+   setReview(null);setReports([]);setSelected(null);setPreview(null);setPdfBytes(null);setBusy(false);setError("");setPrompt("");setCompany("");setBatch(false);setFormats(["xlsx","pdf"]);setSeedUrl("");setRegistry(false);setRegistryQuery("");setSeedQuestion("Find contact, about and product pages");setSeedReview(null);setDiscovery(null);setDiscoveryHistory([]);setLinks([]);setDiscoveryId(null);
    void request<{reports:Report[]}>(base,token).then(r=>{if(current===version.current)setReports(r.reports)})
       .catch(e=>{if(current===version.current)setError(message(e))});
    void request<{discoveries:Discovery[]}>(discoveryBase,token).then(r=>{if(current===version.current)setDiscoveryHistory(r.discoveries)}).catch(e=>{if(current===version.current)setError(message(e))});
    return ()=>{version.current++};
  },[base,discoveryBase,token,request]);
- useEffect(()=>{return ()=>{if(pdfUrl)URL.revokeObjectURL(pdfUrl)}},[pdfUrl]);
  useEffect(()=>{if(stopped){setReview(null);setSeedReview(null)}},[stopped]);
  useEffect(()=>{
    if(!busy||!batch||stopped)return;
@@ -93,14 +93,14 @@ export function ProjectResearchReportPanel({projectId,token,request,stopped,onCh
  });
  const approve=()=>void perform(async alive=>{
    if(stopped||!review)return;
-   const exact=review;setReview(null);setPreview(null);setPdfUrl(null);
+   const exact=review;setReview(null);setPreview(null);setPdfBytes(null);
    const r=await request<Report>(base+(exact.batch?"/batch/run":"/run"),token,post({...exact.input,approval_id:exact.data.approval_id,confirm:true}));
    if(!alive())return;
    setSelected(r);await refresh(alive);if(alive())onChanged?.();
  });
  const open=(id:string)=>void perform(async alive=>{
    const r=await request<Report>(base+"/"+encodeURIComponent(id),token);
-   if(alive()){setSelected(r);setPreview(null);setPdfUrl(null)}
+   if(alive()){setSelected(r);setPreview(null);setPdfBytes(null)}
  });
  const artifactBytes=async(id:string,kind:Format)=>{
    const response=await fetch(base+"/"+encodeURIComponent(id)+"/download/"+kind,{cache:"no-store",credentials:"same-origin",headers:{Authorization:"Bearer "+token}});
@@ -112,10 +112,10 @@ export function ProjectResearchReportPanel({projectId,token,request,stopped,onCh
    const r=await request<Preview>(base+"/"+encodeURIComponent(id)+"/preview/"+kind,token);
    if(!r.content_verified)throw new Error("Artifact content verification failed");
    if(!alive())return;
-   setPreview(r);setPdfUrl(null);
+   setPreview(r);setPdfBytes(null);
    if(kind==="pdf"){
      const blob=await artifactBytes(id,kind);
-     if(alive())setPdfUrl(URL.createObjectURL(blob));
+     const bytes=await blob.arrayBuffer();if(alive())setPdfBytes(bytes);
    }
  });
  const download=(id:string,kind:Format,art:Artifact)=>void perform(async alive=>{
@@ -175,7 +175,7 @@ export function ProjectResearchReportPanel({projectId,token,request,stopped,onCh
     {preview.headers&&preview.rows&&<div style={{overflowX:"auto"}}><table><thead><tr>{preview.headers.map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{preview.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j} style={{whiteSpace:"pre-wrap",minWidth:"8rem"}}>{v}</td>)}</tr>)}</tbody></table></div>}
     {preview.text&&<pre className="preview-output" style={{whiteSpace:"pre-wrap"}}>{preview.text}</pre>}
     {preview.omissions?.length? <p>PDF font limitations: {preview.omissions.length} fields marked; exact text is retained in XLSX and report record.</p>:null}
-    {pdfUrl&&<iframe title="Verified generated PDF preview" src={pdfUrl} referrerPolicy="no-referrer" style={{width:"100%",height:"480px",border:0}}/>}
+    {pdfBytes&&<PdfPageViewer bytes={pdfBytes}/>}
     <p className="fine" style={{overflowWrap:"anywhere"}}>Artifact SHA-256: {preview.sha256}</p></article>}
  </section>
 }
