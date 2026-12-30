@@ -111,6 +111,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             if phone_bridge is not None: await asyncio.to_thread(phone_bridge.stop)
             await asyncio.to_thread(desktop_editor.stop)
             await asyncio.to_thread(computer_fixture.stop)
+            await asyncio.to_thread(coding_workbench.stop)
             runner.cancel()
             specialist_runner.cancel()
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
@@ -364,6 +365,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("goal_insights", insights.stop),
                 ("owned_desktop_editor", desktop_editor.stop),
                 ("owned_computer_fixture", computer_fixture.stop),
+                ("coding_workbench", coding_workbench.stop),
                 ("connector_approval", connector_access.invalidate),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
                 ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
@@ -379,7 +381,9 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         with control_lock:
             if stop_incomplete:
                 raise HTTPException(409,"Retry emergency STOP cleanup before resuming")
-            return engine.set_stop(False)
+            result=engine.set_stop(False)
+            coding_workbench.resume()
+            return result
     @app.delete("/api/memory/{memory_id}",dependencies=[Depends(auth)])
     def delete(memory_id:str,confirm:bool=Query(default=False)):
         if not confirm: raise HTTPException(409,"Explicit confirmation required")
@@ -394,6 +398,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     install_projects(app,engine,auth,call)
     from .computer_fixture import install_computer
     computer_fixture=install_computer(app,engine,auth)
+    from .coding_workbench import install_workbench
+    coding_workbench=install_workbench(app,engine,auth)
     from .device_pairing import install_pairing
     install_pairing(app,engine,sessions,auth)
     from .browser_lab import router as browser_lab_router
