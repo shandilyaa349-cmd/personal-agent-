@@ -40,6 +40,13 @@ class GoogleApprovedRead(GoogleScope):
     approval_token: str = Field(min_length=32, max_length=80)
 
 
+class MastodonScope(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    account: str = Field(min_length=1,max_length=30)
+
+class MastodonApproved(MastodonScope):
+    approval_token: str = Field(min_length=32,max_length=80)
+
 class ConnectorAccess:
     """Local owner authorization and STOP latch, independent of the model."""
 
@@ -57,6 +64,8 @@ class ConnectorAccess:
         self.router.add_api_route("/api/connectors/google/capabilities", self.google_capabilities, methods=["GET"])
         self.router.add_api_route("/api/connectors/google/preview", self.google_preview, methods=["POST"])
         self.router.add_api_route("/api/connectors/google/read", self.google_read, methods=["POST"])
+        self.router.add_api_route("/api/connectors/mastodon/preview", self.mastodon_preview, methods=["POST"])
+        self.router.add_api_route("/api/connectors/mastodon/read", self.mastodon_read, methods=["POST"])
         self.router.add_api_route("/api/connectors/github/preview", self.preview, methods=["POST"])
         self.router.add_api_route("/api/connectors/github/read", self.read, methods=["POST"])
         self.router.add_api_route("/api/connectors/vault/{grant_id}/revoke", self.revoke, methods=["POST"])
@@ -148,7 +157,7 @@ class ConnectorAccess:
                 "destination": values[1], "oauth_scope_recommended": values[3],
                 "operation": "account_metadata", "status": "requires_owner_oauth_access_token"}
                 for provider, values in OPERATIONS.items()],
-                "network_used": False, "social": "unsupported", "oauth_provisioning": "manual_local_vault_only",
+                "network_used": False, "social": "mastodon_public_metadata_only", "oauth_provisioning": "manual_local_vault_only",
                 "write_operations": False}
 
     @staticmethod
@@ -216,3 +225,33 @@ class ConnectorAccess:
                 raise HTTPException(503, "Local credential vault unavailable") from None
             self.invalidate()
         return {"revoked": revoked, "grant_id": grant_id, "network_used": False}
+
+
+    def mastodon_preview(self,req:MastodonScope):
+        from .social_public import handle,URL
+        try:account=handle(req.account)
+        except ValueError:raise HTTPException(422,"Use one exact local social username") from None
+        with self.lock:
+            self._running();now=self.clock()
+            self.pending={k:v for k,v in self.pending.items() if v[1]>now}
+            if len(self.pending)>=32:raise HTTPException(429,"Too many pending approvals")
+            approval=secrets.token_urlsafe(32);self.pending[approval]=(("mastodon_public",account),now+90,self.generation)
+        return {"account":account,"destination":URL,"operation":"GET public account metadata","approval_token":approval,"network_used":False,"write_performed":False}
+
+    def mastodon_read(self,req:MastodonApproved):
+        import httpx
+        from .social_public import handle,read_public_account
+        try:account=handle(req.account)
+        except ValueError:raise HTTPException(422,"Use one exact local social username") from None
+        with self.lock:
+            self._running();entry=self.pending.get(req.approval_token)
+            if not entry or entry[0]!=("mastodon_public",account) or entry[1]<=self.clock() or entry[2]!=self.generation:
+                raise HTTPException(403,"Exact fresh social read approval required")
+            self.pending.pop(req.approval_token);generation=self.generation
+        def aborted():return self.generation!=generation or self.engine.stopped()
+        try:
+            result=read_public_account(account,aborted)
+            if aborted():raise RuntimeError("Cancelled")
+            return result
+        except (ValueError,RuntimeError,httpx.HTTPError):
+            raise HTTPException(503,"Public profile unavailable, invalid, or cancelled") from None
