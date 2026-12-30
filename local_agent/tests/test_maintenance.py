@@ -182,13 +182,21 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_specialist_persisted_running_lease_refused(self):
         with self.engine.tx() as c:
-            c.execute("CREATE TABLE specialist_runs(id TEXT PRIMARY KEY, status TEXT)")
-            c.execute("INSERT INTO specialist_runs VALUES ('synthetic','running')")
+            c.execute("CREATE TABLE specialist_jobs(id TEXT PRIMARY KEY, enabled INTEGER, next_due REAL)")
+            c.execute("INSERT INTO specialist_jobs VALUES ('synthetic-job',1,100)")
+            c.execute("CREATE TABLE specialist_runs(id TEXT PRIMARY KEY,job_id TEXT NOT NULL,occurrence INTEGER NOT NULL,state TEXT NOT NULL,scheduled_at REAL NOT NULL,lease_until REAL,lease_token TEXT,result BLOB,finished_at REAL,UNIQUE(job_id,occurrence))")
+            c.execute("INSERT INTO specialist_runs VALUES ('synthetic','synthetic-job',1,'running',100,200,'fixture',NULL,NULL)")
         preview=m.preview_reset(self.root)
         with self.assertRaises(m.MaintenanceError):
             m.confirm_reset(self.root,self.identity,preview["challenge"])
         self.assertTrue((self.root/"access.token").exists())
         self.assertFalse(self.engine.stopped())
+        with self.engine.tx() as c:
+            c.execute("UPDATE specialist_runs SET state='completed',lease_until=NULL,lease_token=NULL")
+        result=m.confirm_reset(self.root,self.identity,preview["challenge"])
+        self.assertEqual(result["state"],"complete")
+        with Engine(self.root).tx() as c:
+            self.assertIsNone(c.execute("SELECT name FROM sqlite_master WHERE name='specialist_jobs'").fetchone())
 
     def test_actual_server_termination_reset_and_restart(self):
         # Own loopback process only, no external communication.

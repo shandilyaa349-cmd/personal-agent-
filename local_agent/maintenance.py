@@ -318,6 +318,8 @@ def _pause_and_revoke(root):
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
             fields = [field for field in ("status", "state") if field in columns]
             if not fields:
+                if table=="specialist_jobs" and {"enabled","next_due"} <= columns:
+                    continue  # Known schedule rows; runs own the lease state.
                 if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
                     raise MaintenanceError("Unknown specialist lease state; reset refused")
                 continue
@@ -331,7 +333,7 @@ def _pause_and_revoke(root):
             conn.execute("UPDATE tasks SET status='cancelled' WHERE status IN ('pending','scheduled','approved','awaiting_approval','workflow_waiting')")
             if conn.execute("SELECT 1 FROM tasks WHERE status='running' LIMIT 1").fetchone():
                 raise MaintenanceError("In-flight action record; reset refused pending manual investigation")
-        for table in ("schedules", "goals"):
+        for table in ("schedules", "goals", "specialist_jobs"):
             if table in tables:
                 conn.execute(f"UPDATE {table} SET enabled=0")
         if "paired_devices" in tables:
