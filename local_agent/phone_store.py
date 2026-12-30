@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import re
 import secrets
@@ -17,6 +18,9 @@ PROTOCOL = "personal-agent-phone/v1"
 ENDPOINT = "https://127.0.0.1:18787"
 PAIR_TTL = 120
 REQUEST_TTL = 30
+MAX_READ_BYTES = 128 * 1024
+MAX_SYNC_BYTES = 512 * 1024
+SYNC_OPERATION = "__sync_v1__"
 ID = re.compile(r"^[0-9a-f]{32}$")
 SCOPE = re.compile(r"^(?:session|job|notification)\.read:[0-9a-f]{32}$")
 
@@ -70,6 +74,7 @@ class PhoneStore:
         self.engine = engine
         self.sessions = sessions
         self.pin = pin
+        self.cursor_key = hmac.digest(engine.key_material,b"personal-agent-phone-cursor/v1","sha256")
         self.clock = clock or time.time
         self.monotonic = time.monotonic
         with engine.tx() as c:
@@ -258,4 +263,100 @@ class PhoneStore:
             # Consume/read in one transaction; revoke/STOP cannot race access.
             c.execute("DELETE FROM phone_challenges WHERE id=?",(cid,))
             result=self._resource(c,operation)
-            return {"operation":operation,"result":result if result is not None else {"status":"resource_unavailable"}}
+            response={"operation":operation,"result":result if result is not None else {"status":"resource_unavailable"}}
+            too_large=not self._response_fits(response,MAX_READ_BYTES)
+        if too_large:
+            raise HTTPException(413,"Phone read result too large")
+        return response
+
+    def _response_fits(self,payload,limit):
+        # Match Starlette compact UTF-8 JSONResponse bounds before leaving the
+        # read transaction. No partial result or cursor is returned on overflow.
+        return len(json.dumps(payload,ensure_ascii=False,allow_nan=False,
+                              separators=(",",":")).encode("utf-8"))<=limit
+
+    def _reads(self,reads):
+        if type(reads) is not list or not 1<=len(reads)<=5:
+            raise HTTPException(400,"Select one to five exact read scopes")
+        clean=[]
+        for item in reads:
+            if type(item) is not dict or set(item)!={"operation","cursor"}:
+                raise HTTPException(400,"Invalid sync read")
+            op,cursor=item["operation"],item["cursor"]
+            if not isinstance(op,str) or not valid_scope(op):
+                raise HTTPException(403,"Phone sync scope not permitted")
+            if cursor is not None and (not isinstance(cursor,str) or not re.fullmatch(r"[0-9a-f]{64}",cursor)):
+                raise HTTPException(400,"Invalid sync cursor")
+            clean.append({"operation":op,"cursor":cursor})
+        if len({r["operation"] for r in clean})!=len(clean):
+            raise HTTPException(400,"Duplicate sync scope")
+        return sorted(clean,key=lambda row:row["operation"])
+
+    def sync_challenge(self,did,reads):
+        reads=self._reads(reads)
+        with self.engine.tx() as c:
+            self._check_stop(c)
+            self._prune(c)
+            device=self._active(c,did)
+            grants=set(json.loads(device["scopes"]))
+            if any(r["operation"] not in grants for r in reads):
+                raise HTTPException(403,"Phone sync scope not permitted")
+            if c.execute("SELECT COUNT(*) FROM phone_challenges WHERE device_id=?",(did,)).fetchone()[0]>=8:
+                raise HTTPException(429,"Pending phone proof limit")
+            cid=secrets.token_hex(16)
+            expires=int(self.clock())+REQUEST_TTL
+            msg=message("sync",device_id=did,challenge_id=cid,reads=reads,
+                        expires=expires,nonce=encode(secrets.token_bytes(32)),certificate_sha256=self.pin)
+            c.execute("INSERT INTO phone_challenges VALUES(?,?,?,?,?,?)",(cid,did,SYNC_OPERATION,
+                      self.engine.enc(msg.decode("ascii")),expires,self.monotonic()+REQUEST_TTL))
+            return {"challenge_id":cid,"reads":reads,"message":encode(msg),"expires_at":expires}
+
+    def _cursor(self,did,operation,result):
+        # Opaque stable digest has an independent derived key and is bound to
+        # this TLS identity, device and exact resource, not a cross-device hash.
+        material=json.dumps({"protocol":PROTOCOL,"device_id":did,"certificate_sha256":self.pin,
+                     "operation":operation,"snapshot":result},sort_keys=True,ensure_ascii=False,
+                     allow_nan=False,separators=(",",":")).encode("utf-8")
+        return hmac.new(self.cursor_key,material,hashlib.sha256).hexdigest()
+
+    def sync_execute(self,did,cid,signature):
+        too_large=False
+        with self.engine.tx() as c:
+            self._check_stop(c)
+            self._prune(c)
+            device=self._active(c,did)
+            row=c.execute("SELECT * FROM phone_challenges WHERE id=? AND device_id=? AND operation=?",
+                          (cid,did,SYNC_OPERATION)).fetchone()
+            if row is None:
+                raise HTTPException(401,"Phone sync challenge unavailable")
+            signed=self.engine.dec(row["message"])
+            verify(device["public_key"],signed.encode("ascii"),signature)
+            claims=json.loads(signed)
+            if (claims.get("protocol")!=PROTOCOL or claims.get("kind")!="sync" or
+                claims.get("device_id")!=did or claims.get("challenge_id")!=cid or
+                claims.get("certificate_sha256")!=self.pin or claims.get("expires")!=row["expires"]):
+                raise HTTPException(403,"Phone sync challenge invalid")
+            reads=self._reads(claims.get("reads"))
+            grants=set(json.loads(device["scopes"]))
+            if any(r["operation"] not in grants for r in reads):
+                raise HTTPException(403,"Phone sync scope not permitted")
+            # Verify all scopes before reading any. Each requested snapshot and
+            # the nonce consumption share one transaction with grant checks.
+            c.execute("DELETE FROM phone_challenges WHERE id=?",(cid,))
+            results=[]
+            for read in reads:
+                op=read["operation"]
+                result=self._resource(c,op)
+                if result is None:
+                    result={"status":"resource_unavailable"}
+                cursor=self._cursor(did,op,result)
+                changed=read["cursor"] is None or not secrets.compare_digest(read["cursor"],cursor)
+                results.append({"operation":op,"cursor":cursor,"changed":changed,
+                                "result":result if changed else None})
+            response={"results":results,"sync":True}
+            too_large=not self._response_fits(response,MAX_SYNC_BYTES)
+        # Commit nonce consumption even when the complete batch is too large;
+        # the owner must request a smaller selection, never replay/truncate.
+        if too_large:
+            raise HTTPException(413,"Sync result too large; select fewer exact scopes")
+        return response

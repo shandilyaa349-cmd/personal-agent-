@@ -29,7 +29,7 @@ Transfer to the specific phone using a trusted local channel; render QR locally 
 
 ## Device-only TLS routes
 
-Only these three routes exist on the TLS bridge:
+The original three routes are below. v0.8 adds only two signed exact-scope sync routes described in [PRIVATE_PHONE_SYNC.md](PRIVATE_PHONE_SYNC.md):
 - POST `/api/phone/pair` with `{offer_id,signature}`: consumes offer atomically; returns public device_id, label, fingerprint, scopes, creation time, revoked false. A device_id is not a bearer token.
 - POST `/api/phone/challenge` with `{device_id,operation}`: fresh signed-request message (claims protocol, kind=request, device_id, challenge_id, operation, expires, nonce, certificate_sha256), expires in 30 seconds. Android verifies the claims and signs exact decoded message with its key.
 - POST `/api/phone/execute` with `{device_id,challenge_id,signature}`: atomically checks grant, pin identity, signature, expiration, emergency STOP and revocation, consumes challenge, and reads only the selected resource. No mutations or general tool invocation.

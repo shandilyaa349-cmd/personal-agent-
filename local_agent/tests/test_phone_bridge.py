@@ -191,6 +191,154 @@ class PhoneBridgeTests(unittest.TestCase):
         with self.assertRaises(OSError):
             socket.create_connection(("127.0.0.1",self.bridge.port),timeout=1)
 
+    def sync_challenge(self,did,reads):
+        return self.mobile.post("/api/phone/sync/challenge",json={"device_id":did,"reads":reads})
+
+    def sync_execute(self,did,packet,key=None):
+        return self.mobile.post("/api/phone/sync/execute",json={
+            "device_id":did,"challenge_id":packet["challenge_id"],"signature":sign(key or self.key,packet)})
+
+    def sync(self,did,reads,key=None):
+        c=self.sync_challenge(did,reads)
+        self.assertEqual(c.status_code,200,c.text)
+        r=self.sync_execute(did,c.json(),key)
+        self.assertEqual(r.status_code,200,r.text)
+        return r.json()["results"]
+
+    def test_sync_actual_tls_delta_snapshots_and_unchanged(self):
+        a=self.post("/api/sessions",{"title":"Synthetic allowed"}).json()["id"]
+        job=self.post("/api/task",{"text":"remind me in 60 minutes: Synthetic task"}).json()["id"]
+        with self.app.state.engine.tx() as c:
+            event=c.execute("SELECT id FROM events ORDER BY rowid DESC LIMIT 1").fetchone()["id"]
+        permitted=["notification.read:"+event,"session.read:"+a,"job.read:"+job,"status.read"]
+        did=self.enrolled(permitted)
+        reads=[{"operation":op,"cursor":None} for op in reversed(permitted)]
+        first=self.sync(did,reads)
+        self.assertEqual([r["operation"] for r in first],sorted(permitted))
+        self.assertTrue(all(r["changed"] and r["result"] is not None for r in first))
+        self.assertTrue(all(len(r["cursor"])==64 for r in first))
+        cursors=[{"operation":r["operation"],"cursor":r["cursor"]} for r in first]
+        second=self.sync(did,cursors)
+        self.assertTrue(all(not r["changed"] and r["result"] is None for r in second))
+        self.assertEqual([r["cursor"] for r in second],[r["cursor"] for r in first])
+        self.assertEqual(self.post("/api/sessions/"+a+"/rename",{"title":"Synthetic changed"}).status_code,200)
+        self.assertEqual(self.post("/api/tasks/"+job+"/cancel",{}).status_code,200)
+        third=self.sync(did,cursors)
+        changed={r["operation"]:r for r in third if r["changed"]}
+        self.assertEqual(set(changed),{"session.read:"+a,"job.read:"+job})
+        self.assertEqual(changed["session.read:"+a]["result"]["title"],"Synthetic changed")
+        self.assertEqual(changed["job.read:"+job]["result"]["status"],"cancelled")
+        self.assertEqual(set(changed["job.read:"+job]["result"]),{"id","kind","status","created_at","due_at"})
+        self.assertNotIn("Synthetic task",json.dumps(changed["job.read:"+job]))
+        # Activity notification scope is one exact metadata snapshot; task status
+        # change does not implicitly grant the new event or its message.
+        self.assertFalse(next(r for r in third if r["operation"].startswith("notification.read"))["changed"])
+        current=[{"operation":r["operation"],"cursor":r["cursor"]} for r in third]
+        self.assertEqual(self.owner.delete("/api/sessions/"+a+"?confirm=true",headers=self.h).status_code,200)
+        deleted=self.sync(did,current)
+        item=next(r for r in deleted if r["operation"]=="session.read:"+a)
+        self.assertTrue(item["changed"])
+        self.assertEqual(item["result"],{"status":"resource_unavailable"})
+
+    def test_sync_exact_grants_cursors_and_route_separation(self):
+        a=self.post("/api/sessions",{"title":"Shared exact resource"}).json()["id"]
+        b=self.post("/api/sessions",{"title":"Denied resource"}).json()["id"]
+        op="session.read:"+a
+        allowed=[{"operation":op,"cursor":None}]
+        key2=ec.generate_private_key(ec.SECP256R1())
+        d1=self.enrolled([op])
+        d2=self.enrolled([op],key2)
+        r1=self.sync(d1,allowed)[0]
+        r2=self.sync(d2,[{"operation":op,"cursor":r1["cursor"]}],key2)[0]
+        self.assertTrue(r2["changed"])
+        self.assertNotEqual(r1["cursor"],r2["cursor"])
+        self.assertEqual(self.sync_challenge(d1,allowed+[{"operation":"session.read:"+b,"cursor":None}]).status_code,403)
+        self.assertEqual(self.sync_challenge(d1,allowed+allowed).status_code,400)
+        self.assertEqual(self.sync_challenge(d1,[{"operation":op,"cursor":"bad"}]).status_code,400)
+        self.assertEqual(self.sync_challenge(d1,[{"operation":"terminal.run","cursor":None}]).status_code,403)
+        proof=self.sync_challenge(d1,allowed).json()
+        claims=json.loads(decode(proof["message"],1,4096))
+        self.assertEqual(claims["kind"],"sync")
+        self.assertEqual(claims["reads"],allowed)
+        claims["reads"]=[{"operation":op,"cursor":r1["cursor"]}]
+        tampered={**proof,"message":encode(json.dumps(claims).encode())}
+        self.assertEqual(self.sync_execute(d1,tampered).status_code,401)
+        self.assertEqual(self.sync_execute(d2,proof,key2).status_code,401)
+        self.assertEqual(self.execute(d1,proof).status_code,403)
+        self.assertEqual(self.sync_execute(d1,proof).status_code,200)
+        self.assertEqual(self.sync_execute(d1,proof).status_code,401)
+        ordinary=self.challenge(d1,op).json()
+        self.assertEqual(self.sync_execute(d1,ordinary).status_code,401)
+        self.assertEqual(self.execute(d1,ordinary).status_code,200)
+
+    def test_sync_expiry_stop_revocation_and_atomic_replay(self):
+        did=self.enrolled()
+        reads=[{"operation":"status.read","cursor":None}]
+        proof=self.sync_challenge(did,reads).json()
+        self.now+=REQUEST_TTL
+        self.assertEqual(self.sync_execute(did,proof).status_code,401)
+        proof=self.sync_challenge(did,reads).json()
+        self.post("/api/stop",{})
+        self.assertEqual(self.sync_challenge(did,reads).status_code,409)
+        self.assertEqual(self.sync_execute(did,proof).status_code,409)
+        self.post("/api/resume",{})
+        self.assertEqual(self.sync_execute(did,proof).status_code,401)
+        proof=self.sync_challenge(did,reads).json()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda _:self.sync_execute(did,proof).status_code,range(2)))
+        self.assertEqual(sorted(results),[200,401])
+        proof=self.sync_challenge(did,reads).json()
+        self.assertEqual(self.owner.delete("/api/phone-owner/devices/"+did,headers=self.h).status_code,200)
+        self.assertEqual(self.sync_execute(did,proof).status_code,401)
+        self.assertEqual(self.sync_challenge(did,reads).status_code,401)
+
+    def test_sync_real_byte_cap_no_partial_and_nonce_consumed(self):
+        # Large but valid-size Unicode messages in synthetic test database.
+        # 4 sessions x 20 messages x 2000 4-byte chars exceed 512 KiB.
+        import uuid
+        ids=[self.post("/api/sessions",{"title":"Synthetic large "+str(i)}).json()["id"] for i in range(4)]
+        engine=self.app.state.engine
+        with engine.tx() as c:
+            for sid in ids:
+                for _ in range(20):
+                    c.execute("INSERT INTO chat_messages VALUES(?,?,?,?,?,?)",
+                              (uuid.uuid4().hex,sid,"assistant",engine.enc(chr(0x1f642)*2000),"2026-12-30T00:00:00Z","completed"))
+        scopes=["session.read:"+sid for sid in ids]
+        did=self.enrolled(scopes)
+        reads=[{"operation":op,"cursor":None} for op in scopes]
+        ordinary=self.challenge(did,scopes[0]).json()
+        too_large=self.execute(did,ordinary)
+        self.assertEqual(too_large.status_code,413)
+        self.assertEqual(self.execute(did,ordinary).status_code,401)
+        proof=self.sync_challenge(did,reads).json()
+        response=self.sync_execute(did,proof)
+        self.assertEqual(response.status_code,413)
+        self.assertNotIn("results",response.json())
+        self.assertEqual(self.sync_execute(did,proof).status_code,401)
+        proof=self.sync_challenge(did,reads[:1]).json()
+        response=self.sync_execute(did,proof)
+        self.assertEqual(response.status_code,200,response.text[:200])
+        self.assertGreater(len(response.content),128*1024)
+        self.assertLessEqual(len(response.content),512*1024)
+
+    def test_tls_incomplete_body_deadline_and_encoding_denied(self):
+        with socket.create_connection(("127.0.0.1",self.bridge.port),timeout=4) as raw:
+            with self.ctx.wrap_socket(raw,server_hostname="127.0.0.1") as tls:
+                tls.settimeout(5)
+                tls.sendall((f"POST /api/phone/sync/challenge HTTP/1.1\r\nHost: 127.0.0.1:{self.bridge.port}\r\n"
+                             "Content-Type: application/json\r\nContent-Length: 10\r\n\r\n{").encode())
+                response=b""
+                while b"\r\n\r\n" not in response:
+                    chunk=tls.recv(4096)
+                    if not chunk:
+                        break
+                    response+=chunk
+                self.assertIn(b" 408 ",response.split(b"\r\n")[0])
+                self.assertIn(b"connection: close",response.lower())
+        self.assertEqual(self.mobile.post("/api/phone/sync/challenge",headers={"Content-Encoding":"gzip"},
+                         json={"device_id":"a"*32,"reads":[{"operation":"status.read","cursor":None}]}).status_code,415)
+
+
     def test_cert_rotation_invalidates_prior_device(self):
         did=self.enrolled()
         proof=self.challenge(did).json()
