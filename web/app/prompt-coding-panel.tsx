@@ -17,24 +17,23 @@ const explain=(e:unknown)=>e instanceof Error?e.message:"Local operation failed"
 export function PromptCodingPanel({token,request,stopped}:Props){
   const [prompt,setPrompt]=useState("create calculator that adds 2 and 3; expected 5");
   const [workspace,setWorkspace]=useState(""),[records,setRecords]=useState<Workspace[]>([]);
-  const [interactive,setInteractive]=useState(false),[previewHtml,setPreviewHtml]=useState("");
+  const [interactive,setInteractive]=useState(false);
   const [plan,setPlan]=useState<Plan|null>(null),[result,setResult]=useState<Result|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
   const generation=useRef(0);
   const clear=()=>{generation.current++;setPlan(null);};
-  useEffect(()=>{generation.current++;setPlan(null);setResult(null);setPreviewHtml("")},[token]);
+  useEffect(()=>{generation.current++;setPlan(null);setResult(null)},[token]);
   useEffect(()=>{if(stopped){generation.current++;setPlan(null)}},[stopped]);
   const run=async(fn:(g:number)=>Promise<void>)=>{const g=++generation.current;setBusy(true);setError("");try{await fn(g)}catch(e){if(g===generation.current)setError(explain(e))}finally{setBusy(false)}};
   const refresh=async()=>{const r=await request<{workspaces:Workspace[]}>("/api/coding-workbench/workspaces",token);setRecords(r.workspaces)};
-  const proposal=()=>run(async g=>{setPlan(null);setPreviewHtml("");const p=await request<Plan>("/api/coding-workbench/workflows/preview",token,post({prompt,interactive,...(workspace?{workspace_id:workspace}:{})}));if(g===generation.current)setPlan(p)});
+  const proposal=()=>run(async g=>{setPlan(null);const p=await request<Plan>("/api/coding-workbench/workflows/preview",token,post({prompt,interactive,...(workspace?{workspace_id:workspace}:{})}));if(g===generation.current)setPlan(p)});
   const approve=()=>run(async g=>{if(!plan)return;const exact=plan;setPlan(null);const r=await request<Result>("/api/coding-workbench/workflows/approve",token,post({approval_token:exact.approval_token}));if(g===generation.current){setResult(r);setWorkspace(r.workspace_id);await refresh()}});
-  const download=(render=false)=>run(async g=>{if(!result||!/^\/api\/coding-workbench\/workflows\/[a-f0-9]{32}\/artifact$/.test(result.artifact_url))return;
+  const download=()=>run(async()=>{if(!result||!/^\/api\/coding-workbench\/workflows\/[a-f0-9]{32}\/artifact$/.test(result.artifact_url))return;
     const raw=await fetch(result.artifact_url,{headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"same-origin",redirect:"error"});
     if(!raw.ok)throw new Error("Verified artifact download failed");const bytes=await raw.arrayBuffer();
     if(bytes.byteLength>65536)throw new Error("Artifact exceeded safe size");
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).map(x=>x.toString(16).padStart(2,"0")).join("");
     if(digest!==result.artifact_sha256)throw new Error("Artifact digest mismatch");
-    if(render){if(g===generation.current&&result.interactive&&result.visual_browser_verified)setPreviewHtml(new TextDecoder().decode(bytes));return;}
     const url=URL.createObjectURL(new Blob([bytes],{type:"text/html"}));const a=document.createElement("a");a.href=url;a.download=result.interactive?"verified-interactive-calculator.html":"verified-calculator.html";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
   return <section className="panel"><h2>One-prompt generated calculator</h2><p>Only the bounded arithmetic calculator template. A real local test checks current behavior, fixes only the displayed generated diff if needed, retests and saves verified HTML, optionally with real Chromium-tested offline interaction. No generic software agent, arbitrary code, shell or external Git push.</p>
@@ -45,7 +44,7 @@ export function PromptCodingPanel({token,request,stopped}:Props){
     <label><input type="checkbox" checked={interactive} disabled={busy||stopped} onChange={e=>{setInteractive(e.target.checked);clear()}}/> Generate interactive offline browser calculator (requires Chromium)</label>
     <button className="btn secondary" disabled={busy||stopped||!prompt.trim()} onClick={()=>void proposal()}>Preview exact workflow</button>
     {plan&&<article className="record"><h3>Review exact plan</h3><p>Expected output: {plan.expected}</p><ol>{plan.steps.map((s,i)=><li key={i}>{s}</li>)}</ol><h4>Proposed generated diff</h4><pre className="preview-output">{plan.approved_diff||"No declarative edit needed"}</pre>{plan.interactive&&<><h4>Exact approved HTML artifact (SHA-256 {plan.approved_artifact_sha256})</h4><pre className="preview-output">{plan.approved_artifact_diff}</pre></>}{plan.current_git_diff&&<><h4>Existing local diff</h4><pre className="preview-output">{plan.current_git_diff}</pre></>}<button className="btn" disabled={busy||stopped} onClick={()=>void approve()}>Approve exact workflow and local commit</button><button className="btn secondary" onClick={clear}>Discard plan</button></article>}
-    {result&&<article className="record"><h3>Verified actual output: {result.actual}</h3><p>Expected: {result.expected}. {result.fixed?"Bounded generated fix applied and retested.":"No bounded fix needed."}</p>{result.baseline&&<p>Initial actual test: {result.baseline.test}, result {result.baseline.actual}, requested {result.baseline.expected}.</p>}<p>Local commit: {result.commit_sha} ({result.branch}).</p><p>{result.interactive&&result.visual_browser_verified?"Offline interactive calculator: actual Chromium-tested typed inputs and clicks.":"Static generated HTML output, not interactive or browser-render verified."}</p><button className="btn secondary" disabled={busy} onClick={()=>void download()}>Download SHA-verified HTML output</button>{result.interactive&&result.visual_browser_verified&&<button className="btn secondary" disabled={busy||stopped} onClick={()=>void download(true)}>Open isolated interactive preview</button>}{previewHtml&&result.interactive&&!stopped&&<iframe title="Verified offline calculator" sandbox="allow-scripts" srcDoc={previewHtml} style={{width:"100%",minHeight:240,border:"1px solid currentColor"}}/>}<pre className="preview-output">{JSON.stringify(result.receipts,null,2)}</pre></article>}
+    {result&&<article className="record"><h3>Verified actual output: {result.actual}</h3><p>Expected: {result.expected}. {result.fixed?"Bounded generated fix applied and retested.":"No bounded fix needed."}</p>{result.baseline&&<p>Initial actual test: {result.baseline.test}, result {result.baseline.actual}, requested {result.baseline.expected}.</p>}<p>Local commit: {result.commit_sha} ({result.branch}).</p><p>{result.interactive&&result.visual_browser_verified?"Offline interactive calculator: actual Chromium-tested typed inputs and clicks. Download the verified HTML and open it locally in a browser.":"Static generated HTML output, not interactive or browser-render verified."}</p><button className="btn secondary" disabled={busy} onClick={()=>void download()}>Download SHA-verified HTML output</button><pre className="preview-output">{JSON.stringify(result.receipts,null,2)}</pre></article>}
   </section>;
 }
 
