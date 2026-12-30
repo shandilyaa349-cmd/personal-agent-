@@ -1,0 +1,38 @@
+{
+  "preview_status": 200,
+  "approve_status": 200,
+  "result": {
+    "status": "verified_synthetic_transaction_review",
+    "quote": {
+      "item": "Synthetic test crate",
+      "quantity": 3,
+      "currency": "USD",
+      "unit_price_cents": 1250,
+      "total_cents": 3750,
+      "review_url": "https://transaction.personal-agent.invalid/review?quantity=3",
+      "read_only": true,
+      "purchase_available": false,
+      "payment_available": false,
+      "real_account": false
+    },
+    "rendered": true,
+    "profile_restarted": true,
+    "cookie_persisted": true,
+    "authenticated_review": true,
+    "profile_removed": true,
+    "browser_contexts_closed": 2,
+    "real_credentials_used": false,
+    "real_account_connected": false,
+    "purchase_submitted": false,
+    "payment_made": false,
+    "network_policy": "deny_all_external; fixture responses fulfilled locally",
+    "receipts": {
+      "login_post": 1,
+      "authenticated_review": 1,
+      "blocked_mutation": 1,
+      "blocked_external": 1
+    },
+    "human_approval": "exact synthetic login and read-only review",
+    "arbitrary_browser_takeover": false
+  }
+}

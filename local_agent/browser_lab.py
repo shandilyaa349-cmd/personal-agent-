@@ -231,6 +231,8 @@ from .browser_navigation import router as navigation_router
 router.include_router(navigation_router)
 from .browser_session import router as fixture_session_router
 router.include_router(fixture_session_router)
+from .browser_transaction import router as transaction_router
+router.include_router(transaction_router)
 
 def invalidate_browser_approvals(app: object) -> None:
     from .browser_navigation import invalidate_scope
@@ -240,4 +242,8 @@ def invalidate_browser_approvals(app: object) -> None:
                 _PENDING.pop(token)
     invalidate_scope(app)
     from .browser_session import invalidate_sessions
-    invalidate_sessions(app)
+    from .browser_transaction import invalidate_transaction_sessions
+    try:
+        invalidate_transaction_sessions(app)
+    finally:
+        invalidate_sessions(app)
