@@ -22,6 +22,9 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-v09-workbench-ui-") as t
    project=c.post("/api/projects",json={"title":"Synthetic retrieval project","description":"Scoped synthetic project"});project.raise_for_status();pid=project.json()["id"]
    file=c.post("/api/task",json={"text":"workspace create: qa-fruit.txt\nMango orchards require careful irrigation and sunlight."});file.raise_for_status()
    c.post("/api/tasks/"+file.json()["id"]+"/approve").raise_for_status()
+   artifact=c.post("/api/task",json={"text":"document: Synthetic local attachment\nReviewed content"});artifact.raise_for_status()
+   if artifact.json()["status"]=="awaiting_approval":c.post("/api/tasks/"+artifact.json()["id"]+"/approve").raise_for_status()
+   assert c.get("/api/artifacts").json()["artifacts"]
    with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=os.environ["CHROMIUM_PATH"],headless=True)
     page=browser.new_page(viewport={"width":1360,"height":900})
@@ -128,6 +131,13 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-v09-workbench-ui-") as t
     page.get_by_role("heading",name="Page history").wait_for()
     page.get_by_role("button",name="Add checklist").click()
     page.get_by_label("Checklist item 1").fill("Verify receipt")
+    page.get_by_role("button",name="Add heading").click()
+    page.get_by_label("Heading text").fill("Synthetic heading")
+    page.get_by_role("button",name="Add tracker table").click()
+    page.get_by_label("Row 1, Item").fill("Synthetic item")
+    page.get_by_label("Row 1, Status").fill("Checked")
+    page.get_by_role("button",name="Add registered attachment").click()
+    page.get_by_label("Attachment label").fill("Synthetic attachment reference")
     page.get_by_role("button",name="Save page revision").click()
     page.get_by_role("button",name="View revision 2").wait_for()
     page.get_by_label("Comment for revision 2").fill("Synthetic page comment")
@@ -136,6 +146,7 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-v09-workbench-ui-") as t
     pages=c.get("/api/local-pages").json()["pages"];assert len(pages)==1
     stored=c.get("/api/local-pages/"+pages[0]["id"]).json()
     assert stored["current_revision"]==2 and stored["comments"][0]["body"]=="Synthetic page comment"
+    assert {b["type"] for b in stored["document"]["blocks"]}=={"paragraph","checklist","heading","table","attachment"}
     page.get_by_role("button",name="View revision 1").click()
     page.get_by_role("button",name="Prepare restore as new revision").click()
     page.get_by_role("button",name="Confirm revision restore").click()
@@ -159,6 +170,13 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-v09-workbench-ui-") as t
     page.get_by_role("button",name="Review enable").click()
     page.get_by_role("button",name="Confirm skill state change").click()
     expect(page.get_by_text("Enabled",exact=True).first).to_be_visible()
+    page.get_by_role("button",name="Prepare new version").click()
+    expect(page.get_by_label("Version",exact=True)).to_have_value("1.0.1")
+    page.get_by_role("button",name="Review skill manifest").click()
+    page.get_by_role("button",name="Approve reviewed skill import").click()
+    expect(page.get_by_label("Installed version").locator("option").filter(has_text="1.0.1")).to_have_count(1)
+    skills=c.get("/api/custom-skills").json()["skills"]
+    assert {x["version"] for x in skills if x["skill_id"]=="synthetic-v09-notes"}=={"1.0.0","1.0.1"}
     browser.close()
     print("PASS actual dashboard goal milestone + watch, local coding child/Git, scoped citation/fact, typed local page/version/comment/restore and skill test/disable/enable.",flush=True)
  finally:
