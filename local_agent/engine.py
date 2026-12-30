@@ -546,13 +546,13 @@ class Engine:
                 result=str(info.get("detail","Dispatch status unavailable"))[:4000]
             elif kind=="research":
                 from .research import research_public
-                info=research_public(payload)
+                info=research_public(payload,should_stop=self.stopped)
                 success=isinstance(info,dict) and info.get("status")=="fetched"
                 result=json.dumps(info,ensure_ascii=False)[:16000] if success else "Research result not verified"
             elif kind=="research_multiple":
                 from .research import research_multiple
                 args=json.loads(payload)
-                info=research_multiple(args["urls"],args["question"])
+                info=research_multiple(args["urls"],args["question"],should_stop=self.stopped)
                 success=isinstance(info,dict) and info.get("status")=="fetched"
                 result=json.dumps(info,ensure_ascii=False) if isinstance(info,dict) else "Research result not verified"
             else: raise RuntimeError("Unsupported external action")

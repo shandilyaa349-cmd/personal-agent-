@@ -9,6 +9,7 @@ import ssl
 import threading
 import time
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from typing import Callable
 
 MAX_BYTES = 256 * 1024
 MAX_HEADERS = 32 * 1024
@@ -264,12 +265,24 @@ def _clean(parts, limit):
     return " ".join(" ".join(parts).split())[:limit]
 
 
-def _research_single(url: str, deadline: float) -> dict:
+class _ResearchStopped(RuntimeError):
+    """Stop observed before a new network phase."""
+
+
+def _check_stop(should_stop):
+    if should_stop is not None and should_stop():
+        raise _ResearchStopped("Emergency stop active; request not started")
+
+
+def _research_single(url: str, deadline: float, *, should_stop: Callable[[], bool] | None = None) -> dict:
     """Internal fetch with absolute caller-specified deadline."""
     host, path, canonical = _validate_url(url)
     try:
+        _check_stop(should_stop)
         ip = _resolve(host, deadline)
+        _check_stop(should_stop)
         with _connect(host, ip, deadline) as sock:
+            _check_stop(should_stop)
             sock.settimeout(_remaining(deadline))
             sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
                           "User-Agent: PersonalAgentOS/0.3 (read-only research)\r\n"
@@ -286,9 +299,9 @@ def _research_single(url: str, deadline: float) -> dict:
             "untrusted_content": True}
 
 
-def research_public(url: str) -> dict:
+def research_public(url: str, *, should_stop: Callable[[], bool] | None = None) -> dict:
     """Fetch a single approved URL. Returned excerpt is untrusted webpage data."""
-    return _research_single(url, time.monotonic() + TIMEOUT_SECONDS)
+    return _research_single(url, time.monotonic() + TIMEOUT_SECONDS, should_stop=should_stop)
 
 
 def validate_research_urls(urls: list[str]) -> list[str]:
@@ -317,7 +330,7 @@ def _evidence_extract(excerpt: str, question: str) -> str:
     return best[:450]
 
 
-def research_multiple(urls: list[str], question: str = "") -> dict:
+def research_multiple(urls: list[str], question: str = "", *, should_stop: Callable[[], bool] | None = None) -> dict:
     """Fetch approved sources and compile literal, citation-labelled evidence.
 
     Every destination must be listed by the user and approved by the tool's
@@ -330,14 +343,19 @@ def research_multiple(urls: list[str], question: str = "") -> dict:
         raise ValueError("Research question must be at most 500 characters")
     deadline = time.monotonic() + MULTI_TIMEOUT_SECONDS
     sources, evidence = [], []
+    stop_observed = False
     for i, url in enumerate(canonical, 1):
         source_id = f"S{i}"
-        if time.monotonic() >= deadline:
+        if stop_observed or (should_stop is not None and should_stop()):
+            stop_observed = True
+            source = {"id": source_id, "url": url, "status": "not_attempted",
+                      "error": "Emergency stop active; request not started"}
+        elif time.monotonic() >= deadline:
             source = {"id": source_id, "url": url, "status": "not_attempted",
                       "error": "Research time budget exhausted"}
         else:
             try:
-                info = _research_single(url, min(deadline, time.monotonic() + TIMEOUT_SECONDS))
+                info = _research_single(url, min(deadline, time.monotonic() + TIMEOUT_SECONDS), should_stop=should_stop)
                 extract = _evidence_extract(info["excerpt"], question)
                 source = {"id": source_id, "url": url, "status": "fetched",
                           "title": info["title"], "excerpt": info["excerpt"][:900],
@@ -345,6 +363,10 @@ def research_multiple(urls: list[str], question: str = "") -> dict:
                           "untrusted_content": True}
                 if extract:
                     evidence.append(f"[{source_id}] {extract}")
+            except _ResearchStopped:
+                stop_observed = True
+                source = {"id": source_id, "url": url, "status": "not_attempted",
+                          "error": "Emergency stop active; HTTP request not started"}
             except ValueError:
                 source = {"id": source_id, "url": url, "status": "blocked",
                           "error": "Destination or response blocked by research safety policy"}

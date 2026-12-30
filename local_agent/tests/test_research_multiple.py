@@ -1,6 +1,7 @@
 """Multi-source research: real sockets in test-only fixture, no live-network claims."""
 import ipaddress
 import socket
+import threading
 import unittest
 from unittest.mock import patch
 from local_agent import research
@@ -92,6 +93,45 @@ class ResearchMultipleTests(unittest.TestCase):
         self.assertEqual(result["fetched_count"], 0)
         self.assertEqual(result["summary"], "")
         self.assertEqual([s["status"] for s in result["sources"]], ["failed", "failed"])
+
+    def test_stop_after_first_request_prevents_later_dns(self):
+        stopped = threading.Event()
+        started = threading.Event()
+        release = threading.Event()
+        results = []
+        def fixture(url, deadline, *, should_stop=None):
+            started.set()
+            self.assertTrue(release.wait(2))
+            return {"title": "Source", "excerpt": "Fetched before stop.", "fetched_at_utc": "fixture"}
+        with patch.object(research, "_research_single", side_effect=fixture) as fetch:
+            worker = threading.Thread(target=lambda: results.append(
+                research.research_multiple([URL_A, URL_B, "https://example.org/c"], should_stop=stopped.is_set)))
+            worker.start()
+            self.assertTrue(started.wait(2))
+            stopped.set()
+            release.set()
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(results[0]["status"], "partial")
+        self.assertEqual([s["status"] for s in results[0]["sources"]], ["fetched", "not_attempted", "not_attempted"])
+        self.assertIn("Emergency stop", results[0]["sources"][1]["error"])
+
+    def test_stop_during_dns_prevents_connection(self):
+        stopped = threading.Event()
+        def resolve(*args):
+            stopped.set()
+            return ipaddress.ip_address("93.184.216.34")
+        with patch.object(research, "_resolve", side_effect=resolve) as dns, patch.object(research, "_connect") as conn:
+            result = research.research_multiple([URL_A, URL_B], should_stop=stopped.is_set)
+        self.assertEqual(dns.call_count, 1)
+        conn.assert_not_called()
+        self.assertEqual([s["status"] for s in result["sources"]], ["not_attempted", "not_attempted"])
+
+    def test_stop_before_single_source_dns(self):
+        with patch.object(research, "_resolve") as dns, self.assertRaisesRegex(RuntimeError, "Emergency stop"):
+            research.research_public(URL_A, should_stop=lambda: True)
+        dns.assert_not_called()
 
     def test_exhausted_time_budget_does_not_attempt_requests(self):
         with patch.object(research, "MULTI_TIMEOUT_SECONDS", 0), patch.object(research, "_resolve") as resolve:

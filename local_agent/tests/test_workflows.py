@@ -123,7 +123,7 @@ class WorkflowTests(unittest.TestCase):
             self.engine.tick();fetch.assert_not_called()
             self.post("/api/tasks/"+row["id"]+"/approve")
             self.engine.tick()
-            fetch.assert_called_once_with("https://example.org/")
+            fetch.assert_called_once_with("https://example.org/",should_stop=self.app.state.engine.stopped)
             self.assertEqual(self.dashboard()["tasks"][0]["status"],"completed")
         with patch("local_agent.desktop_actions.execute_desktop_action",return_value={"dispatched":False,"status":"unsupported","detail":"Unsupported"}) as dispatch:
             row=self.task("open app: notepad").json()

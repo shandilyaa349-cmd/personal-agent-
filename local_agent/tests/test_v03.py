@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -126,13 +127,38 @@ class V03Tests(unittest.TestCase):
         self.assertTrue(packet["untrusted_content"])
         self.assertLess(len(packet["data"]),60)
         self.assertLessEqual(len(result["result"].encode()),32000)
+    def test_stop_during_multisource_prevents_next_dispatch(self):
+        row=self.task("research sources: https://example.org, https://example.com").json()
+        self.approve(row)
+        started=threading.Event();release=threading.Event()
+        def source(url,deadline,*,should_stop=None):
+            started.set()
+            if not release.wait(5): raise RuntimeError("Test timed out")
+            return {"title":"First source","excerpt":"First source text","fetched_at_utc":"test-fixture"}
+        with patch("local_agent.research._research_single",side_effect=source) as fetch:
+            worker=threading.Thread(target=self.engine.tick)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(3))
+                stopped=self.post("/api/stop")
+                self.assertEqual(stopped.status_code,200)
+                self.assertTrue(stopped.json()["stopped"])
+            finally:
+                release.set();worker.join(5)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(fetch.call_count,1)
+        task=self.dash()["tasks"][0]
+        self.assertEqual(task["status"],"failed")
+        packet=json.loads(task["result"])
+        self.assertEqual([source["status"] for source in packet["sources"]],["fetched","not_attempted"])
+        self.assertEqual(packet["status"],"partial")
     def test_multi_source_research_approval_and_partial_result(self):
         row=self.task("research sources: https://example.org, https://example.com\nCompare pages").json()
         self.assertEqual(row["status"],"awaiting_approval")
         with patch("local_agent.research.research_multiple",return_value={"status":"partial","sources":[{"url":"https://example.org/","status":"fetched"}]}) as research:
             self.run_ticks();research.assert_not_called()
             self.approve(row);self.run_ticks()
-            research.assert_called_once_with(["https://example.org/","https://example.com/"],"Compare pages")
+            research.assert_called_once_with(["https://example.org/","https://example.com/"],"Compare pages",should_stop=self.engine.stopped)
         item=self.dash()["tasks"][0]
         self.assertEqual(item["status"],"failed");self.assertIn("partial",item["result"])
 

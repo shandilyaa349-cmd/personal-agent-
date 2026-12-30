@@ -1,6 +1,6 @@
-# Personal Agent OS v0.3 — local-first personal assistant
+# Personal Agent OS v0.3.1 — local-first personal assistant
 
-An original Windows + Android and responsive web assistant inspired by publicly documented personal-agent capabilities. No paid API, compulsory cloud service, private third-party API, root access or copied branding. This is a tested functional beta, not full Muse/Dot parity or a production/security certification. Keep the previous installation until the new version passes your device acceptance.
+An original Windows + Android and responsive web assistant inspired by publicly documented personal-agent capabilities. No paid API, compulsory cloud service, private third-party API, root access or copied branding. This is a tested functional beta, not full Muse/Dot parity or a production/security certification. Keep the previous installation until the new version passes your device acceptance. v0.3.1 supersedes the first v0.3 Windows package by fixing a STOP race in multi-source research; the Android APK remains v0.3.0.
 
 ## Windows and web
 

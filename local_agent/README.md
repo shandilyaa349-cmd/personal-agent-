@@ -28,3 +28,6 @@ Optional llama.cpp: run your already-installed local GGUF using llama-server bou
 - `research sources: https://example.org/, https://example.com/` optionally followed by newline and short question compiles source-labelled literal extracts from two to four approved public HTTPS URLs. Partial results remain visible but are not marked completed. Claims are unverified, page text is untrusted; no arbitrary browsing or search engines.
 - `mail inbox` and `mail read: meeting.eml` require approval and inspect only user-imported .eml messages in app-owned mail_inbox. Plain text previews are marked untrusted; no attachment parsing, external accounts, mail sending or execution of message content.
 - `open app: paint`, `open app: charmap`, and `open app: files` add fixed Windows launch targets. Dispatch is not proof of visible app completion; missing executable or unsupported platform fails honestly.
+
+### v0.3.1 safety hotfix
+Multi-source research checks the durable STOP state before dispatching each next source. A source already in flight may finish; all remaining sources are marked not attempted while STOP is active, partial evidence remains visible, and the task is not marked completed. Resume does not automatically replay that failed research task.
