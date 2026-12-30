@@ -44,7 +44,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "chat_session_meta","chat_attachments","chat_message_attachments",
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
            "projects","project_sessions","project_memories","project_templates","project_template_runs",
-           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","project_source_discoveries","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","connector_manifests","generated_tools","objective_runs","objective_steps"}
+           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","project_source_discoveries","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","generated_websites","connector_manifests","generated_tools","objective_runs","objective_steps"}
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
@@ -228,7 +228,7 @@ def _fingerprint(root, files):
     return _hash(_dump(source))
 
 
-def _validate_db(db):
+def _validate_db(db,key=None):
     # Only known app tables; no arbitrary views or triggers may enter restore.
     db.execute("PRAGMA trusted_schema=OFF")
     rows=db.execute("SELECT type,name FROM sqlite_master WHERE type NOT IN ('index')").fetchall()
@@ -247,6 +247,15 @@ def _validate_db(db):
                 verify_artifact_record(*row)
         except (sqlite3.Error,ValueError,TypeError,KeyError,OSError):
             raise BackupError("Generated preview backup integrity failed") from None
+    if "generated_websites" in m._table_names(db):
+        from .website_workbench import verify_record,MAX_WEBSITES
+        try:
+            rows=db.execute("SELECT * FROM generated_websites ORDER BY site_id,revision LIMIT ?",(MAX_WEBSITES+1,)).fetchall()
+            if len(rows)>MAX_WEBSITES or (rows and key is None):raise ValueError("Invalid generated website registry")
+            validated={}
+            for row in rows:
+                verify_record(row,key,validated.get(row[3]));validated[row[0]]=row
+        except Exception:raise BackupError("Generated website backup integrity failed") from None
 
 
 def _disable(db):
@@ -337,7 +346,7 @@ def _snapshot(root, marker):
             # preserve executable DB triggers in an importable backup.
             for name in ("device_pairing_stop","local_review_stop","phone_stop"):
                 copy.execute(f"DROP TRIGGER IF EXISTS {name}")
-            _validate_db(copy)
+            _validate_db(copy,memory_key)
             copy.execute("PRAGMA secure_delete=ON")
             with copy: _disable(copy)
             copy.execute("VACUUM")  # discard deleted auth data and old pages
@@ -487,7 +496,7 @@ def _decode_payload(payload):
             raise BackupError("Backup size limit exceeded")
         with contextlib.closing(sqlite3.connect(":memory:")) as db:
             db.deserialize(database)
-            _validate_db(db)
+            _validate_db(db,key)
             tables=m._table_names(db)
             if _AUTH_TABLES & tables:
                 raise BackupError("Device authentication cannot be restored")
