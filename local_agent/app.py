@@ -44,6 +44,17 @@ class SessionTitle(BaseModel):
 class SessionArchive(BaseModel):
     model_config = ConfigDict(extra="forbid")
     archived: bool
+class MemoryEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1,max_length=2000)
+    expected_revision: int = Field(ge=1, strict=True)
+    confirm: bool = Field(strict=True)
+class MemoryEnabled(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+    expected_revision: int = Field(ge=1, strict=True)
+    confirm: bool = Field(strict=True)
+
 class ProfileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(max_length=80)
@@ -297,6 +308,19 @@ def create_app(root: Path | None = None) -> FastAPI:
     def cancel(task_id:str): return call(engine.cancel,task_id)
     @app.get("/api/memory/search",dependencies=[Depends(auth)])
     def search(q:str=Query(min_length=1,max_length=200)): return call(engine.search_memory,q)
+    @app.get("/api/memory/manage",dependencies=[Depends(auth)])
+    def manage_memory(q:str=Query(default="",max_length=200),include_disabled:bool=True):
+        return call(engine.manage_memory,q,include_disabled)
+    @app.get("/api/memory/{memory_id}",dependencies=[Depends(auth)])
+    def inspect_memory(memory_id:str): return call(engine.inspect_memory,memory_id)
+    @app.post("/api/memory/{memory_id}/edit",dependencies=[Depends(auth)])
+    def edit_memory(memory_id:str,req:MemoryEdit):
+        if not req.confirm: raise HTTPException(409,"Explicit confirmation required")
+        return call(engine.edit_memory,memory_id,req.text,req.expected_revision)
+    @app.post("/api/memory/{memory_id}/enabled",dependencies=[Depends(auth)])
+    def set_memory_enabled(memory_id:str,req:MemoryEnabled):
+        if not req.confirm: raise HTTPException(409,"Explicit confirmation required")
+        return call(engine.set_memory_enabled,memory_id,req.enabled,req.expected_revision)
     @app.post("/api/stop",dependencies=[Depends(auth)])
     def stop():
         result = engine.set_stop(True)

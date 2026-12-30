@@ -188,6 +188,15 @@ class Engine:
                 created_at TEXT NOT NULL, due_at TEXT, idem TEXT UNIQUE, request_hash TEXT NOT NULL)""")
             c.execute("""CREATE TABLE IF NOT EXISTS memory(id TEXT PRIMARY KEY, text BLOB NOT NULL,
                 created_at TEXT NOT NULL)""")
+            # Additive, idempotent migration preserves encrypted legacy memory and original timestamps.
+            memory_columns={row["name"] for row in c.execute("PRAGMA table_info(memory)")}
+            if "enabled" not in memory_columns:
+                c.execute("ALTER TABLE memory ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1))")
+            if "revision" not in memory_columns:
+                c.execute("ALTER TABLE memory ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>=1)")
+            if "updated_at" not in memory_columns:
+                c.execute("ALTER TABLE memory ADD COLUMN updated_at TEXT")
+            c.execute("UPDATE memory SET updated_at=created_at WHERE updated_at IS NULL")
             c.execute("""CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, kind TEXT NOT NULL,
                 message BLOB NOT NULL, created_at TEXT NOT NULL)""")
             c.execute("""CREATE TABLE IF NOT EXISTS workflow_steps(parent_id TEXT NOT NULL,idx INTEGER NOT NULL,
@@ -239,7 +248,60 @@ class Engine:
             return {"open_notepad":"Windows Notepad","open_calculator":"Windows Calculator","open_workspace":"Private generated artifacts folder","open_paint":"Windows Paint","open_charmap":"Windows Character Map","open_files":"Private text workspace folder"}[payload]
         return None
     def _memory(self,row):
-        d = dict(row); d["text"] = self.dec(d["text"]); return d
+        d=dict(row);d["text"]=self.dec(d["text"]);d["enabled"]=bool(d["enabled"])
+        d["provenance"]="explicit_remember_task" if d.get("source_task_id") else "legacy_unverified"
+        return d
+
+    def _memory_rows(self,c,where="",params=(),limit=100):
+        # Only the matching remember task ID is disclosed, never its historical payload or unrelated records.
+        sql=("SELECT m.*, CASE WHEN t.kind='remember' THEN t.id ELSE NULL END AS source_task_id "
+             "FROM memory m LEFT JOIN tasks t ON t.id=m.id ")
+        return c.execute(sql+where+" ORDER BY m.rowid DESC LIMIT ?",(*params,limit))
+
+    def _memory_one(self,c,memory_id):
+        if not re.fullmatch(r"[a-f0-9]{32}",memory_id):raise KeyError(memory_id)
+        row=self._memory_rows(c,"WHERE m.id=?",(memory_id,),1).fetchone()
+        if not row:raise KeyError(memory_id)
+        return self._memory(row)
+
+    def inspect_memory(self,memory_id):
+        with self.tx() as c:return self._memory_one(c,memory_id)
+
+    def manage_memory(self,query="",include_disabled=True):
+        query=query.strip().casefold()
+        if len(query)>200:raise ValueError("Search query cannot exceed 200 characters")
+        with self.tx() as c:
+            matches=[]
+            where="" if include_disabled else "WHERE m.enabled=1"
+            for row in self._memory_rows(c,where,limit=10000 if query else 100):
+                item=self._memory(row)
+                if query and query not in item["text"].casefold():continue
+                matches.append(item)
+                if len(matches)==100:break
+            return {"memory":matches,"limit":100}
+
+    def edit_memory(self,memory_id,text,expected_revision):
+        text=safe_text(text)
+        with self.tx() as c:
+            if self._stopped(c):raise RuntimeError("Emergency stop active")
+            current=self._memory_one(c,memory_id)
+            if current["revision"]!=expected_revision:raise RuntimeError("Memory changed; refresh before editing")
+            if current["text"]==text:return current
+            c.execute("UPDATE memory SET text=?,revision=revision+1,updated_at=? WHERE id=?",
+                      (self.enc(text),now(),memory_id))
+            self._event(c,"memory_edited","User-confirmed memory edit")
+            return self._memory_one(c,memory_id)
+
+    def set_memory_enabled(self,memory_id,enabled,expected_revision):
+        with self.tx() as c:
+            if self._stopped(c):raise RuntimeError("Emergency stop active")
+            current=self._memory_one(c,memory_id)
+            if current["revision"]!=expected_revision:raise RuntimeError("Memory changed; refresh before changing status")
+            if current["enabled"]==enabled:return current
+            c.execute("UPDATE memory SET enabled=?,revision=revision+1,updated_at=? WHERE id=?",
+                      (int(enabled),now(),memory_id))
+            self._event(c,"memory_enabled" if enabled else "memory_disabled","User-confirmed memory status change")
+            return self._memory_one(c,memory_id)
 
     def submit(self,text: str,idem: str | None):
         parts=commands_from_text(text)
@@ -445,11 +507,11 @@ class Engine:
         if not r or r["status"] not in ("pending","scheduled","approved"): return
         payload=self.dec(r["payload"]); kind=r["kind"]
         if kind=="remember":
-            c.execute("INSERT OR IGNORE INTO memory VALUES (?,?,?)",(task_id,self.enc(payload),now()))
+            c.execute("INSERT OR IGNORE INTO memory(id,text,created_at,updated_at) VALUES (?,?,?,?)",(task_id,self.enc(payload),now(),now()))
             assert c.execute("SELECT id FROM memory WHERE id=?",(task_id,)).fetchone()
             result="Memory saved"
         elif kind=="list_memory":
-            rows=c.execute("SELECT text FROM memory ORDER BY created_at DESC LIMIT 50").fetchall()
+            rows=c.execute("SELECT text FROM memory WHERE enabled=1 ORDER BY created_at DESC LIMIT 50").fetchall()
             result="\n".join(self.dec(row["text"]) for row in rows) or "No memories"
         elif kind=="note":
             # A generated filename, exclusive atomic staging and exact readback.
@@ -648,7 +710,7 @@ class Engine:
             raise ValueError("Search query must have 1–200 characters")
         with self.tx() as c:
             matches = []
-            for row in c.execute("SELECT * FROM memory ORDER BY rowid DESC LIMIT 10000"):
+            for row in self._memory_rows(c,"WHERE m.enabled=1",limit=10000):
                 item=self._memory(row)
                 if query in item["text"].casefold():
                     matches.append(item)
@@ -675,7 +737,7 @@ class Engine:
             for row in c.execute("SELECT * FROM events ORDER BY rowid DESC LIMIT 100"):
                 d=dict(row); d["message"]=self.dec(d["message"]); events.append(d)
             return {"tasks":[self._task(r,c) for r in c.execute("SELECT * FROM tasks WHERE NOT EXISTS(SELECT 1 FROM workflow_steps WHERE child_id=tasks.id) ORDER BY rowid DESC LIMIT 100")],
-                    "memory":[self._memory(r) for r in c.execute("SELECT * FROM memory ORDER BY rowid DESC LIMIT 100")],
+                    "memory":[self._memory(r) for r in self._memory_rows(c,limit=100)],
                     "events":events,"stopped":self._stopped(c),"artifacts":self._artifacts(c),
                     "schedules":[dict(r) for r in c.execute("SELECT * FROM schedules ORDER BY rowid DESC LIMIT 100")],
                     "workspace_files":self._workspace_files(c),"goals":self._goals(c)}
