@@ -34,6 +34,21 @@ class ComputerFixturePolicy(unittest.TestCase):
         self.assertIsNone(session.plan)
 
 
+    def test_unconfirmed_cleanup_and_superseded_approval_fail_closed(self):
+        from local_agent.computer_fixture import Manager
+        from unittest.mock import Mock
+        with TemporaryDirectory() as folder:
+            app=create_app(Path(folder));c=TestClient(app);c.headers["Authorization"]="Bearer "+app.state.engine.token
+            base="/api/computer-fixture"
+            old=c.post(base+"/launch/preview",json={"application_id":"owned_scratch_note"}).json()["approval_token"]
+            c.post(base+"/workflow/preview",json={"prompt":"Create reviewed scratch note: Local fixture"})
+            self.assertEqual(c.post(base+"/launch/approve",json={"application_id":"owned_scratch_note","approval_token":old}).status_code,403)
+            manager=Manager(app.state.engine);session=Session.__new__(Session);session.id="synthetic-unconfirmed"
+            session.done=Event();session.done.set();session.stop=Event();session.thread=Mock();session.thread.is_alive.return_value=False;session.shutdown_verified=False;manager.current=session
+            self.assertEqual(manager.lifecycle()["state"],"cleanup_unconfirmed")
+            closed=manager.close(session.id);self.assertFalse(closed["closed"]);self.assertFalse(closed["closing"])
+            with self.assertRaises(RuntimeError):manager.stop()
+
     def test_requires_auth_and_declared_scope(self):
         with TemporaryDirectory() as folder:
             app=create_app(Path(folder))

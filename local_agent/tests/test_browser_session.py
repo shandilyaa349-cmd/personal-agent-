@@ -145,6 +145,22 @@ class RenderedSessionTests(unittest.TestCase):
 
 
 class SessionPolicyTests(unittest.TestCase):
+    def test_unconfirmed_worker_has_no_closed_receipt_and_blocks_resume(self):
+        # Fault-injection only: a terminated worker lacking disconnect evidence.
+        from unittest.mock import Mock
+        with TemporaryDirectory() as folder:
+            app=create_app(Path(folder));client=TestClient(app);client.headers["Authorization"]="Bearer "+app.state.engine.token
+            worker=bs._Session(app);worker.thread=Mock();worker.thread.is_alive.return_value=False
+            with bs._LOCK:bs._LIVE[app]=worker
+            try:
+                base="/api/browser-lab/session";status=client.get(base+"/status").json()
+                self.assertEqual(status["state"],"cleanup_unconfirmed");self.assertFalse(status["closed"])
+                self.assertFalse(client.delete(base+"/"+worker.id).json()["closed"])
+                stop=client.post("/api/stop");self.assertEqual(stop.status_code,503);self.assertTrue(stop.json()["stopped"])
+                self.assertEqual(client.post("/api/resume").status_code,409)
+            finally:
+                with bs._LOCK:bs._LIVE.pop(app,None)
+
     def test_proxy_denies_any_forwarding(self):
         with bs._deny_proxy() as (url, rejected):
             local = urlsplit(url)
