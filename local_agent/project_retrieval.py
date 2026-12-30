@@ -92,6 +92,10 @@ class ProjectRetrieval:
                 association+=c.execute("SELECT r.project_id FROM objective_steps s JOIN objective_runs r ON r.id=s.run_id WHERE s.receipt_id=? AND r.project_id IS NOT NULL",(row["task_id"],)).fetchall()
             if any(r["project_id"]!=pid for r in association):
                 raise HTTPException(403,"Artifact belongs to another project")
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_research_reports'").fetchone():
+                report=c.execute("SELECT project_id FROM project_research_reports WHERE xlsx_id=? OR pdf_id=?",(reference,reference)).fetchone()
+                if report and report["project_id"]!=pid:
+                    raise HTTPException(403,"Research report artifact belongs to another project")
             fmt=Path(row["name"]).suffix.lower()[1:]
             mime={"docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","pdf":"application/pdf"}.get(fmt)
             if not mime or row["mime_type"]!=mime:

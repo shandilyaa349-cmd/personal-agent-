@@ -482,6 +482,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .objectives import ObjectiveStore, install_objectives
     objectives=ObjectiveStore(engine,app)
     install_objectives(app,objectives,auth,call,choose_model)
+    from .project_research_reports import install_research_reports
+    install_research_reports(app,engine,auth,local_review)
     install_phone_owner(app,phone_bridge,auth)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
