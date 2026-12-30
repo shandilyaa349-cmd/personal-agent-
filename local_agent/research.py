@@ -321,8 +321,8 @@ def _check_stop(should_stop):
         raise _ResearchStopped("Emergency stop active; request not started")
 
 
-def _research_single(url: str, deadline: float, *, should_stop: Callable[[], bool] | None = None, collect_links: bool = False) -> dict:
-    """Internal fetch with absolute caller-specified deadline."""
+def _fetch_document(url: str, deadline: float, *, should_stop: Callable[[], bool] | None = None) -> tuple[str,bytes]:
+    """One pinned TLS GET of bounded HTML bytes; no remote browser or redirect."""
     host, path, canonical = _validate_url(url)
     try:
         _check_stop(should_stop)
@@ -338,6 +338,18 @@ def _research_single(url: str, deadline: float, *, should_stop: Callable[[], boo
             html = _response(sock, deadline)
     except (OSError, ssl.SSLError) as exc:
         raise RuntimeError("Unable to fetch public HTTPS page") from exc
+    _check_stop(should_stop)
+    return canonical,html
+
+
+def fetch_public_document(url: str, *, should_stop: Callable[[], bool] | None = None) -> tuple[str,bytes]:
+    """Raw bounded external document for the approved inert rendered snapshot only."""
+    return _fetch_document(url,time.monotonic()+TIMEOUT_SECONDS,should_stop=should_stop)
+
+
+def _research_single(url: str, deadline: float, *, should_stop: Callable[[], bool] | None = None, collect_links: bool = False) -> dict:
+    """Internal fetch with absolute caller-specified deadline."""
+    canonical,html=_fetch_document(url,deadline,should_stop=should_stop)
     decoded=html.decode("utf-8",errors="replace")
     parser = _Text()
     parser.feed(decoded)

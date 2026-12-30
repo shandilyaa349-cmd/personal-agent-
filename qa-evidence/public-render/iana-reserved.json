@@ -1,0 +1,116 @@
+{
+  "status": "verified_rendered_snapshot",
+  "url": "https://www.iana.org/domains/reserved",
+  "mode": "pinned_external_document_snapshot",
+  "title": "IANA-managed Reserved Domains",
+  "source_body_sha256": "90365b3e1cba9c15ddaf7ffe4336afcc5b78f7a5131817dc4f33186999246d9f",
+  "source_body_bytes": 8673,
+  "browser_received_body_sha256": "90365b3e1cba9c15ddaf7ffe4336afcc5b78f7a5131817dc4f33186999246d9f",
+  "dom_visible_text_sha256": "5d9822acbcf095befdb5cb82cd313f4a70b82285c7a981d97501093d8843f377",
+  "verification": {
+    "title_matches_source": true,
+    "overlap_words": 197,
+    "dom_visible_word_count": 197
+  },
+  "screenshot_sha256": "355b8b966bae9bc3364d9530ab5c7467caa6c3fb63ff80772b81802f408b2204",
+  "navigation_receipts": {
+    "fulfilled": 1,
+    "other_requests_blocked": 0,
+    "sockets_blocked": 0
+  },
+  "link_candidates": [
+    {
+      "url": "https://www.iana.org/",
+      "label": "",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains",
+      "label": "Domains",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/protocols",
+      "label": "Protocols",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/numbers",
+      "label": "Numbers",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/about",
+      "label": "About",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/go/rfc2606",
+      "label": "RFC 2606",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/go/rfc6761",
+      "label": "RFC 6761",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.icann.org/en/announcements/details/successful-evaluations-of-test-idn-tlds-31-1-2008-en",
+      "label": "IDN Evaluation",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/assignments/special-use-domain-names",
+      "label": "Special-Use Domain Names",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/root",
+      "label": "Root Zone Management",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/root/db",
+      "label": "Top-Level Domains",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/root/files",
+      "label": "Files and Downloads",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/root/manage",
+      "label": "Manage Delegations",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/root/help",
+      "label": "Instructions & Guides",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/int",
+      "label": ".INT Registry",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/int/manage",
+      "label": "Register/modify an .INT domain",
+      "requires_new_approval": true
+    }
+  ],
+  "external_fetches": 1,
+  "browser_external_requests_forwarded": 0,
+  "interactive": false,
+  "scripts_enabled": false,
+  "subresources_loaded": false,
+  "cookies_used": false,
+  "credential_used": false,
+  "form_submission_available": false,
+  "arbitrary_takeover": false,
+  "untrusted_content": true,
+  "browser_live_website": false,
+  "note": "Rendered exact public HTML bytes via pinned TLS fetch and isolated Chromium. External images/styles/scripts, forms and navigation are blocked. Every link requires fresh scope approval.",
+  "browser_closed": true
+}

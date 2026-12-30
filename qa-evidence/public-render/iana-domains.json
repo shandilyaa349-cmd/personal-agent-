@@ -1,0 +1,116 @@
+{
+  "status": "verified_rendered_snapshot",
+  "url": "https://www.iana.org/domains",
+  "mode": "pinned_external_document_snapshot",
+  "title": "Domain Name Services",
+  "source_body_sha256": "5cadad9eef3e0aa6e5568ab1ce59070dcc8437e8748d9852497b8fb153a9f6d4",
+  "source_body_bytes": 7776,
+  "browser_received_body_sha256": "5cadad9eef3e0aa6e5568ab1ce59070dcc8437e8748d9852497b8fb153a9f6d4",
+  "dom_visible_text_sha256": "7ac9b67ccf0764d50fd27d605a2f58822d323e4e247b399482a51df6f15366cb",
+  "verification": {
+    "title_matches_source": true,
+    "overlap_words": 163,
+    "dom_visible_word_count": 163
+  },
+  "screenshot_sha256": "8a394e10da0a4bfbea2b7e2086653ea822a21ee53ca1b6ebf428b8e675b0610f",
+  "navigation_receipts": {
+    "fulfilled": 1,
+    "other_requests_blocked": 0,
+    "sockets_blocked": 0
+  },
+  "link_candidates": [
+    {
+      "url": "https://www.iana.org/",
+      "label": "",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/protocols",
+      "label": "Protocols",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/numbers",
+      "label": "Numbers",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/about",
+      "label": "About",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/root",
+      "label": "The DNS Root Zone The root is the upper-most part of the DNS hierarchy, and involves delegating administrative responsibility of \u201ctop-level domains\u201d, which are ",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/int",
+      "label": ".INT The .int top-level domain, designed for the sole use of cross-national organisations, such as treaty organisations, that do not naturally fit into a specif",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/arpa",
+      "label": ".ARPA The .arpa domain is used internally by Internet protocols for purposes not designed to be directly accessed, as defined in various technical standards.",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/idn-tables",
+      "label": "IDN Practices Repository A repository of permissible characters for different languages and writing systems provided for registration by different domain regist",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/lgrs",
+      "label": "Label Generation Rulesets The rules governing which characters may be used in internationalised domain names, and which labels are treated as variants of one an",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/dnssec",
+      "label": "Root Key Signing Key (DNSSEC) The Root Key Signing Key provides verification of the DNSSEC-signed root zone, administered through public key signing ceremonies ",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/reserved",
+      "label": "Reserved Domains Specially designated domains that are held to serve specialized purposes, such as avoiding conflicts with potential real-world usage.",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/root/db",
+      "label": "Top-Level Domains",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/root/files",
+      "label": "Files and Downloads",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/root/manage",
+      "label": "Manage Delegations",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/root/help",
+      "label": "Instructions & Guides",
+      "requires_new_approval": true
+    },
+    {
+      "url": "https://www.iana.org/domains/int/manage",
+      "label": "Register/modify an .INT domain",
+      "requires_new_approval": true
+    }
+  ],
+  "external_fetches": 1,
+  "browser_external_requests_forwarded": 0,
+  "interactive": false,
+  "scripts_enabled": false,
+  "subresources_loaded": false,
+  "cookies_used": false,
+  "credential_used": false,
+  "form_submission_available": false,
+  "arbitrary_takeover": false,
+  "untrusted_content": true,
+  "browser_live_website": false,
+  "note": "Rendered exact public HTML bytes via pinned TLS fetch and isolated Chromium. External images/styles/scripts, forms and navigation are blocked. Every link requires fresh scope approval.",
+  "browser_closed": true
+}
