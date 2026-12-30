@@ -457,6 +457,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     app.include_router(browser_lab_router,dependencies=[Depends(auth)])
     from .capability_registry import router as registry_router
     app.include_router(registry_router,dependencies=[Depends(auth)])
+    from .audit_snapshot import install_audit_snapshot
+    install_audit_snapshot(app,engine,auth)
     app.include_router(connector_access.router,dependencies=[Depends(auth)])
     from .mcp_local import install_mcp
     from .custom_skills import install_custom_skills
