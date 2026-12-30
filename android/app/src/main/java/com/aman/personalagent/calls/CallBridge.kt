@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +38,12 @@ object CallBridge {
     fun clear(): Unit = synchronized(lock) {
         _events.value = emptyList()
         seen.clear()
+    }
+
+    /** Explicit reviewed dialer hand-off only. Never ACTION_CALL or CALL_PHONE. */
+    internal fun dialerIntent(number: String): Intent {
+        require(number.matches(Regex("[+]?[0-9]{7,15}")))
+        return Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))
     }
 
     fun hasRole(context: Context): Boolean {

@@ -65,6 +65,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private var voice: OfflineVoice? = null
+    private var foreground = false
+    private fun voiceAllowed(): Boolean = VoiceSafety.mayInteract(
+        foreground, hasWindowFocus(),
+        getSharedPreferences("agent_control", MODE_PRIVATE).getBoolean("stopped", false)
+    )
+    private fun releaseVoice() {
+        val previous = voice
+        voice = null
+        previous?.close()
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
     private val roleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refresh++ }
@@ -78,8 +88,17 @@ class MainActivity : ComponentActivity() {
             )) { Dashboard() }
         }
     }
-    override fun onResume() { super.onResume(); refresh++ }
-    override fun onStop() { voice?.close(); voice = null; super.onStop() }
+    override fun onResume() { super.onResume(); foreground = true; refresh++ }
+    override fun onPause() {
+        foreground = false
+        releaseVoice()
+        super.onPause()
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) releaseVoice()
+    }
+    override fun onDestroy() { releaseVoice(); super.onDestroy() }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable private fun Dashboard() {
@@ -115,9 +134,9 @@ class MainActivity : ComponentActivity() {
             CallBridge.setEnabled(this, false); CallBridge.clear(); callEnabled = false
             LocalMemory.setEnabled(this, false); rememberMessages = false
             CommunicationTasks.setEnabled(this, false); tasksEnabled = false
-            voice?.close(); voice = null
+            releaseVoice()
             selected = null; draft = ""; confirmSend = false; deviceAction = null; pendingDocument = null
-            status = "Stopped. Monitoring, reply actions, call observation and scheduled work disabled. Stored memory can be erased separately."
+            status = "Stopped. Voice, monitoring, reply actions, call observation and scheduled work disabled. Stored memory can be erased separately."
         }
         val getSummary: () -> Unit = {
             scope.launch {
@@ -179,7 +198,7 @@ class MainActivity : ComponentActivity() {
                                 is DeviceAction.Timer -> Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH,action.minutes*60).putExtra(AlarmClock.EXTRA_SKIP_UI,false)
                                 is DeviceAction.Maps -> Intent(Intent.ACTION_VIEW,Uri.parse("geo:0,0?q="+Uri.encode(action.location)))
                                 is DeviceAction.Browser -> Intent(Intent.ACTION_VIEW,Uri.parse(action.address)).addCategory(Intent.CATEGORY_BROWSABLE)
-                                is DeviceAction.Dialer -> Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",action.number,null))
+                                is DeviceAction.Dialer -> CallBridge.dialerIntent(action.number)
                                 else -> error("Unsupported")
                             }
                             startActivity(intent)
@@ -253,15 +272,18 @@ class MainActivity : ComponentActivity() {
                             OutlinedTextField(command,{command=it.take(500)},label={Text("Task, note, reminder or device action")},modifier=Modifier.fillMaxWidth())
                             Text("Try the shortcuts below, then edit the example and review. Sensitive actions are never automatic.",color=Muted,fontSize=12.sp)
                             OutlinedButton(enabled=!stopped,onClick={
-                                if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                                if(!voiceAllowed()) status = "Voice requires a resumed, active agent."
+                                else if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                                 else {
                                     val v=voice ?: OfflineVoice(this@MainActivity).also { voice=it }
                                     v.listen(onText={ text ->
+                                        if(!voiceAllowed() || voice !== v) return@listen
                                         if(CommandRouter.parse(text)==LocalCommand.Stop) stopAll()
                                         else { command=text.take(500); status="Voice recognized. Review before running." }
-                                    },onError={status=it},language=language)
+                                    },onError={ if (voiceAllowed() && voice === v) status=it },language=language)
                                 }
                             }) { Text("Speak command offline") }
+                            TextButton(enabled=!stopped,onClick={ releaseVoice(); status="Voice cancelled." }) { Text("Cancel voice") }
                             Button(enabled=!stopped && command.isNotBlank(), onClick={
                                 val action=DeviceActionRouter.parse(command)
                                 if(action!=null) deviceAction=action
@@ -490,7 +512,7 @@ class MainActivity : ComponentActivity() {
                         }
                         item {
                             SettingCard("3 · Call screening", "Requires user-chosen Android call-screening role. Does not replace the phone dialer. No calls are blocked.") {
-                                Button(onClick = { CallBridge.roleRequest(this@MainActivity)?.let { roleRequest.launch(it) } ?: run { status = "Screening role unavailable or already held." } }) { Text("Request screening role") }
+                                Button(enabled = !stopped, onClick = { CallBridge.roleRequest(this@MainActivity)?.let { roleRequest.launch(it) } ?: run { status = "Screening role unavailable or already held." } }) { Text("Request screening role") }
                                 Row(verticalAlignment = Alignment.CenterVertically) { Text("Observe supported calls", Modifier.weight(1f)); Switch(callEnabled, enabled = !stopped, onCheckedChange = { CallBridge.setEnabled(this@MainActivity, it); callEnabled = it }) }
                             }
                         }
@@ -503,25 +525,33 @@ class MainActivity : ComponentActivity() {
                         }
                         item {
                             SettingCard("5 · Voice • on device only", "Press to listen. Supported commands: stop, summary and open inbox. No always-on mic. Device speech model must be installed.") {
-                                Button(onClick = {
-                                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                Button(enabled = !stopped, onClick = {
+                                    if (!voiceAllowed()) status = "Voice requires a resumed, active agent."
+                                    else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                                         microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                                     } else {
                                         val v = voice ?: OfflineVoice(this@MainActivity).also { voice = it }
                                         v.listen(onText = { text ->
+                                            if (!voiceAllowed() || voice !== v) return@listen
                                             when (parseVoiceCommand(text)) {
                                                 VoiceCommand.STOP -> stopAll()
                                                 VoiceCommand.SUMMARIZE -> getSummary()
                                                 VoiceCommand.OPEN_INBOX -> tab = 0
                                                 VoiceCommand.UNKNOWN -> status = "Command not supported. Say stop, summary or open inbox."
                                             }
-                                        }, onError = { status = it }, language = language)
+                                        }, onError = { if (voiceAllowed() && voice === v) status = it }, language = language)
                                     }
                                 }) { Text("Start offline voice command") }
-                                OutlinedButton(onClick = {
-                                    val v = voice ?: OfflineVoice(this@MainActivity).also { voice = it }
-                                    v.speak("Personal communicator is ready for review.", language) { ok -> status = if (ok) "Offline speech completed." else "Offline voice unavailable." }
+                                OutlinedButton(enabled = !stopped, onClick = {
+                                    if (!voiceAllowed()) status = "Voice requires a resumed, active agent."
+                                    else {
+                                        val v = voice ?: OfflineVoice(this@MainActivity).also { voice = it }
+                                        v.speak("Personal communicator is ready for review.", language) { ok ->
+                                            if (voiceAllowed() && voice === v) status = if (ok) "Offline speech completed." else "Offline voice unavailable."
+                                        }
+                                    }
                                 }) { Text("Test offline TTS") }
+                                TextButton(enabled = !stopped, onClick = { releaseVoice(); status = "Voice cancelled." }) { Text("Cancel voice") }
                             }
                         }
                         item { EmptyCard("Integration status", "Rule-based draft engine enabled. Llama.cpp, Sherpa-ONNX, desktop Ollama, WebRTC and official WhatsApp Business Calling are not integrated in this build. SIM and personal WhatsApp call audio are restricted.") }

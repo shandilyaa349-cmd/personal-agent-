@@ -18,3 +18,21 @@
 - New v0.3 router tests cover valid/invalid calendar, timer limits, map queries and sensitive data rejection; they do not launch a phone app. Physical device or emulator remains NOT RUN; ADB listed zero devices. All external Android intents, offline speech, scoped WhatsApp notifications, native text export, local AES-GCM key operations and actual timer delivery remain device acceptance checks. No external message or call executed.
 - Evidence in `../qa-evidence/android-v03-build.log`, `android-v03-apk-validation.txt`, `android-v03-test-summary.txt`, and `android-v03-router-jvm.txt`.
 - Full Gradle run **BUILD SUCCESSFUL in 6m08s**, all 56 tasks executed. Lint: 0 errors, 19 warnings (8 ApplySharedPref, 10 UseKtx, 1 KaptUsageInsteadOfKsp). See `../qa-evidence/android-v03-lint.txt`.
+
+## v0.4 voice/call hardening and device gate, 30 Dec 2026
+
+- Base source: development/v0.4-core commit 60cb19bebe328cb718f3ae3d32defb5158db106c.
+  That base's hosted Android CI passed; changed source must be built/tested again.
+- Windows actual adb devices -l: command executed via installed platform-tools, output
+  "List of devices attached" with no entries. No physical device or emulator was authorized,
+  no install, microphone access, WhatsApp access, phone audio or call performed.
+- Actual offline build command gradlew.bat testDebugUnitTest lintDebug assembleDebug --offline
+  failed before Gradle: JAVA_HOME unset and no java command in PATH. The visible Android SDK
+  had platform-tools/emulator/licenses/system-images, no platforms/build-tools.
+- Added foreground-only voice gate, immediate focus/lifecycle/STOP release, two Cancel voice
+  buttons, bounded one-shot recognition and TTS (15 seconds), stale provider epoch rejection,
+  and strict stopped-state Setup controls. Dialer hand-off now uses validated ACTION_DIAL
+  factory, while opt-in call screening still allows every call.
+- Added two JVM policy regression cases and two on-device instrumentation tests
+  for refused closed speech and dialer Intent (no call). They are NOT RUN at this revision;
+  hosted Gradle CI and an authorized physical phone are required.
