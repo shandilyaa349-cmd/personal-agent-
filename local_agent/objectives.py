@@ -1,0 +1,353 @@
+"""Durable reviewed task objectives with real bounded local specialist operations."""
+from __future__ import annotations
+import ast,hashlib,hmac,json,re,threading,time,uuid
+from .engine import safe_text
+from .workspace_files import create_file,read_file
+MAX_ATTEMPTS=2
+TERMINAL={'completed','failed','cancelled'}
+ROLES={
+ 'master_orchestrator':('coordinator','Exact reviewed dependency plan and durable state'),
+ 'research':('local','Project-only indexed lexical evidence'),
+ 'browser':('standalone_only','Interactive browser permissions and takeover are not objective tools'),
+ 'computer_use':('standalone_only','Interactive owned computer fixture controls are not objective tools'),
+ 'software_development':('local','Static Python structure inspection; no code execution or edits'),
+ 'testing':('local','Python syntax validation; no execution of supplied code'),
+ 'security':('local','Static Python risky construct inspection; not a security guarantee'),
+ 'document':('local','Generated note, DOCX, PDF, XLSX, PPTX'),
+ 'memory':('local','Explicit project-scoped memory search'),
+ 'communication':('local','Local EML draft only; no send'),
+ 'automation':('local','Durable local reminder scheduling'),
+ 'verification':('local','Exact registered artifact integrity or prior stage receipt'),
+ 'resource_optimization':('local','Actual OS memory counters and bounded recommendation'),
+ 'recovery':('local','Revalidate prior generated note/artifact receipt without overwrite'),
+ 'reporting':('local','Checklist or generated report from actual dependency receipts'),
+}
+def validate_objective(steps,project_id=None):
+    if project_id is not None and (not isinstance(project_id,str) or not re.fullmatch('[a-f0-9]{32}',project_id)):raise ValueError('Invalid project scope')
+    if not isinstance(steps,list) or not 1<=len(steps)<=15:raise ValueError('Objective needs one to fifteen stages')
+    result=[];ids=set()
+    for item in steps:
+        if not isinstance(item,dict) or set(item)!={'id','role','args','depends_on'}:raise ValueError('Invalid typed stage')
+        sid,role,args,deps=(item[k] for k in ('id','role','args','depends_on'))
+        if not isinstance(sid,str) or not re.fullmatch('[A-Za-z][A-Za-z0-9_-]{0,31}',sid) or sid in ids:raise ValueError('Invalid or duplicate stage ID')
+        ids.add(sid)
+        if not isinstance(deps,list) or len(deps)>14 or not all(isinstance(v,str) for v in deps) or len(set(deps))!=len(deps) or sid in deps:raise ValueError('Invalid dependencies')
+        if not isinstance(role,str) or role not in ROLES or ROLES[role][0]!='local' or not isinstance(args,dict):raise ValueError('Unsupported specialist role')
+        keys=set(args)
+        def text(key,limit=2000):
+            value=args.get(key)
+            if not isinstance(value,str):raise ValueError('Invalid text argument')
+            value=safe_text(value)
+            if len(value)>limit:raise ValueError('Text argument too long')
+            return value
+        if role in ('research','memory') and keys=={'query'} and project_id:clean={'query':text('query',200)}
+        elif role in ('software_development','testing','security') and keys=={'source'}:clean={'source':text('source')}
+        elif role=='document' and keys=={'kind','text'} and args['kind']=='note':clean={'kind':'note','text':text('text')}
+        elif role=='document' and keys=={'kind','title','body'} and args['kind'] in ('document','pdf','spreadsheet','presentation'):clean={'kind':args['kind'],'title':text('title',120),'body':text('body')}
+        elif role=='communication' and keys=={'subject','body'}:clean={'subject':text('subject',120),'body':text('body')}
+        elif role=='automation' and keys=={'seconds','text'} and type(args['seconds']) is int and 1<=args['seconds']<=999:clean={'seconds':args['seconds'],'text':text('text',1000)}
+        elif role=='verification' and keys=={'artifact_id'} and isinstance(args['artifact_id'],str) and re.fullmatch('[a-f0-9]{32}',args['artifact_id']):clean={'artifact_id':args['artifact_id']}
+        elif role in ('verification','recovery') and keys=={'stage_id'} and isinstance(args['stage_id'],str) and args['stage_id'] in deps:clean={'stage_id':args['stage_id']}
+        elif role=='resource_optimization' and not keys:clean={}
+        elif role=='reporting' and keys=={'kind','items'} and args['kind']=='checklist' and isinstance(args['items'],list) and 1<=len(args['items'])<=20 and all(isinstance(v,str) for v in args['items']):
+            items=[safe_text(v) for v in args['items']]
+            if sum(map(len,items))>4000:raise ValueError('Checklist too long')
+            clean={'kind':'checklist','items':items}
+        elif role=='reporting' and keys=={'kind','title'} and args['kind']=='report' and deps:clean={'kind':'report','title':text('title',120)}
+        else:raise ValueError('Invalid specialist arguments or missing project scope')
+        result.append({'id':sid,'role':role,'args':clean,'depends_on':deps})
+    if any(dep not in ids for step in result for dep in step['depends_on']):raise ValueError('Unknown dependency')
+    done=set()
+    while len(done)<len(ids):
+        more={s['id'] for s in result if set(s['depends_on'])<=done}
+        if more<=done:raise ValueError('Dependency cycle')
+        done|=more
+    return result
+
+def parse_commands(commands,project_id=None):
+    if not isinstance(commands,list) or not 1<=len(commands)<=15:raise ValueError('Invalid command plan')
+    steps=[]
+    for i,raw in enumerate(commands):
+        if not isinstance(raw,str):raise ValueError('Invalid command')
+        raw=raw.strip();raw=re.sub(r'(?i)^(?:create|make|write) (?:a )?checklist\s*:', 'checklist:',raw);raw=re.sub(r'(?i)^(?:create|write|make) (?:a )?note (?:about|on) ', 'note: ',raw)
+        if raw.lower().startswith('note:'):role='document';args={'kind':'note','text':raw[5:].strip()}
+        elif raw.lower().startswith('checklist:'):role='reporting';args={'kind':'checklist','items':[v.strip() for v in raw[10:].split('|')]}
+        elif raw.lower().startswith('research:'):role='research';args={'query':raw[9:].strip()}
+        elif raw.lower().startswith('memory:'):role='memory';args={'query':raw[7:].strip()}
+        elif raw.lower().startswith('report:'):role='reporting';args={'kind':'report','title':raw[7:].strip()}
+        elif raw.lower().startswith('document:') and '\n' in raw:
+            title,body=raw[9:].split('\n',1);role='document';args={'kind':'document','title':title.strip(),'body':body.strip()}
+        elif raw.lower().startswith('email draft:') and '\n' in raw:
+            subject,body=raw[12:].split('\n',1);role='communication';args={'subject':subject.strip(),'body':body.strip()}
+        else:raise ValueError('Unsupported objective command')
+        steps.append({'id':f'stage_{i+1}','role':role,'args':args,'depends_on':[f'stage_{i}'] if i else []})
+    return validate_objective(steps,project_id)
+
+class ObjectiveStore:
+    def __init__(self,engine,app):
+        self.engine=engine;self.app=app;self.tick_lock=threading.Lock()
+        with engine.tx() as c:
+            c.execute('''CREATE TABLE IF NOT EXISTS objective_runs(id TEXT PRIMARY KEY,title BLOB NOT NULL,project_id TEXT,prompt BLOB,source TEXT NOT NULL,plan_hash TEXT NOT NULL,state TEXT NOT NULL,created_at REAL NOT NULL,updated_at REAL NOT NULL,idem TEXT UNIQUE)''')
+            c.execute('''CREATE TABLE IF NOT EXISTS objective_steps(run_id TEXT NOT NULL,step_id TEXT NOT NULL,ordinal INTEGER NOT NULL,receipt_id TEXT UNIQUE NOT NULL,tool TEXT NOT NULL,args BLOB NOT NULL,deps BLOB NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL,next_try REAL NOT NULL,lease_until REAL,lease_token TEXT,result BLOB,started_at REAL,finished_at REAL,PRIMARY KEY(run_id,step_id))''')
+    def _row(self,c,rid):
+        row=c.execute('SELECT * FROM objective_runs WHERE id=?',(rid,)).fetchone()
+        if not row:raise KeyError(rid)
+        return row
+    def _view(self,c,row):
+        d={k:row[k] for k in ('id','project_id','source','plan_hash','state','created_at','updated_at')};d['status']=d['state'];d['title']=self.engine.dec(row['title']);d['prompt']=self.engine.dec(row['prompt']) if row['prompt'] else None;d['steps']=[]
+        for step in c.execute('SELECT * FROM objective_steps WHERE run_id=? ORDER BY ordinal',(row['id'],)):
+            d['steps'].append({'id':step['step_id'],'role':step['tool'],'args':json.loads(self.engine.dec(step['args'])),'depends_on':json.loads(self.engine.dec(step['deps'])),'state':step['state'],'attempts':step['attempts'],'started_at':step['started_at'],'finished_at':step['finished_at'],'result':json.loads(self.engine.dec(step['result'])) if step['result'] else None})
+        d['progress']={'completed':sum(s['state']=='completed' for s in d['steps']),'total':len(d['steps']),'failed':sum(s['state']=='failed' for s in d['steps'])};return d
+    def create(self,title,steps,project_id=None,prompt=None,source='typed',idem=None):
+        title=safe_text(title)
+        if len(title)>120:raise ValueError('Plan title too long')
+        steps=validate_objective(steps,project_id)
+        if idem is not None and not re.fullmatch('[A-Za-z0-9_-]{1,100}',idem):raise ValueError('Invalid idempotency key')
+        digest=hmac.new(self.engine.key_material,json.dumps([title,project_id,prompt,source,steps],sort_keys=True,ensure_ascii=False).encode(),hashlib.sha256).hexdigest()
+        with self.engine.tx() as c:
+            if project_id is not None and not c.execute('SELECT 1 FROM projects WHERE id=?',(project_id,)).fetchone():raise KeyError(project_id)
+            if idem is not None:
+                old=c.execute('SELECT * FROM objective_runs WHERE idem=?',(idem,)).fetchone()
+                if old:
+                    if old['plan_hash']!=digest:raise ValueError('Idempotency conflict')
+                    return self._view(c,old)
+            if self.engine._stopped(c):raise RuntimeError('Emergency stop active')
+            if c.execute('SELECT COUNT(*) FROM objective_runs').fetchone()[0]>=100:raise RuntimeError('Execution run limit reached')
+            rid=uuid.uuid4().hex;now=time.time()
+            c.execute('INSERT INTO objective_runs VALUES(?,?,?,?,?,?,?,?,?,?)',(rid,self.engine.enc(title),project_id,self.engine.enc(prompt) if prompt else None,source,digest,'awaiting_approval',now,now,idem))
+            for i,s in enumerate(steps):
+                c.execute('INSERT INTO objective_steps VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(rid,s['id'],i,uuid.uuid4().hex,s['role'],self.engine.enc(json.dumps(s['args'])),self.engine.enc(json.dumps(s['depends_on'])),'waiting',0,now,None,None,None,None,None))
+            return self._view(c,self._row(c,rid))
+    def list(self):
+        with self.engine.tx() as c:return {'objectives':[self._view(c,row) for row in c.execute('SELECT * FROM objective_runs ORDER BY rowid DESC')]}
+    def get(self,rid):
+        with self.engine.tx() as c:return self._view(c,self._row(c,rid))
+    def metrics(self):
+        with self.engine.tx() as c:
+            return {'run_states':{r['state']:r['n'] for r in c.execute('SELECT state,COUNT(*) n FROM objective_runs GROUP BY state')},'step_states':{r['state']:r['n'] for r in c.execute('SELECT state,COUNT(*) n FROM objective_steps GROUP BY state')},'total_attempts':c.execute('SELECT COALESCE(SUM(attempts),0) FROM objective_steps').fetchone()[0]}
+    def approve(self,rid,digest):
+        with self.engine.tx() as c:
+            row=self._row(c,rid)
+            if not hmac.compare_digest(row['plan_hash'],digest):raise ValueError('Approval does not match exact plan')
+            if self.engine._stopped(c):raise RuntimeError('Emergency stop active')
+            if row['state']=='awaiting_approval':c.execute("UPDATE objective_runs SET state='approved',updated_at=? WHERE id=?",(time.time(),rid))
+            elif row['state']=='cancelled':raise RuntimeError('Execution cancelled')
+            return self._view(c,self._row(c,rid))
+    def _cancel(self,c,rid):
+        c.execute("UPDATE objective_runs SET state='cancelled',updated_at=? WHERE id=? AND state NOT IN ('completed','failed','cancelled')",(time.time(),rid))
+        c.execute("UPDATE objective_steps SET state='cancelled',lease_token=NULL,lease_until=NULL,finished_at=? WHERE run_id=? AND state NOT IN ('completed','failed','cancelled')",(time.time(),rid))
+    def cancel(self,rid):
+        with self.engine.tx() as c:self._row(c,rid);self._cancel(c,rid);return self._view(c,self._row(c,rid))
+    def pause(self,rid):
+        with self.engine.tx() as c:
+            row=self._row(c,rid)
+            if row['state'] not in ('approved','running'):raise RuntimeError('Only approved or running execution can be paused')
+            # The executor holds engine.lock through each local effect and receipt.
+            # A claim not yet executed can be invalidated; retain its attempt count.
+            c.execute("UPDATE objective_steps SET state='retry',lease_until=NULL,lease_token=NULL,next_try=? WHERE run_id=? AND state='running'",(time.time(),rid))
+            c.execute("UPDATE objective_runs SET state='paused',updated_at=? WHERE id=?",(time.time(),rid))
+            return self._view(c,self._row(c,rid))
+    def resume(self,rid):
+        with self.engine.tx() as c:
+            row=self._row(c,rid)
+            if self.engine._stopped(c):raise RuntimeError('Emergency stop active')
+            if row['state']!='paused':raise RuntimeError('Only paused execution can resume')
+            c.execute("UPDATE objective_runs SET state='approved',updated_at=? WHERE id=?",(time.time(),rid))
+            return self._view(c,self._row(c,rid))
+    def stop(self):
+        with self.engine.tx() as c:
+            for row in c.execute("SELECT id FROM objective_runs WHERE state NOT IN ('completed','failed','cancelled')").fetchall():self._cancel(c,row['id'])
+    def _refresh(self,c,rid):
+        states=[r['state'] for r in c.execute('SELECT state FROM objective_steps WHERE run_id=?',(rid,))]
+        if states and all(s=='completed' for s in states):state='completed'
+        elif any(s=='failed' for s in states):
+            state='failed';c.execute("UPDATE objective_steps SET state='cancelled',lease_until=NULL,lease_token=NULL,finished_at=? WHERE run_id=? AND state IN ('waiting','retry')",(time.time(),rid))
+        else:state='running'
+        c.execute("UPDATE objective_runs SET state=?,updated_at=? WHERE id=? AND state IN ('approved','running')",(state,time.time(),rid))
+    def _claim(self):
+        with self.engine.tx() as c:
+            if self.engine._stopped(c):return None
+            now=time.time()
+            for run in c.execute("SELECT id FROM objective_runs WHERE state IN ('approved','running') ORDER BY rowid").fetchall():
+                rid=run['id'];rows=c.execute('SELECT * FROM objective_steps WHERE run_id=? ORDER BY ordinal',(rid,)).fetchall();states={r['step_id']:r['state'] for r in rows}
+                for r in rows:
+                    if r['state']=='running' and r['lease_until']>now:continue
+                    if r['state'] not in ('waiting','retry','running') or r['next_try']>now:continue
+                    if not all(states[d]=='completed' for d in json.loads(self.engine.dec(r['deps']))):continue
+                    if r['attempts']>=MAX_ATTEMPTS:
+                        c.execute("UPDATE objective_steps SET state='failed',lease_until=NULL,lease_token=NULL,result=?,finished_at=? WHERE run_id=? AND step_id=?",(self.engine.enc(json.dumps({'error':'Retry budget exhausted; no completion claimed'})),time.time(),rid,r['step_id']));self._refresh(c,rid);break
+                    token=uuid.uuid4().hex
+                    c.execute("UPDATE objective_steps SET state='running',attempts=attempts+1,lease_until=?,lease_token=?,started_at=COALESCE(started_at,?) WHERE run_id=? AND step_id=?",(now+30,token,now,rid,r['step_id']))
+                    c.execute("UPDATE objective_runs SET state='running',updated_at=? WHERE id=?",(now,rid))
+                    return rid,r['step_id'],token,r['receipt_id'],r['tool'],json.loads(self.engine.dec(r['args']))
+            return None
+    def _artifact(self,receipt,kind,title,body):
+        from .artifacts import create_artifact
+        info=create_artifact(self.engine.root,receipt,kind,title,body)
+        with self.engine.tx() as c:self.engine._store_artifact(c,receipt,info['path'],info['name'],info['mime_type'])
+        return self._verify_artifact(receipt)
+    def _verify_artifact(self,artifact_id):
+        data,name,mime=self.engine.artifact_download(artifact_id)
+        return {'artifact_id':artifact_id,'name':name,'mime_type':mime,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'note':'Registered local artifact integrity verified; claims not fact checked'}
+    def _dependency(self,c,rid,sid,dep):
+        current=c.execute('SELECT deps FROM objective_steps WHERE run_id=? AND step_id=?',(rid,sid)).fetchone()
+        if dep not in json.loads(self.engine.dec(current['deps'])):raise ValueError('Not an approved direct dependency')
+        row=c.execute("SELECT result FROM objective_steps WHERE run_id=? AND step_id=? AND state='completed'",(rid,dep)).fetchone()
+        if not row or not row['result']:raise RuntimeError('Dependency receipt unavailable')
+        return json.loads(self.engine.dec(row['result']))
+    def _compute(self,rid,sid,role,args,receipt):
+        with self.engine.tx() as c:
+            row=self._row(c,rid);pid=row['project_id']
+            if pid and not c.execute('SELECT 1 FROM projects WHERE id=?',(pid,)).fetchone():raise KeyError(pid)
+        if role=='document':
+            if args['kind']=='note':
+                text=args['text'];data=text.encode();relative=receipt+'.txt';digest=hashlib.sha256(data).hexdigest()
+                try:create_file(self.engine.workspace,relative,text)
+                except FileExistsError:pass
+                read_file(self.engine.workspace,relative,len(data),digest)
+                return {'path':'notes/'+relative,'bytes':len(data),'sha256':digest,'note':'Exact local note verified'}
+            return self._artifact(receipt,args['kind'],args['title'],args['body'])
+        if role=='communication':
+            result=self._artifact(receipt,'email_draft',args['subject'],args['body']);result['sent']=False;return result
+        if role=='automation':
+            task=self.engine.submit(f"remind me in {args['seconds']} seconds: {args['text']}",'objective-'+receipt)
+            return {'task_id':task['id'],'status':task['status'],'due_at':task['due_at'],'note':'Local reminder registered; delivery not claimed'}
+        if role=='research':
+            result=self.app.state.project_retrieval.retrieve(pid,args['query'],'lexical',5,False)
+            return {'scope':'project_only','project_id':pid,'matches':result.get('matches',[]),'untrusted_content':True,'note':'Indexed evidence only; no live web research or fact verification'}
+        if role=='memory':
+            from .project_store import ProjectStore
+            result=ProjectStore(self.engine).memory(pid,args['query'])
+            return {'scope':'project_only','project_id':pid,'memory':result['memory'][:10],'matched_count':len(result['memory'])}
+        if role in ('software_development','testing','security'):
+            try:tree=ast.parse(args['source'])
+            except SyntaxError as exc:return {'passed':False,'line':exc.lineno,'note':'Python syntax invalid; code not executed'}
+            if role=='testing':return {'passed':True,'checks':['Python AST syntax parsed'],'executed_code':False,'note':'Syntax check only, not behavioral tests'}
+            if role=='software_development':return {'functions':[n.name for n in ast.walk(tree) if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))],'classes':[n.name for n in ast.walk(tree) if isinstance(n,ast.ClassDef)],'executed_code':False,'note':'Static structure inspection; no edits or execution'}
+            findings=[]
+            for node in ast.walk(tree):
+                if isinstance(node,ast.Call):
+                    name=node.func.id if isinstance(node.func,ast.Name) else node.func.attr if isinstance(node.func,ast.Attribute) else ''
+                    if name in ('eval','exec','compile','__import__','system','Popen'):findings.append({'line':node.lineno,'pattern':name})
+                if isinstance(node,(ast.Import,ast.ImportFrom)):
+                    names=[a.name for a in node.names] if isinstance(node,ast.Import) else [node.module or '']
+                    for name in names:
+                        if name.split('.')[0] in ('subprocess','socket','requests','httpx','os'):findings.append({'line':node.lineno,'pattern':'review import '+name.split('.')[0]})
+            return {'findings':findings[:50],'executed_code':False,'note':'Static heuristic only; no security certification'}
+        if role=='resource_optimization':
+            from .resource_report import system_memory
+            counters=system_memory();available=counters['available_bytes']
+            if available is None:return {'passed':False,'note':'OS memory counters unavailable'}
+            return {'memory':counters,'recommendation':'Keep one local model and bounded workers' if available<2*1024**3 else 'Measure memory before increasing concurrency','note':'Observed counters; no resource setting changed'}
+        if role in ('verification','recovery'):
+            if 'artifact_id' in args:
+                artifact_id=args['artifact_id']
+                if pid:
+                    with self.engine.tx() as c:
+                        if not c.execute("SELECT 1 FROM project_documents WHERE project_id=? AND kind='artifact' AND reference=?",(pid,artifact_id)).fetchone():raise ValueError('Artifact not linked to this project')
+                return self._verify_artifact(artifact_id)
+            with self.engine.tx() as c:prior=self._dependency(c,rid,sid,args['stage_id'])
+            if 'artifact_id' in prior:
+                result=self._verify_artifact(prior['artifact_id'])
+                if result['sha256']!=prior['sha256']:raise RuntimeError('Receipt changed')
+            elif 'path' in prior and re.fullmatch(r'notes/[a-f0-9]{32}\.txt',prior['path']):
+                read_file(self.engine.workspace,prior['path'][6:],prior['bytes'],prior['sha256']);result={k:prior[k] for k in ('path','bytes','sha256')}
+            else:raise ValueError('Dependency has no recoverable file receipt')
+            result['source_stage']=args['stage_id'];result['note']='Existing receipt reverified; no overwrite or restoration claimed';return result
+        if role=='reporting':
+            if args['kind']=='checklist':return {'checklist':[{'number':n,'item':v,'done':False} for n,v in enumerate(args['items'],1)],'note':'Checklist built; items not executed'}
+            with self.engine.tx() as c:
+                deps=json.loads(self.engine.dec(c.execute('SELECT deps FROM objective_steps WHERE run_id=? AND step_id=?',(rid,sid)).fetchone()['deps']))
+                lines=[]
+                for dep in deps:
+                    prior=self._dependency(c,rid,sid,dep)
+                    facts=[]
+                    for key in ('artifact_id','path','bytes','sha256','status','due_at','matched_count','passed','sent','source_stage'):
+                        value=prior.get(key)
+                        if isinstance(value,(str,int,bool)):facts.append(key+'='+str(value)[:180])
+                    for key in ('checklist','matches','memory','findings','functions','classes'):
+                        if isinstance(prior.get(key),list):facts.append(key+'_count='+str(len(prior[key])))
+                    lines.append('Stage '+dep+': completed; '+('; '.join(facts) or 'receipt recorded')+'; '+str(prior.get('note','Recorded result'))[:200])
+            return self._artifact(receipt,'document',args['title'],'\n'.join(lines))
+        raise ValueError('Unsupported role')
+    def _perform(self,rid,sid,token,receipt,tool,args):
+        # Lock local note write + receipt commit together vs STOP/cancel; no long external call.
+        with self.engine.lock:
+            with self.engine.tx() as c:
+                step=c.execute('SELECT * FROM objective_steps WHERE run_id=? AND step_id=?',(rid,sid)).fetchone()
+                if not step or step['state']!='running' or step['lease_token']!=token:return
+                if self.engine._stopped(c):self._cancel(c,rid);return
+            try:result=self._compute(rid,sid,tool,args,receipt);state='failed' if result.get('passed') is False else 'completed'
+            except Exception:result={'error':'Local tool did not produce a verified result'};state='failed'
+            with self.engine.tx() as c:
+                step=c.execute('SELECT * FROM objective_steps WHERE run_id=? AND step_id=?',(rid,sid)).fetchone()
+                if not step or step['state']!='running' or step['lease_token']!=token:return
+                if state=='failed' and tool in ('research','memory','verification','resource_optimization','recovery') and step['attempts']<MAX_ATTEMPTS:state='retry'
+                c.execute('UPDATE objective_steps SET state=?,next_try=?,lease_until=NULL,lease_token=NULL,result=?,finished_at=? WHERE run_id=? AND step_id=?',(state,time.time()+1,self.engine.enc(json.dumps(result)),time.time() if state in TERMINAL else None,rid,sid))
+                self._refresh(c,rid)
+    def tick(self):
+        if not self.tick_lock.acquire(blocking=False):return
+        try:
+            claim=self._claim()
+            if claim:self._perform(*claim)
+        finally:self.tick_lock.release()
+
+from fastapi import Depends,HTTPException
+from pydantic import BaseModel,ConfigDict,Field
+import httpx
+class ObjectiveStep(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    id:str=Field(min_length=1,max_length=32)
+    role:str=Field(min_length=1,max_length=40)
+    args:dict
+    depends_on:list[str]=Field(default_factory=list,max_length=14)
+class ObjectiveInput(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    title:str=Field(default='Local objective',min_length=1,max_length=120)
+    prompt:str|None=Field(default=None,max_length=1500)
+    project_id:str|None=Field(default=None,max_length=32)
+    steps:list[ObjectiveStep]|None=Field(default=None,min_length=1,max_length=15)
+    idempotency_key:str|None=Field(default=None,max_length=100)
+class ObjectiveApproval(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    plan_hash:str=Field(pattern='^[a-f0-9]{64}$')
+
+def install_objectives(app,store,auth,call,choose_model):
+    guard=[Depends(auth)]
+    @app.get('/api/objectives/roles',dependencies=guard)
+    def roles():return {'roles':[{'id':k,'status':v[0],'description':v[1]} for k,v in ROLES.items()]}
+    def prepare(req):
+        prompt=call(safe_text,req.prompt) if req.prompt is not None else None
+        if req.steps is not None:return [s.model_dump() for s in req.steps],prompt,'typed'
+        if prompt is None:raise HTTPException(400,'Provide prompt or reviewed steps')
+        if store.engine.stopped():raise HTTPException(409,'Emergency stop active')
+        explicit=prompt.lower().startswith('workflow:')
+        commands=[v.strip() for v in prompt[9:].split(';')] if explicit else re.split(r'(?i),\s*then\s+|\s+and then\s+',prompt)
+        try:return parse_commands(commands,req.project_id),prompt,'deterministic'
+        except ValueError:
+            if explicit or len(commands)>1:raise HTTPException(400,'Unsupported explicit objective commands')
+        try:
+            choice=choose_model()
+            if not choice:raise HTTPException(503,'Use explicit local commands or configure local model')
+            provider,model,draft=choice
+            answer=draft('Return JSON array of safe local commands: note: TEXT; checklist: ITEM|ITEM; research: QUERY; memory: QUERY; report: TITLE. No external actions. Example ["note: Draft","checklist: Review|Finish"]. Request: '+prompt,model,planning=True)
+            return parse_commands(json.loads(answer),req.project_id),prompt,provider
+        except (ValueError,RuntimeError,httpx.HTTPError):raise HTTPException(422,'Local model did not return a valid objective plan')
+    @app.post('/api/objectives/plan',dependencies=guard)
+    def plan(req:ObjectiveInput):
+        steps,prompt,source=prepare(req);return {'steps':call(validate_objective,steps,req.project_id),'source':source,'executed':False}
+    @app.get('/api/objectives',dependencies=guard)
+    def listing():return call(store.list)
+    @app.post('/api/objectives',dependencies=guard)
+    def create(req:ObjectiveInput):
+        steps,prompt,source=prepare(req);return call(store.create,req.title,steps,req.project_id,prompt,source,req.idempotency_key)
+    @app.get('/api/objectives/{rid}',dependencies=guard)
+    def get(rid:str):return call(store.get,rid)
+    @app.post('/api/objectives/{rid}/approve',dependencies=guard)
+    def approve(rid:str,req:ObjectiveApproval):return call(store.approve,rid,req.plan_hash)
+    @app.post('/api/objectives/{rid}/pause',dependencies=guard)
+    def pause(rid:str):return call(store.pause,rid)
+    @app.post('/api/objectives/{rid}/resume',dependencies=guard)
+    def resume(rid:str):return call(store.resume,rid)
+    @app.post('/api/objectives/{rid}/cancel',dependencies=guard)
+    def cancel(rid:str):return call(store.cancel,rid)

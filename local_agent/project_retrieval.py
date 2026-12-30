@@ -88,6 +88,8 @@ class ProjectRetrieval:
             if not row:raise HTTPException(404,"Registered artifact unavailable")
             association=c.execute("""SELECT project_id FROM project_template_runs WHERE task_id=?
                 OR task_id IN (SELECT parent_id FROM workflow_steps WHERE child_id=?)""",(row["task_id"],row["task_id"])).fetchall()
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='objective_steps'").fetchone():
+                association+=c.execute("SELECT r.project_id FROM objective_steps s JOIN objective_runs r ON r.id=s.run_id WHERE s.receipt_id=? AND r.project_id IS NOT NULL",(row["task_id"],)).fetchall()
             if any(r["project_id"]!=pid for r in association):
                 raise HTTPException(403,"Artifact belongs to another project")
             fmt=Path(row["name"]).suffix.lower()[1:]

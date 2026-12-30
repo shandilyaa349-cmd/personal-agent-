@@ -133,6 +133,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 except Exception: pass
                 try: await asyncio.to_thread(insights.tick)
                 except Exception: pass
+                try: await asyncio.to_thread(objectives.tick)
+                except Exception: pass
                 await asyncio.sleep(.5)
         if phone_bridge is not None: await asyncio.to_thread(phone_bridge.start)
         runner=asyncio.create_task(scheduler())
@@ -417,6 +419,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("sessions", sessions.cancel_all),
                 ("specialists", specialists.stop_running),
                 ("autonomous", autonomous.stop),
+                ("objectives", objectives.stop),
                 ("goal_insights", insights.stop),
                 ("owned_desktop_editor", desktop_editor.stop),
                 ("owned_computer_fixture", computer_fixture.stop),
@@ -476,6 +479,9 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .project_facts import install_facts
     retrieval=install_retrieval(app,engine,auth,local_review)
     install_facts(app,engine,auth,retrieval)
+    from .objectives import ObjectiveStore, install_objectives
+    objectives=ObjectiveStore(engine,app)
+    install_objectives(app,objectives,auth,call,choose_model)
     install_phone_owner(app,phone_bridge,auth)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
