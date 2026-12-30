@@ -222,6 +222,8 @@ def run_browser(payload: BrowserLabRequest, request: Request):
 # Inert scoped public navigation (separate from the synthetic Chromium fixture).
 from .browser_navigation import router as navigation_router
 router.include_router(navigation_router)
+from .browser_session import router as fixture_session_router
+router.include_router(fixture_session_router)
 
 def invalidate_browser_approvals(app: object) -> None:
     from .browser_navigation import invalidate_scope
@@ -230,3 +232,5 @@ def invalidate_browser_approvals(app: object) -> None:
             if _PENDING[token][2] is app:
                 _PENDING.pop(token)
     invalidate_scope(app)
+    from .browser_session import invalidate_sessions
+    invalidate_sessions(app)

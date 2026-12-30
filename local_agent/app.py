@@ -99,6 +99,8 @@ def create_app(root: Path | None = None) -> FastAPI:
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
             specialists.close()
             with contextlib.suppress(asyncio.CancelledError): await runner
+            from .browser_session import invalidate_sessions
+            invalidate_sessions(application)
     app=FastAPI(title="Personal Agent",lifespan=lifespan)
     app.state.engine=engine
     app.state.connector_access=connector_access
