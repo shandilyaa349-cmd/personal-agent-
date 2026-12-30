@@ -70,7 +70,14 @@ def _browser_path() -> str | None:
     system = shutil.which("chromium")
     if system == "/usr/bin/chromium" and not Path("/usr/lib/chromium/chromium").exists():
         return None
-    return system
+    if system:
+        return system
+    if os.name == "nt":
+        for installed in (r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                          r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"):
+            if Path(installed).is_file():
+                return installed
+    return None
 
 
 def _available() -> bool:
