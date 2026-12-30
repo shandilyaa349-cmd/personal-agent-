@@ -12,7 +12,7 @@ async def synthetic_model(*args):
     await asyncio.sleep(2)
     yield "Part two completed."
 
-with tempfile.TemporaryDirectory(prefix="workbench-v11-") as temp, patch.dict(os.environ,{"PERSONAL_AGENT_OLLAMA_MODEL":"synthetic-fixture","PERSONAL_AGENT_LLAMA_MODEL":""}), patch("local_agent.app.model_stream",synthetic_model):
+with tempfile.TemporaryDirectory(prefix="workbench-v11-") as temp, patch.dict(os.environ,{"PERSONAL_AGENT_OLLAMA_MODEL":"synthetic-fixture","PERSONAL_AGENT_LLAMA_MODEL":""}), patch("local_agent.app.model_stream",synthetic_model), patch("local_agent.resource_report.system_memory",return_value={"available_bytes":5*1024**3,"source":"synthetic CI admission fixture"}):
     app=create_app(Path(temp));token=app.state.engine.token
     sock=socket.socket();sock.bind(("127.0.0.1",0));sock.listen(32)
     url=f"http://127.0.0.1:{sock.getsockname()[1]}"
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="workbench-v11-") as temp, patch.dict(os
         assert server.started
         auth={"Authorization":"Bearer "+token}
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(executable_path=os.environ["CHROMIUM_PATH"],headless=False,args=["--disable-background-networking","--no-first-run"])
+            browser=pw.chromium.launch(executable_path=os.environ["CHROMIUM_PATH"],headless=os.getenv("PERSONAL_AGENT_HEADED")!="1",args=["--disable-background-networking","--no-first-run"])
             page=browser.new_page(viewport={"width":1440,"height":900})
             page.route("**/*",lambda r:r.continue_() if r.request.url.startswith(url+"/") else r.abort())
             def connect():

@@ -141,7 +141,7 @@ jobs:
         run: |
 
           test -x "$PERSONAL_AGENT_CHROMIUM_PATH"
-          python -m unittest local_agent.tests.test_browser_lab local_agent.tests.test_browser_session local_agent.tests.test_browser_journey -v
+          python -m unittest local_agent.tests.test_browser_lab local_agent.tests.test_browser_session local_agent.tests.test_browser_journey local_agent.tests.test_browser_transaction -v
           export CHROMIUM_PATH="$PERSONAL_AGENT_CHROMIUM_PATH"
           python web/tests/stream_browser_smoke.py
           python web/tests/secure_controls_smoke.py
@@ -158,6 +158,8 @@ jobs:
           python web/tests/workspace_resize_smoke.py
           python web/tests/generated_tools_smoke.py
           python web/tests/interactive_download_smoke.py
+          python web/tests/workbench_experience_smoke.py
+          python web/tests/isolated_worker_ui_smoke.py
 
   android-emulator:
     if: github.event_name != 'schedule'
