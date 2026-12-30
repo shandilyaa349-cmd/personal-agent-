@@ -37,8 +37,10 @@ class GitHubRepositoryReader:
         self._vault = vault
         self._transport = _transport
 
-    def read_metadata(self, grant_id: str, owner: str, repo: str):
+    def read_metadata(self, grant_id: str, owner: str, repo: str, *, should_abort=None):
         target = repository_target(owner, repo)
+        if should_abort is not None and should_abort():
+            raise GitHubReadError("Read cancelled before credential access")
         token = self._vault._read_for_adapter(grant_id, "github", target, "github.read")
         if not token.isascii() or not re.fullmatch(r"[A-Za-z0-9_\-.]{1,1024}", token):
             raise GitHubReadError("GitHub credential format is unsupported")
@@ -47,6 +49,8 @@ class GitHubRepositoryReader:
             deadline = time.monotonic() + 15
             with httpx.Client(timeout=httpx.Timeout(8.0, connect=4.0), follow_redirects=False,
                               trust_env=False, transport=self._transport) as client:
+                if should_abort is not None and should_abort():
+                    raise GitHubReadError("Read cancelled before dispatch")
                 with client.stream("GET", url, headers={
                     "Authorization": "Bearer " + token,
                     "Accept": "application/vnd.github+json",
@@ -60,6 +64,8 @@ class GitHubRepositoryReader:
                         raise GitHubReadError("GitHub response encoding is unsupported")
                     raw = bytearray()
                     for chunk in res.iter_bytes():
+                        if should_abort is not None and should_abort():
+                            raise GitHubReadError("Read cancelled; response discarded")
                         if time.monotonic() > deadline or len(raw) + len(chunk) > _MAX_BODY:
                             raise GitHubReadError("GitHub response exceeded the safe limit")
                         raw.extend(chunk)
