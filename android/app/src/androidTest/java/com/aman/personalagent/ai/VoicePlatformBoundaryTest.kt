@@ -28,6 +28,20 @@ class VoicePlatformBoundaryTest {
         assertFalse(spoken.get())
     }
 
+    @Test fun finishInputNeverStartsOrRevivesMutedOrClosedVoice() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val phases=mutableListOf<VoicePhase>()
+            val voice=OfflineVoice(instrumentation.targetContext,foregroundConsent={false},onPhase={phases.add(it)})
+            assertFalse(voice.finishInput())
+            assertFalse(voice.listen(onText={fail("Muted recognition should not start")},onError={}))
+            assertFalse(voice.finishInput())
+            voice.close()
+            assertFalse(voice.finishInput())
+            assertEquals(listOf(VoicePhase.CLOSED),phases)
+        }
+    }
+
     @Test fun dialerIntentNeverPlacesCall() {
         val number = "+919876543210"
         val intent = CallBridge.dialerIntent(number)

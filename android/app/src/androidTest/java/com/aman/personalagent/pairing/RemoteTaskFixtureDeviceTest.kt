@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 /** Two-stage disposable hosted emulator fixture. Never runs on a physical phone or default suite. */
 @RunWith(AndroidJUnit4::class)
 class RemoteTaskFixtureDeviceTest {
-    private val alias="personal_agent_remote_fixture_v11"
+    private val alias="personal_agent_remote_fixture_v12"
     private val fixtureText="Synthetic Android emulator remote memory"
 
     private fun fixture() = InstrumentationRegistry.getInstrumentation().also { instrumentation ->
@@ -23,7 +23,7 @@ class RemoteTaskFixtureDeviceTest {
         assumeTrue("Disposable explicitly marked remote-task CI emulator only",
             args.getString("personalAgentFixtureOnly")=="true" &&
             args.getString("remoteTaskFixtureOnly")=="true" && emulator &&
-            instrumentation.targetContext.packageName=="com.aman.personalagent.candidate.v11")
+            instrumentation.targetContext.packageName=="com.aman.personalagent.candidate.v12")
     }
 
     @Test fun prepareIdentity() {

@@ -71,6 +71,14 @@ class MainActivity : ComponentActivity() {
     private var voice: OfflineVoice? = null
     private var voiceMuted by mutableStateOf(true)
     private var voicePhase by mutableStateOf(VoicePhase.IDLE)
+    private var voiceReview by mutableStateOf<String?>(null)
+    private var command by mutableStateOf("")
+    private var voiceOrigin: String?=null
+    private fun discardVoiceReview() {
+        if(voiceOrigin!=null && voiceOrigin==command) command=""
+        voiceOrigin=null
+        voiceReview=null
+    }
     private var transcriptDraft by mutableStateOf<TranscriptDraft?>(null)
     private var transcriptStatus by mutableStateOf("No transcript selected.")
     private var transcriptSaving by mutableStateOf(false)
@@ -169,6 +177,7 @@ class MainActivity : ComponentActivity() {
     private fun releaseVoice() {
         val previous=voice
         voice=null
+        discardVoiceReview()
         previous?.close()
         voicePhase=VoicePhase.IDLE
     }
@@ -189,6 +198,9 @@ class MainActivity : ComponentActivity() {
     private fun voiceStateLabel(): String = if (voiceMuted) "VOICE MUTED" else when(voicePhase) {
         VoicePhase.IDLE, VoicePhase.CLOSED -> "VOICE READY (not listening)"
         VoicePhase.LISTEN_REQUESTED -> "ON-DEVICE LISTEN REQUEST ACTIVE"
+        VoicePhase.LISTEN_READY -> "ON-DEVICE PROVIDER READY"
+        VoicePhase.SPEECH_DETECTED -> "SPEECH DETECTED BY PROVIDER"
+        VoicePhase.RESULT_PENDING -> "WAITING FOR FINAL RECOGNITION"
         VoicePhase.SPEECH_PREPARING -> "PREPARING OFFLINE SPEECH"
         VoicePhase.SPEAKING -> "OFFLINE SPEECH ACTIVE"
     }
@@ -197,7 +209,7 @@ class MainActivity : ComponentActivity() {
         lateinit var instance: OfflineVoice
         instance=OfflineVoice(this,foregroundConsent=::voiceAllowed,onPhase={ phase ->
             if(voice===instance) {
-                if(phase==VoicePhase.CLOSED) { voice=null;voiceMuted=true;voicePhase=VoicePhase.IDLE }
+                if(phase==VoicePhase.CLOSED) { voice=null;discardVoiceReview();voiceMuted=true;voicePhase=VoicePhase.IDLE }
                 else voicePhase=phase
             }
         })
@@ -270,7 +282,6 @@ class MainActivity : ComponentActivity() {
         var summaryScheduling by remember { mutableStateOf(false) }
         var tab by remember { mutableIntStateOf(4) }
         val entries by LocalMemory.dao(this).entries().collectAsStateWithLifecycle(initialValue=emptyList())
-        var command by remember { mutableStateOf("") }
         var recordFilter by remember { mutableStateOf("All") }
         var deviceAction by remember { mutableStateOf<DeviceAction?>(null) }
         val agentPrefs = remember { getSharedPreferences("agent_control", MODE_PRIVATE) }
@@ -437,22 +448,45 @@ class MainActivity : ComponentActivity() {
                             Text("How can I help?", fontSize=22.sp,fontWeight=FontWeight.Bold)
                             Text("Local command engine • no cloud or account needed", color=Muted)
                             if(stopped) Button(onClick={agentPrefs.edit().putBoolean("stopped",false).commit(); stopped=false; status="Agent resumed. Other permissions stay disabled."}) { Text("Resume agent") }
-                            OutlinedTextField(command,{command=it.take(500)},label={Text("Task, note, reminder or device action")},modifier=Modifier.fillMaxWidth())
+                            OutlinedTextField(command,{command=it.take(500); voiceOrigin=null; voiceReview=null},label={Text("Task, note, reminder or device action")},modifier=Modifier.fillMaxWidth())
                             Text("Try the shortcuts below, then edit the example and review. Sensitive actions are never automatic.",color=Muted,fontSize=12.sp)
                             OutlinedButton(enabled=!stopped&&!voiceMuted&&voicePhase==VoicePhase.IDLE,onClick={
                                 if(!voiceAllowed()) status = "Voice requires a resumed, active agent."
                                 else if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                                 else {
+                                    discardVoiceReview()
                                     val v=voiceInstance()
                                     v.listen(onText={ text ->
                                         if(!voiceAllowed() || voice !== v) return@listen
                                         if(CommandRouter.parse(text)==LocalCommand.Stop) stopAll()
-                                        else { command=text.take(500); status="Voice recognized. Review before running." }
+                                        else {
+                                            command=text.take(500)
+                                            voiceOrigin=command
+                                            voiceReview=VoiceReview.reply(language,CommandRouter.parse(text)!=LocalCommand.Unsupported || DeviceActionRouter.parse(text)!=null)
+                                            status="Final voice input recognized. Review before running; no command was executed."
+                                        }
                                     },onError={ if (voiceAllowed() && voice === v) status=it },language=language)
                                 }
                             }) { Text("Speak command offline") }
-                            TextButton(enabled=!stopped,onClick={ releaseVoice(); status="Voice cancelled." }) { Text("Cancel voice") }
+                            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                                TextButton(enabled=!stopped&&!voiceMuted&&InputTurn.canFinish(voicePhase),onClick={
+                                    status=if(voice?.finishInput()==true) "Finishing this input turn; waiting for the final result." else "No input turn could be finished."
+                                }) { Text("Finish input") }
+                                TextButton(enabled=!stopped,onClick={ releaseVoice(); status="Voice cancelled." }) { Text("Cancel voice") }
+                            }
+                            voiceReview?.let { response ->
+                                Text(response,color=Muted,fontSize=13.sp)
+                                OutlinedButton(enabled=!stopped&&!voiceMuted&&voicePhase==VoicePhase.IDLE,onClick={
+                                    if(voiceAllowed()) {
+                                        val v=voiceInstance()
+                                        v.speak(response,language){ok->if(voiceAllowed()&&voice===v)status=if(ok) "Offline review response spoken." else "Offline speech unavailable."}
+                                    }
+                                }) { Text("Speak review response") }
+                                Text("Local scripted acknowledgment only, not an AI answer or executed task.",color=Muted,fontSize=12.sp)
+                            }
                             Button(enabled=!stopped && command.isNotBlank(), onClick={
+                                // Explicit owner execution retires the voice acknowledgment.
+                                voiceOrigin=null;voiceReview=null
                                 val action=DeviceActionRouter.parse(command)
                                 if(action!=null) deviceAction=action
                                 else {
@@ -740,6 +774,9 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }) { Text("Test offline TTS") }
+                                TextButton(enabled=!stopped&&!voiceMuted&&InputTurn.canFinish(voicePhase),onClick={
+                                    status=if(voice?.finishInput()==true) "Finishing input; waiting for final recognition." else "No active input to finish."
+                                }) { Text("Finish input") }
                                 TextButton(enabled = !stopped, onClick = { releaseVoice(); status = "Voice cancelled." }) { Text("Cancel voice") }
                             }
                         }
