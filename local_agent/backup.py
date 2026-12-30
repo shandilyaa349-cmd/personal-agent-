@@ -104,7 +104,7 @@ def _file_path(name):
         parts=name.split("/",2)
         if len(parts)!=3 or not _ID.fullmatch(parts[1]) or (parts[2] not in _GIT_FILES and not re.fullmatch(r"\.git/objects/[0-9a-f]{2}/(?:[0-9a-f]{38}|[0-9a-f]{62})",parts[2])):
             raise BackupError("Invalid registered coding path")
-    elif not re.fullmatch(r"(?:notes/[0-9a-f]{32}\.txt|artifacts/[0-9a-f]{32}\.(?:docx|eml|pdf|xlsx|pptx))",name):
+    elif not re.fullmatch(r"(?:notes/[0-9a-f]{32}\.txt|artifacts/[0-9a-f]{32}\.(?:docx|eml|pdf|xlsx|pptx|png))",name):
         raise BackupError("Invalid backup path")
     return name
 

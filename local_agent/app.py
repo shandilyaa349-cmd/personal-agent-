@@ -118,6 +118,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     insights=GoalInsights(engine)
     from .connector_access import ConnectorAccess
     connector_access=ConnectorAccess(engine)
+    from .local_image import LocalImageService
+    local_image=LocalImageService(engine)
     @contextlib.asynccontextmanager
     async def lifespan(application):
         async def scheduler():
@@ -156,6 +158,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     app.state.engine=engine
     app.state.phone_bridge=phone_bridge
     app.state.connector_access=connector_access
+    app.state.local_image=local_image
     from .security_headers import PrivateAPIHeaders
     app.add_middleware(PrivateAPIHeaders)
     @app.exception_handler(RequestValidationError)
@@ -349,7 +352,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 state=model_state.get((provider,model),"not_checked")
             else: state="disabled"
         except ValueError: state="invalid_configuration"
-        return {"status":"ok","version":"0.9.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
+        return {"status":"ok","version":"1.1.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
     @app.get("/api/resources",dependencies=[Depends(auth)])
     def resources():
         from .resource_report import collect_resources
@@ -425,6 +428,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("owned_computer_fixture", computer_fixture.stop),
                 ("coding_workbench", coding_workbench.stop),
                 ("connector_approval", connector_access.invalidate),
+                ("local_image_approval", local_image.invalidate),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
                 ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
             ):
@@ -467,6 +471,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .audit_snapshot import install_audit_snapshot
     install_audit_snapshot(app,engine,auth)
     app.include_router(connector_access.router,dependencies=[Depends(auth)])
+    app.include_router(local_image.router,dependencies=[Depends(auth)])
     from .mcp_local import install_mcp
     from .custom_skills import install_custom_skills
     local_review=install_mcp(app,engine,auth)
