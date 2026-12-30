@@ -36,3 +36,9 @@ Running `npm run build` includes strict TS validation. Browser smoke test uses P
 - Local Inbox & Chat with separate sessions; create, search, rename, archive, unarchive and delete. Messages persist even when optional model inference is unavailable. Chat never runs tools; "Prepare as task" transfers the text into the existing command composer.
 - Private editable profile, live service diagnostics and authenticated connector registry / reviewed built-in skill previews. Skills go into the workflow composer for explicit approval.
 - Isolated browser fixture lab requires optional Playwright and a local Chromium executable. It offers a fill-only preview, then a time-bound approval for a synthetic local submission, not actual external websites or account automation.
+
+## Streaming chat and local PWA
+- Live response text is provisional until the backend verifies a terminal SSE result. Cancel, switching sessions, leaving Inbox and emergency STOP interrupt the active response; the saved history is authoritative.
+- A supported browser can install the local app. The service worker caches only the public offline fallback page; no credentials, conversations, authenticated API responses or model text are stored in browser caches. Reload requires the local token as before.
+- Phone access is a separate secure pairing/transport task; installing a PWA does not make a loopback service accessible on another device.
+- The scoped public URL reader presents canonical target preview and exact one-time approval; fetched text remains inert and untrusted.
