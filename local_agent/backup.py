@@ -44,7 +44,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "chat_session_meta","chat_attachments","chat_message_attachments",
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
            "projects","project_sessions","project_memories","project_templates","project_template_runs",
-           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","phone_devices","phone_offers","phone_challenges","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts"}
+           "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","phone_devices","phone_offers","phone_challenges","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","connector_manifests"}
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
@@ -255,6 +255,7 @@ def _disable(db):
         db.execute("UPDATE specialist_runs SET lease_token=NULL,lease_until=NULL")
     _cancel_autonomous(db,tables)
     if "event_watches" in tables:db.execute("UPDATE event_watches SET state='disabled'")
+    if "connector_manifests" in tables:db.execute("UPDATE connector_manifests SET enabled=0,state_revision=state_revision+1")
     if "local_review_epoch" in tables:
         db.execute("UPDATE local_review_epoch SET epoch=epoch+1")
     for table in _AUTH_TABLES & tables:

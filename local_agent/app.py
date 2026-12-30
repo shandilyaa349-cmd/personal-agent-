@@ -462,6 +462,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .custom_skills import install_custom_skills
     local_review=install_mcp(app,engine,auth)
     install_custom_skills(app,engine,auth,local_review)
+    from .connector_builder import install_connector_builder
+    install_connector_builder(app,engine,auth,local_review)
     from .local_pages import install_local_pages
     install_local_pages(app,engine,auth)
     from .project_retrieval import install_retrieval
