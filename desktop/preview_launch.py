@@ -14,8 +14,8 @@ from . import launch
 
 ROOT=Path(__file__).resolve().parent.parent
 HOST="127.0.0.1"
-DEFAULT_PORT=8777
-PREVIEW_NAME="PersonalAgentOS-preview-v07"
+DEFAULT_PORT=8778
+PREVIEW_NAME="PersonalAgentOS-preview-v08"
 
 
 def preview_data_dir():
@@ -66,7 +66,7 @@ def ready(proc,url,timeout=25):
 
 
 def main():
-    parser=argparse.ArgumentParser(description="Start isolated Personal Agent v0.7 candidate")
+    parser=argparse.ArgumentParser(description="Start isolated Personal Agent v0.8 candidate")
     parser.add_argument("--no-browser",action="store_true")
     parser.add_argument("--port",type=int,default=DEFAULT_PORT)
     parser.add_argument("--test-data-dir",help="Disposable synthetic acceptance directory only")

@@ -287,11 +287,16 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 state=model_state.get((provider,model),"not_checked")
             else: state="disabled"
         except ValueError: state="invalid_configuration"
-        return {"status":"ok","version":"0.7.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
+        return {"status":"ok","version":"0.8.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
     @app.get("/api/resources",dependencies=[Depends(auth)])
     def resources():
         from .resource_report import collect_resources
-        return collect_resources(engine.root)
+        result=collect_resources(engine.root)
+        with specialists.lock:
+            result["workers"]={"specialist_running":sum(not f.done() for f in specialists.futures),
+                               "specialist_limit":2,"scheduler_process":"local only",
+                               "always_on_cloud":False}
+        return result
     @app.get("/api/dashboard",dependencies=[Depends(auth)])
     def dashboard(): return engine.dashboard()
     @app.post("/api/task",dependencies=[Depends(auth)])

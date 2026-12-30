@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from fastapi.testclient import TestClient
 from local_agent.app import create_app
-from local_agent.resource_report import collect_resources, measure_workspace
+from local_agent.resource_report import collect_resources, measure_workspace, process_usage
+import time
 
 
 class ResourceTests(unittest.TestCase):
@@ -44,6 +45,21 @@ class ResourceTests(unittest.TestCase):
             self.assertFalse(result["complete"])
             self.assertLessEqual(result["bytes_counted"],2)
 
+    def test_real_process_and_managed_model_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            first=process_usage()
+            time.sleep(.08)
+            second=process_usage()
+            self.assertGreaterEqual(second["uptime_seconds"],first["uptime_seconds"])
+            self.assertGreaterEqual(second["cpu_seconds"],first["cpu_seconds"])
+            self.assertGreaterEqual(second["cpu_percent_interval_one_core"],0)
+            self.assertGreater(second["peak_rss_bytes"],0)
+            cache=root/"models";cache.mkdir()
+            (cache/"qwen2.5-0.5b-instruct-q4_k_m.gguf").write_bytes(b"synthetic")
+            report=collect_resources(root)
+            self.assertEqual(report["model_cache"]["known_model_bytes"],9)
+            self.assertNotIn(str(root),str(report))
     def test_owner_only_actual_app(self):
         with tempfile.TemporaryDirectory() as tmp:
             app=create_app(Path(tmp))
@@ -54,3 +70,5 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(result.headers["cache-control"],"no-store")
             self.assertEqual(result.json()["runtime"]["os"],__import__("platform").system())
             self.assertNotIn(app.state.engine.token,result.text)
+            self.assertEqual(result.json()["workers"]["specialist_limit"],2)
+            self.assertEqual(result.json()["workers"]["specialist_running"],0)
