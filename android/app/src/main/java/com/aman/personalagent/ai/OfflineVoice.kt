@@ -137,13 +137,15 @@ class OfflineVoice(
                 override fun onError(error: Int) {
                     if (recognizer === engine) {
                         val permitted = allowed() && microphoneGranted()
-                        stopListening()
-                        if (permitted) onError("On-device recognition failed (code $error). No online fallback used.")
+                        if(permitted) {
+                            stopListening()
+                            onError("On-device recognition failed (code $error). No online fallback used.")
+                        } else release()
                     }
                 }
                 override fun onResults(results: Bundle?) {
                     if (recognizer !== engine) return
-                    if (!allowed() || app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) { stopListening(); return }
+                    if (!allowed() || !microphoneGranted()) { release(); return }
                     val result = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     stopListening()
                     if (result.isNullOrBlank() || result.length > 500 || DraftAssistant.isSensitive(result)) {
@@ -160,9 +162,9 @@ class OfflineVoice(
             }
             recognitionTimeout = Runnable {
                 if (recognizer === engine) {
-                    val permitted=allowed()
-                    stopListening()
-                    if(permitted) onError("Voice command timed out; microphone released.")
+                    val permitted=allowed() && microphoneGranted()
+                    if(permitted) { stopListening();onError("Voice command timed out; microphone released.") }
+                    else release()
                 }
             }.also { main.postDelayed(it, 15_000L) }
             if(!allowed()) { stopListening(); return false }

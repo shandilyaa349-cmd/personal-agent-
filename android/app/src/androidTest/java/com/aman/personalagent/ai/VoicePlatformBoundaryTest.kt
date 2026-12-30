@@ -42,6 +42,25 @@ class VoicePlatformBoundaryTest {
         }
     }
 
+    @Test fun sessionCancellationCannotReviveMutedAndroidAudioProvider() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val spoken=AtomicBoolean(true)
+        instrumentation.runOnMainSync {
+            val gate=VoiceConversationGate()
+            val ticket=requireNotNull(gate.begin(0,true))
+            assertTrue(gate.acceptInput(ticket,1))
+            gate.cancel()
+            val voice=OfflineVoice(instrumentation.targetContext,foregroundConsent={gate.current(ticket,2)})
+            assertFalse(voice.listen(onText={fail("Cancelled session started recognition")},onError={}))
+            voice.speak("Synthetic session response",ReplyLanguage.ENGLISH){spoken.set(it)}
+            assertFalse(gate.speechDone(ticket,2,true))
+            assertFalse(gate.next(ticket,2))
+            voice.close()
+        }
+        instrumentation.waitForIdleSync()
+        assertFalse(spoken.get())
+    }
+
     @Test fun dialerIntentNeverPlacesCall() {
         val number = "+919876543210"
         val intent = CallBridge.dialerIntent(number)
