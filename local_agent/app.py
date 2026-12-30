@@ -341,6 +341,7 @@ def create_app(root: Path | None = None) -> FastAPI:
                 ("specialists", specialists.stop_running),
                 ("owned_desktop_editor", desktop_editor.stop),
                 ("connector_approval", connector_access.invalidate),
+                ("workspace_revision_approval", workspace_revisions.invalidate),
                 ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
             ):
                 try: cleanup()
@@ -361,6 +362,8 @@ def create_app(root: Path | None = None) -> FastAPI:
         return call(engine.delete_memory,memory_id)
     from .desktop_editor import install_editor
     desktop_editor=install_editor(app,engine,auth)
+    from .workspace_revisions import install_workspace_revisions
+    workspace_revisions=install_workspace_revisions(app,engine,auth)
     from .device_pairing import install_pairing
     install_pairing(app,engine,sessions,auth)
     from .browser_lab import router as browser_lab_router
