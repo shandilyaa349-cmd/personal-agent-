@@ -1,0 +1,2 @@
+# Optional local synthetic browser lab; no mandatory cloud or paid API.
+playwright==1.62.0

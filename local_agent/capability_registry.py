@@ -1,0 +1,87 @@
+"""Local capability and reviewed declarative workflow registry.
+
+No installation, arbitrary generated code, credentials, connector mutations or
+external actions. The existing workflow engine must still preview/approve each
+instantiated skill before executing it.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+import importlib.util
+import os
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, ConfigDict
+from .engine import safe_text, plan, commands_from_text
+
+router = APIRouter()
+
+_BUILTIN = (
+    {"id":"workspace","name":"Workspace files","status":"available_local","scope":"App-owned registered files only","operations":["workspace list","workspace create","workspace read"],"approval":"Exact workflow or file target","external":False},
+    {"id":"document","name":"Office artifacts","status":"available_local","scope":"Generated private DOCX and unsent EML","operations":["document","email draft"],"approval":"Goal/workflow review; no sending","external":False},
+    {"id":"scheduler","name":"Local tasks and goals","status":"available_local","scope":"Durable tasks, local reminders and bounded recurring goals","operations":["goal","reminder","daily briefing"],"approval":"Approved exact goal; emergency STOP","external":False},
+    {"id":"research","name":"Public website research","status":"available_local","scope":"Explicit public HTTPS read-only; no arbitrary browser or login","operations":["research","research sources"],"approval":"Exact public URLs","external":True},
+    {"id":"imported_mail","name":"Imported local mail","status":"available_local","scope":"Owner-imported plain-text EML; not Gmail or other accounts","operations":["mail inbox","mail read"],"approval":"Exact local inbox/file; no external send","external":False},
+    {"id":"desktop","name":"Windows app handoff","status":"platform_dependent","scope":"Allowlisted apps on Windows; no arbitrary keyboard or mouse","operations":["open app"],"approval":"Exact approved app target","external":False},
+)
+_EXTERNAL = (
+    ("gmail","Gmail"),("calendar","Google Calendar"),("drive","Google Drive"),
+    ("github","GitHub"),("mcp","MCP client"),("rest","Generic REST"),
+    ("whatsapp","WhatsApp official API"),("tinyfish","TinyFish API"),
+)
+
+_SKILLS = (
+    {"id":"meeting_brief","title":"Meeting brief","version":"1.0.0","description":"Create a Word agenda and an unsent follow-up email.","required_tools":["document"],"inputs":["title","body"],"permissions":"Local artifact generation only; explicit workflow approval; no outbound email"},
+    {"id":"workspace_checklist","title":"Workspace checklist","version":"1.0.0","description":"Create a new registered Markdown checklist and read it back.","required_tools":["workspace"],"inputs":["title","body"],"permissions":"Create-only within app-owned workspace; no overwrites; explicit workflow approval"},
+    {"id":"review_reminder","title":"Review reminder","version":"1.0.0","description":"Create a note and schedule a short local review reminder.","required_tools":["scheduler"],"inputs":["title","body"],"permissions":"Local note and reminder; explicit workflow approval; no third-party notification"},
+)
+
+class SkillInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=80)
+    body: str = Field(min_length=1, max_length=700)
+
+@router.get("/api/registry")
+def registry() -> dict:
+    items=deepcopy(list(_BUILTIN))
+    # Report opt-in configuration, never credentials, never falsely claim provider
+    # or account health without the separate actual runtime test.
+    items.append({"id":"model","name":"Local AI providers","status":"configured_unverified" if os.getenv("PERSONAL_AGENT_LLAMA_MODEL") or os.getenv("PERSONAL_AGENT_OLLAMA_MODEL") else "not_configured","scope":"Authenticated loopback inference; optional configured provider","operations":["chat","plan"],"approval":"Model output is not permission; workflows separately approved","external":False})
+    items.append({"id":"browser_lab","name":"Synthetic browser lab","status":"dependency_present_unverified" if importlib.util.find_spec("playwright") else "not_configured","scope":"Owned synthetic test form only; actual backend status/receipt required","operations":["browser lab"],"approval":"Explicit synthetic submission only","external":False})
+    for identifier,name in _EXTERNAL:
+        items.append({"id":identifier,"name":name,"status":"not_implemented","scope":"No account connected or action enabled","operations":[],"approval":"Future integration requires separate configuration and authorized action","external":True})
+    return {"connectors":items,"note":"Registry distinguishes available local capabilities, platform dependencies and unimplemented external integrations. It does not imply live account access."}
+
+@router.get("/api/skills")
+def skills() -> dict:
+    return {"skills":deepcopy(list(_SKILLS)),"note":"Reviewed built-in declarative templates; no arbitrary code, automatic tool invocation or remote skill installation."}
+
+def skill_preview(skill_id: str, request: SkillInput) -> dict:
+    template=next((s for s in _SKILLS if s["id"]==skill_id),None)
+    if not template:
+        raise HTTPException(404,"Unknown built-in skill")
+    try:
+        title=safe_text(request.title)
+        body=safe_text(request.body)
+        if any(c in title for c in "\n\r\t"): raise ValueError("Title must be one line")
+        if skill_id=="meeting_brief":
+            steps=["document: "+title+"\n"+body,"email draft: "+title+"\n"+body]
+        elif skill_id=="workspace_checklist":
+            # Deterministic slug, app-owned relative path; never trust a user file path.
+            import re
+            slug=re.sub(r"[^a-z0-9]+","-",title.casefold()).strip("-")[:40]
+            if not slug:raise ValueError("Checklist title needs a letter or digit")
+            path="skills/"+slug+".md"
+            steps=["workspace create: "+path+"\n"+body,"workspace read: "+path]
+        else:
+            steps=["note: "+title+"\n"+body,"remind me in 1 minute: Review "+title]
+        for step in steps:
+            parsed=commands_from_text(step)
+            if len(parsed)!=1:raise ValueError("Template fields must not introduce extra actions")
+            plan(parsed[0])
+    except ValueError as exc:
+        raise HTTPException(400,"Invalid or unsafe skill input") from exc
+    return {"skill_id":skill_id,"version":template["version"],"title":title,"steps":[{"text":text,"kind":plan(text)[0]} for text in steps],"approval_required":True,"executed":False,"notice":"Review exact steps and submit through the existing workflow approval UI."}
+
+@router.post("/api/skills/{skill_id}/preview")
+def preview(skill_id:str, request:SkillInput):
+    return skill_preview(skill_id,request)

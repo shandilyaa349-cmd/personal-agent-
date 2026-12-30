@@ -1,3 +1,9 @@
+# QA evidence — v0.4 development batch
+
+[Current v0.4 Phase 0–1 report](docs/PHASE_01_REPORT.md) and [86-capability status](FEATURE_STATUS.md). Current local suite 96 backend + 24 desktop checks; actual Chromium and model/session/restart acceptance. Hosted branch check pending. Earlier v0.3.1 release evidence below is historical, not a v0.4 Windows or Android device sign-off.
+
+---
+
 # Personal Agent OS v0.3.1 QA — 30 Dec 2026
 
 **Verdict: local functional beta; not yet full Muse/Dot capability or production certification.** Built from unchanged v0.2 source. Personal Agent v0.2 was deployed on the owner's actual Windows laptop, downloaded model/runtime hashes verified, an embedded launcher import error corrected, real model planning proof `source=llama.cpp`, `executed=false`, dashboard HTTP 200. v0.3 introduces new functionality and must be accepted independently on devices.

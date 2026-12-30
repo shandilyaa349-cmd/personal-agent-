@@ -14,6 +14,7 @@ from fastapi.responses import Response, JSONResponse
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, ConfigDict
 from .engine import Engine, commands_from_text
+from .sessions import SessionStore
 from . import ollama, llama
 import httpx
 
@@ -34,8 +35,21 @@ class GoalRequest(WorkflowRequest):
     title: str = Field(min_length=1,max_length=120)
     daily_at_utc: str | None = None
 
+class SessionTitle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(default="New conversation",min_length=1,max_length=120)
+class SessionArchive(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    archived: bool
+class ProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=80)
+    language: str = Field(max_length=20)
+    timezone: str = Field(max_length=120)
+
 def create_app(root: Path | None = None) -> FastAPI:
     engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
+    sessions=SessionStore(engine)
     @contextlib.asynccontextmanager
     async def lifespan(application):
         async def scheduler():
@@ -76,6 +90,38 @@ def create_app(root: Path | None = None) -> FastAPI:
         if ollama_model: return ("ollama",ollama_model,ollama.draft)
         if llama_model: return ("llama.cpp",llama_model,llama.draft)
         return None
+    @app.get("/api/profile",dependencies=[Depends(auth)])
+    def profile(): return call(sessions.profile)
+    @app.post("/api/profile",dependencies=[Depends(auth)])
+    def set_profile(req:ProfileRequest): return call(sessions.set_profile,req.name,req.language,req.timezone)
+    @app.get("/api/sessions",dependencies=[Depends(auth)])
+    def session_list(q:str="",include_archived:bool=False): return call(sessions.list,q,include_archived)
+    @app.post("/api/sessions",dependencies=[Depends(auth)])
+    def session_create(req:SessionTitle): return call(sessions.create,req.title)
+    @app.get("/api/sessions/{sid}",dependencies=[Depends(auth)])
+    def session_get(sid:str): return call(sessions.get,sid)
+    @app.post("/api/sessions/{sid}/rename",dependencies=[Depends(auth)])
+    def session_rename(sid:str,req:SessionTitle): return call(sessions.rename,sid,req.title)
+    @app.post("/api/sessions/{sid}/archive",dependencies=[Depends(auth)])
+    def session_archive(sid:str,req:SessionArchive): return call(sessions.archive,sid,req.archived)
+    @app.delete("/api/sessions/{sid}",dependencies=[Depends(auth)])
+    def session_delete(sid:str,confirm:bool=False):
+        if not confirm: raise HTTPException(409,"Explicit deletion confirmation required")
+        return call(sessions.delete,sid)
+    @app.post("/api/sessions/{sid}/messages",dependencies=[Depends(auth)])
+    def session_message(sid:str,req:TaskRequest):
+        mid,prompt=call(sessions.begin,sid,req.text)
+        answer=None;status="model_unavailable"
+        try:
+            choice=choose_model()
+            if choice:
+                provider,model,draft_fn=choice
+                answer=draft_fn(prompt,model)
+                status="completed"
+                model_state[(provider,model)]="responded"
+        except (ValueError,httpx.HTTPError,RuntimeError):
+            status="model_unavailable"
+        return call(sessions.finish,sid,mid,answer,status)
     @app.post("/api/chat",dependencies=[Depends(auth)])
     @app.post("/api/ai/draft",dependencies=[Depends(auth)])
     def ai_draft(req:TaskRequest):
@@ -133,7 +179,7 @@ def create_app(root: Path | None = None) -> FastAPI:
                 state=model_state.get((provider,model),"not_checked")
             else: state="disabled"
         except ValueError: state="invalid_configuration"
-        return {"status":"ok","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
+        return {"status":"ok","version":"0.4.0","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
     @app.get("/api/dashboard",dependencies=[Depends(auth)])
     def dashboard(): return engine.dashboard()
     @app.post("/api/task",dependencies=[Depends(auth)])
@@ -170,6 +216,10 @@ def create_app(root: Path | None = None) -> FastAPI:
     def delete(memory_id:str,confirm:bool=Query(default=False)):
         if not confirm: raise HTTPException(409,"Explicit confirmation required")
         return call(engine.delete_memory,memory_id)
+    from .browser_lab import router as browser_lab_router
+    app.include_router(browser_lab_router,dependencies=[Depends(auth)])
+    from .capability_registry import router as registry_router
+    app.include_router(registry_router,dependencies=[Depends(auth)])
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
         app.mount("/",StaticFiles(directory=web_root,html=True),name="dashboard")

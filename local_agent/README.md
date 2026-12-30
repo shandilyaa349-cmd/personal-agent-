@@ -31,3 +31,7 @@ Optional llama.cpp: run your already-installed local GGUF using llama-server bou
 
 ### v0.3.1 safety hotfix
 Multi-source research checks the durable STOP state before dispatching each next source. A source already in flight may finish; all remaining sources are marked not attempted while STOP is active, partial evidence remains visible, and the task is not marked completed. Resume does not automatically replay that failed research task.
+
+## v0.4 local conversations
+
+Authenticated session APIs create, rename, archive, search and delete distinct chats. Each session stores its encrypted title and encrypted message bodies in the additive SQLite chat tables, capped at 100 sessions and 1,000 messages per session. The local model receives only a bounded recent same-session transcript and reply-language preference, never automatic workspace, tool or memory data; it returns text only. If no configured provider responds, the user message stays visible with model-unavailable status and no invented assistant response. Emergency STOP prevents new requests and discards a response if still stopped when inference returns. Archived chats are read-only until restored. Deletion requires explicit confirmation and removes session and message rows; this is not secure disk erasure. Profile name, language and timezone preference are encrypted; existing daily scheduling remains UTC, and timezone options depend on local timezone database availability.
