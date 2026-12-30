@@ -464,6 +464,10 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     install_custom_skills(app,engine,auth,local_review)
     from .local_pages import install_local_pages
     install_local_pages(app,engine,auth)
+    from .project_retrieval import install_retrieval
+    from .project_facts import install_facts
+    retrieval=install_retrieval(app,engine,auth,local_review)
+    install_facts(app,engine,auth,retrieval)
     install_phone_owner(app,phone_bridge,auth)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
