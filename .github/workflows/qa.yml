@@ -137,3 +137,4 @@ jobs:
           python web/tests/memory_browser_smoke.py
           python web/tests/master_workbench_smoke.py
           python web/tests/release_workbench_smoke.py
+          python web/tests/autonomous_browser_smoke.py
