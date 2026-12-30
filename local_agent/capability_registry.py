@@ -43,6 +43,7 @@ class SkillInput(BaseModel):
 @router.get("/api/registry")
 def registry() -> dict:
     items=deepcopy(list(_BUILTIN))
+    items.append({"id":"generated_local_tools","name":"Reviewed generated local tools","status":"available_local","scope":"Bounded declarative unique lines, sort, word count and checklist; tested disabled registry, no arbitrary code/network/file access","operations":["review manifest","actual test and register","separate enable","exact input review and execution","disable"],"approval":"Explicit one-time exact review for registration, enable and each execution","external":False})
     # Report opt-in configuration, never credentials, never falsely claim provider
     # or account health without the separate actual runtime test.
     items.append({"id":"model","name":"Local AI providers","status":"configured_unverified" if os.getenv("PERSONAL_AGENT_LLAMA_MODEL") or os.getenv("PERSONAL_AGENT_OLLAMA_MODEL") else "not_configured","scope":"Authenticated loopback inference; optional configured provider","operations":["chat","plan"],"approval":"Model output is not permission; workflows separately approved","external":False})
