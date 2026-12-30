@@ -1,6 +1,6 @@
 """Two-phase actual Android remote memory task on a disposable emulator only.
 
-Requires already-installed v0.10 candidate and instrumentation APK and an explicitly
+Requires already-installed v1.0 candidate and instrumentation APK and an explicitly
 selected disposable emulator. The host owner token stays within the Python process.
 """
 from __future__ import annotations
@@ -16,13 +16,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from fastapi.testclient import TestClient
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from local_agent.app import create_app
 
-PACKAGE="com.aman.personalagent.candidate.v10"
+PACKAGE="com.aman.personalagent.candidate.v11"
 RUNNER=PACKAGE+".test/androidx.test.runner.AndroidJUnitRunner"
 CLASS="com.aman.personalagent.pairing.RemoteTaskFixtureDeviceTest"
 TEXT="Synthetic Android emulator remote memory"
@@ -143,13 +144,35 @@ def main():
                 raw=base64.urlsafe_b64decode(public+"==")
                 assert hashlib.sha256(raw).hexdigest()==fingerprint
                 scope="memory.submit:"+hashlib.sha256(TEXT.encode("utf-8")).hexdigest()
-                offered=owner.post("/api/phone-owner/offers",headers={"Authorization":"Bearer "+engine.token},
+                headers={"Authorization":"Bearer "+engine.token}
+                # Use the real owner objective/task endpoints, not inserted fake rows.
+                plan=owner.post("/api/objectives",headers=headers,json={"title":"Synthetic objective metadata fixture",
+                    "steps":[{"id":"note","role":"document","args":{"kind":"note","text":"Synthetic private objective body"},"depends_on":[]}]})
+                assert plan.status_code==200
+                plan=plan.json()
+                objective_id=plan["id"]
+                approved=owner.post("/api/objectives/"+objective_id+"/approve",headers=headers,
+                                    json={"plan_hash":plan["plan_hash"]})
+                assert approved.status_code==200
+                for _ in range(100):
+                    settled=owner.get("/api/objectives/"+objective_id,headers=headers).json()
+                    if settled["status"] in {"completed","failed","cancelled"}:
+                        break
+                    time.sleep(.1)
+                assert settled["status"]=="completed"
+                artifact=owner.post("/api/task",headers=headers,json={"text":"document: Synthetic artifact fixture\nSynthetic private artifact body"})
+                assert artifact.status_code==200
+                artifact_id=artifact.json()["id"]
+                with engine.tx() as c:
+                    assert c.execute("SELECT size FROM artifacts WHERE id=?",(artifact_id,)).fetchone()["size"]>0
+                read_scopes=["artifact.read:"+artifact_id,"objective.read:"+objective_id]
+                offered=owner.post("/api/phone-owner/offers",headers=headers,
                                    json={"label":"Disposable Android emulator fixture","public_key":public,
-                                         "fingerprint":fingerprint,"scopes":[scope],"memory_text":TEXT,"confirm":True})
+                                         "fingerprint":fingerprint,"scopes":[*read_scopes,scope],"memory_text":TEXT,"confirm":True})
                 if offered.status_code!=200:
                     raise RuntimeError("Fixture owner offer rejected")
                 offer=offered.json()
-                assert offer["scopes"]==[scope] and offer["certificate_sha256"]==bridge.pin
+                assert offer["scopes"]==sorted([*read_scopes,scope]) and offer["certificate_sha256"]==bridge.pin
                 call("reverse","--no-rebind","tcp:18787","tcp:18787")
                 reverse=True
                 completed=instrument("submitAndReadOwnStatus",fixtureOffer=encode(json.dumps(offer,separators=(",",":")).encode()),
@@ -157,6 +180,9 @@ def main():
                 task_id=value(completed,"fixture_receipt_task_id",r"[a-f0-9]{32}")
                 assert value(completed,"fixture_receipt_scope",r"memory\.submit:[a-f0-9]{64}")==scope
                 assert value(completed,"fixture_receipt_verified",r"true")=="true"
+                assert value(completed,"fixture_objective_id",r"[a-f0-9]{32}")==objective_id
+                assert value(completed,"fixture_artifact_id",r"[a-f0-9]{32}")==artifact_id
+                assert value(completed,"fixture_delta_unchanged",r"true")=="true"
                 with engine.tx() as c:
                     rows=c.execute("SELECT device_id,scope,task_id,verified FROM phone_submissions").fetchall()
                     assert len(rows)==1 and rows[0]["task_id"]==task_id and rows[0]["scope"]==scope and rows[0]["verified"]==1
@@ -169,7 +195,9 @@ def main():
                     "transport":"adb reverse + exact pinned TLS loopback","owner_token_sent":False,
                     "encrypted_engine_task":"remember","task_id":task_id,"scope":scope,
                     "android_receipt_verified":True,"host_ciphertext_exact_readback":True,
-                    "one_submission_only":True,"fixtures_only":True}
+                    "one_submission_only":True,"fixtures_only":True,
+                    "objective_scoped_sync":True,"artifact_metadata_scoped_sync":True,
+                    "delta_unchanged":True,"objective_id":objective_id,"artifact_id":artifact_id}
                 a.evidence.parent.mkdir(parents=True,exist_ok=True)
                 a.evidence.write_text(json.dumps(evidence,indent=2),encoding="utf-8")
                 print(json.dumps(evidence))

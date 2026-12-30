@@ -100,9 +100,21 @@ class Session:
         self.lease_until=0.
         self.receipts=[]
         self.initial=None
+        self.shutdown_verified=False
         self.until=time.monotonic()+300
         self.thread=threading.Thread(target=self._run,daemon=True,name="owned-native-computer")
         self.thread.start()
+
+    def lifecycle(self):
+        if self.done.is_set():
+            state="closed" if self.shutdown_verified and not self.thread.is_alive() else "cleanup_unconfirmed" if not self.thread.is_alive() else "closing"
+        elif self.stop.is_set() or self.stopped() or time.monotonic()>=self.until or (self.lease and time.monotonic()>=self.lease_until):
+            self.stop.set();state="closing"
+        else:
+            state="active"
+        return {"session_id":self.id,"state":state,"closed":state=="closed","closing":state=="closing",
+                "expires_seconds":max(0,int(self.until-time.monotonic())) if state=="active" else 0,
+                "scope":"app_owned_native_windows_fixture"}
 
     def _active(self, *, leased=False):
         if self.stop.is_set() or self.stopped() or self.done.is_set() or time.monotonic()>=self.until:
@@ -282,7 +294,7 @@ class Session:
                 except HTTPException:
                     break
                 native.pump()
-                if self.stop.is_set():
+                if self.stop.is_set() or native.closed:
                     break
                 try:
                     kind,payload,response=self.jobs.get(timeout=.035)
@@ -300,11 +312,21 @@ class Session:
         finally:
             self._invalidate()
             self.lease=None
+            self.stop.set()
             if native is not None:
+                # Verify only the exact owned target, never inspect other windows.
                 try:
+                    proc=getattr(native,"proc",None)
+                    hwnd=getattr(native,"parent",None)
                     native.close()
-                except OSError:
-                    pass
+                    if proc is not None:
+                        self.shutdown_verified=proc.poll() is not None
+                    elif hwnd is not None:
+                        self.shutdown_verified=not native.u.IsWindow(hwnd)
+                    else:
+                        self.shutdown_verified=bool(native.closed)
+                except BaseException:
+                    self.shutdown_verified=False
             self.done.set()
             self.ready.set()
 
@@ -315,11 +337,15 @@ class Session:
             self._active(leased=True)
             result=queue.Queue(maxsize=1)
             self.jobs.put_nowait((kind,payload,result))
-            try:
-                response=result.get(timeout=24 if kind=="reviewed_workflow" else 8)
-            except queue.Empty:
-                self.stop.set()
-                raise HTTPException(504,"Native action outcome not confirmed; fixture stopping.") from None
+            deadline=time.monotonic()+(24 if kind=="reviewed_workflow" else 8)
+            while True:
+                try:
+                    response=result.get(timeout=.1);break
+                except queue.Empty:
+                    self._active(leased=True)
+                    if time.monotonic()>=deadline:
+                        self.stop.set()
+                        raise HTTPException(504,"Native action outcome not confirmed; fixture stopping.") from None
             if isinstance(response,HTTPException):
                 raise response
             self._active(leased=True)
@@ -341,9 +367,10 @@ class Manager:
         with self.lock:
             if self.engine.stopped():
                 raise HTTPException(423,"Emergency STOP active.")
-            if self.current and not self.current.done.is_set():
-                raise HTTPException(409,"Close the existing native fixture first.")
+            if self.current and self.current.lifecycle()["state"]!="closed":
+                raise HTTPException(409,"Close existing owned fixture; unconfirmed cleanup requires local service restart.")
             token=secrets.token_urlsafe(32)
+            self.launch_approval=None
             self.workflow_approval=(token,text,time.monotonic()+60)
             return {"approval_token":token,"expires_seconds":60,"application_id":"owned_scratch_note",
                     "text":text,"actions":["launch_owned_scratch","click_owned_checkbox","type_exact_text","create_only_export"],
@@ -371,6 +398,7 @@ class Manager:
             if self.engine.stopped():
                 raise HTTPException(423,"Emergency STOP active.")
             token=secrets.token_urlsafe(32)
+            self.workflow_approval=None
             self.launch_approval=(token,time.monotonic()+60)
             return {"application_id":payload.application_id,"approval_token":token,"expires_seconds":60,
                     "launched":False,"scope":"dedicated_owned_application_only"}
@@ -394,8 +422,9 @@ class Manager:
             raise HTTPException(503,"Interactive Windows native fixture required.")
         if self.engine.stopped():
             raise HTTPException(423,"Emergency STOP active.")
-        if self.current and not self.current.done.is_set():
-            raise HTTPException(409,"Close the existing native fixture first.")
+        if self.current and self.current.lifecycle()["state"]!="closed":
+            raise HTTPException(409,"Close existing owned fixture; unconfirmed cleanup requires local service restart.")
+        self.launch_approval=self.workflow_approval=None
         self.current=Session(self.engine.stopped,factory,self.engine)
         return self.current
 
@@ -420,7 +449,12 @@ class Manager:
     def close(self,ident):
         current=self.get(ident)
         current.stop.set()
-        return {"closed":current.done.wait(4),"scope":"app_owned_native_windows_fixture"}
+        current.thread.join(timeout=1)
+        return current.lifecycle()
+
+    def lifecycle(self):
+        with self.lock:current=self.current
+        return current.lifecycle() if current else {"session_id":None,"state":"none","closed":False,"closing":False,"expires_seconds":0,"scope":"app_owned_native_windows_fixture"}
 
     def stop(self):
         with self.lock:
@@ -429,13 +463,17 @@ class Manager:
             current=self.current
         if current:
             current.stop.set()
-            if not current.done.wait(4):
-                raise RuntimeError("Owned native fixture close not confirmed.")
+            current.thread.join(timeout=5)
+            if current.lifecycle()["state"]!="closed":
+                raise RuntimeError("Owned native fixture close not confirmed; retry STOP or restart local service.")
 
 
 def install_computer(app,engine,auth):
     manager=Manager(engine)
     guard=[Depends(auth)]
+    @app.get("/api/computer-fixture/status",dependencies=guard)
+    def status():
+        return manager.lifecycle()
     @app.post("/api/computer-fixture/workflow/preview",dependencies=guard)
     def preview_workflow(payload:WorkflowPreview):
         return manager.preview_workflow(payload)

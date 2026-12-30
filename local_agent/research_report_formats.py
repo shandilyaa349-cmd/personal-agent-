@@ -6,7 +6,7 @@ import hashlib
 from io import BytesIO,StringIO
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile,BadZipFile
-from . import office_formats,document_extract
+from . import office_formats,document_extract,artifacts
 
 TITLE="Company source evidence report"
 HEADERS=["Requested company","Source ID","Exact source URL","Fetch status","Fetched UTC","Page title",
@@ -48,6 +48,12 @@ def _validate_sources(scope,sources):
         text=source.get("excerpt")
         if not isinstance(text,str) or hashlib.sha256(text.encode()).hexdigest()!=source.get("excerpt_sha256"):
             raise ValueError("Source excerpt digest mismatch")
+        raw=source.get("raw_body_sha256")
+        size=source.get("raw_body_bytes")
+        if raw is not None or size is not None:
+            if (not isinstance(raw,str) or len(raw)!=64 or any(ch not in "0123456789abcdef" for ch in raw)
+                or type(size) is not int or not 0<=size<=256*1024):
+                raise ValueError("Invalid raw HTTP body provenance")
         for kind in ("evidence","email","phone"):
             item=source.get(kind)
             if item is None:continue
@@ -59,7 +65,9 @@ def _validate_sources(scope,sources):
 
 def render(scope,sources):
     _validate_sources(scope,sources)
+    version=scope.get("report_version",1)
     records=[HEADERS.copy()]
+    if version>=2:records[0][8]="Raw body / excerpt SHA256"
     pdf_lines=[
         "Requested company label (not independently verified): "+scope["company"],
         "Research question: "+scope["question"],
@@ -67,6 +75,7 @@ def render(scope,sources):
         "No contact deliverability, business relationship, buyer demand or purchase intent verified.",
         "Excerpt SHA256 hashes normalized fetched visible text; raw webpage not archived.",
     ]
+    if version>=2:pdf_lines.append("Raw body SHA256 hashes actual bounded HTTP response bytes; body not retained.")
     omissions=[]
     for s in sources:
         quote=s.get("evidence") or {}
@@ -74,8 +83,10 @@ def render(scope,sources):
         phone,phone_offsets=_contact(s,"phone")
         offset=f"{quote['start_offset']}:{quote['end_offset']}" if quote else ""
         note="; ".join(x for x in (email_offsets,phone_offsets,s.get("note","")) if x)
+        digest_cell=s.get("excerpt_sha256","")
+        if version>=2:digest_cell="Raw: "+(s.get("raw_body_sha256") or "Unavailable")+"; Excerpt: "+(digest_cell or "Unavailable")
         records.append([_cell(x) for x in [scope["company"],s["id"],s["url"],s["status"],s.get("fetched_at_utc",""),
-                        s.get("title",""),quote.get("text",""),offset,s.get("excerpt_sha256",""),email,phone,note]])
+                        s.get("title",""),quote.get("text",""),offset,digest_cell,email,phone,note]])
         section=[
             "",f"{s['id']} | {s['status']}",
             "Exact URL: "+s["url"],
@@ -88,6 +99,7 @@ def render(scope,sources):
             "Published labelled phone: "+(phone or "Not found in retained source excerpt"),
             "Contact evidence: "+(note or "No contact evidence"),
         ]
+        if version>=2:section.insert(7,"Raw body SHA256: "+(s.get("raw_body_sha256") or "Not available"))
         pdf_lines.extend(section)
     # The existing local PDF writer is WinAnsi only; preserve unsupported
     # Unicode evidence verbatim in Excel and the encrypted report record.
@@ -107,7 +119,15 @@ def render(scope,sources):
     csv.writer(buffer,lineterminator="\n").writerows(records)
     body=buffer.getvalue()
     pdf_body="\n".join(safe)
-    return {"title":TITLE,"rows":records,"csv":body,"pdf_body":pdf_body,"pdf_omissions":omissions}
+    docx_lines=[];docx_omissions=[]
+    for i,line in enumerate(pdf_lines):
+        if any((ord(ch)<32 and ch not in "\t\n\r") or 127<=ord(ch)<=159 or 0xd800<=ord(ch)<=0xdfff
+               or ord(ch) in (0xfffe,0xffff) for ch in line):
+            docx_lines.append("[Unsafe control text omitted; exact evidence retained in report record]")
+            docx_omissions.append({"line":i+1,"field":"Unsafe control text"})
+        else:docx_lines.append(line)
+    return {"title":TITLE,"rows":records,"csv":body,"pdf_body":pdf_body,"pdf_omissions":omissions,
+            "docx_body":"\n".join(docx_lines),"docx_omissions":docx_omissions}
 
 
 def xlsx_read(data,expected):
@@ -162,7 +182,25 @@ def pdf_read(data,expected):
             "verification_mode":"generated_literal_text_not_visual_render"}
 
 
-def generate(expected):
-    xlsx=office_formats.xlsx(expected["title"],expected["csv"])
-    pdf=office_formats.pdf(expected["title"],expected["pdf_body"])
-    return {"xlsx":(xlsx,xlsx_read(xlsx,expected)),"pdf":(pdf,pdf_read(pdf,expected))}
+def docx_read(data,expected):
+    text,basis,_=document_extract.extract("docx",data)
+    expected_text="\n".join([expected["title"],*expected["docx_body"].splitlines()])
+    if text!=expected_text:raise ValueError("DOCX paragraph text read-back mismatch")
+    return {"title":expected["title"],"text":text,"offset_basis":basis,
+            "paragraph_count":len(text.split("\n")),"omissions":expected["docx_omissions"],
+            "content_verified":True,"sha256":hashlib.sha256(data).hexdigest(),
+            "verification_mode":"generated_docx_paragraph_text_not_visual_render"}
+
+
+def generate(expected,selected=("xlsx","pdf")):
+    output={}
+    for kind in selected:
+        if kind=="xlsx":
+            raw=office_formats.xlsx(expected["title"],expected["csv"]);verification=xlsx_read(raw,expected)
+        elif kind=="pdf":
+            raw=office_formats.pdf(expected["title"],expected["pdf_body"]);verification=pdf_read(raw,expected)
+        elif kind=="docx":
+            raw=artifacts._docx(expected["title"],expected["docx_body"]);verification=docx_read(raw,expected)
+        else:raise ValueError("Unknown selected report format")
+        output[kind]=(raw,verification)
+    return output

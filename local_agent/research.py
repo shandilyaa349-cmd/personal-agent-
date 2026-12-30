@@ -1,5 +1,6 @@
 """Bounded public HTTPS research. Never interprets fetched page text as instructions."""
 from datetime import datetime, timezone
+import hashlib
 import ipaddress
 from html.parser import HTMLParser
 import queue
@@ -261,6 +262,52 @@ class _Text(HTMLParser):
             self.body_chars += len(data)
 
 
+class _Links(HTMLParser):
+    """Inert bounded anchor capture. No scripts, base URL override or fetch."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.hidden=[]
+        self.anchor=None
+        self.items=[]
+        self.total=0
+
+    def handle_starttag(self,tag,attrs):
+        if tag in ("script","style","template","noscript","svg","head"):
+            self.hidden.append(tag)
+            return
+        if self.hidden:return
+        if tag=="a":
+            self._finish()
+            href=[value for name,value in attrs if name=="href"]
+            if len(href)==1 and isinstance(href[0],str) and 1<=len(href[0])<=512:
+                self.anchor={"href":href[0],"parts":[],"size":0}
+
+    def handle_endtag(self,tag):
+        if self.hidden:
+            if tag==self.hidden[-1]:self.hidden.pop()
+            return
+        if tag=="a":self._finish()
+
+    def handle_data(self,data):
+        if self.hidden or self.anchor is None:return
+        size=self.anchor["size"]
+        if size<200:
+            data=data[:200-size]
+            self.anchor["parts"].append(data)
+            self.anchor["size"]+=len(data)
+
+    def _finish(self):
+        if self.anchor is None:return
+        self.total+=1
+        if len(self.items)<128:
+            self.items.append({"href":self.anchor["href"],"label":_clean(self.anchor["parts"],160)})
+        self.anchor=None
+
+    def close(self):
+        super().close()
+        self._finish()
+
+
 def _clean(parts, limit):
     return " ".join(" ".join(parts).split())[:limit]
 
@@ -274,7 +321,7 @@ def _check_stop(should_stop):
         raise _ResearchStopped("Emergency stop active; request not started")
 
 
-def _research_single(url: str, deadline: float, *, should_stop: Callable[[], bool] | None = None) -> dict:
+def _research_single(url: str, deadline: float, *, should_stop: Callable[[], bool] | None = None, collect_links: bool = False) -> dict:
     """Internal fetch with absolute caller-specified deadline."""
     host, path, canonical = _validate_url(url)
     try:
@@ -291,12 +338,19 @@ def _research_single(url: str, deadline: float, *, should_stop: Callable[[], boo
             html = _response(sock, deadline)
     except (OSError, ssl.SSLError) as exc:
         raise RuntimeError("Unable to fetch public HTTPS page") from exc
+    decoded=html.decode("utf-8",errors="replace")
     parser = _Text()
-    parser.feed(html.decode("utf-8", errors="replace"))
+    parser.feed(decoded)
     parser.close()
-    return {"url": canonical, "title": _clean(parser.title, 300), "excerpt": _clean(parser.body, 4000),
-            "fetched_at_utc": datetime.now(timezone.utc).isoformat(), "status": "fetched",
-            "untrusted_content": True}
+    result={"url":canonical,"title":_clean(parser.title,300),"excerpt":_clean(parser.body,4000),
+            "fetched_at_utc":datetime.now(timezone.utc).isoformat(),"status":"fetched",
+            "raw_body_sha256":hashlib.sha256(html).hexdigest(),"raw_body_bytes":len(html),
+            "untrusted_content":True}
+    if collect_links:
+        _check_stop(should_stop)
+        links=_Links();links.feed(decoded);links.close()
+        result.update(links=links.items,links_truncated=links.total>len(links.items))
+    return result
 
 
 def research_public(url: str, *, should_stop: Callable[[], bool] | None = None) -> dict:

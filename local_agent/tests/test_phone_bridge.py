@@ -5,6 +5,7 @@ import json
 import socket
 import ssl
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -377,6 +378,69 @@ class PhoneBridgeTests(unittest.TestCase):
         item=next(r for r in deleted if r["operation"]=="session.read:"+a)
         self.assertTrue(item["changed"])
         self.assertEqual(item["result"],{"status":"resource_unavailable"})
+
+    def test_objective_artifact_scoped_sync_actual_host_work_and_metadata_only(self):
+        body={"title":"Private objective title","steps":[{"id":"private_stage","role":"document",
+            "args":{"kind":"note","text":"Private objective arguments"},"depends_on":[]}]}
+        obj=self.post("/api/objectives",body).json()
+        rid=obj["id"]
+        artifact=self.post("/api/task",{"text":"document: Private artifact title\nPrivate artifact body"}).json()["id"]
+        other_obj=self.post("/api/objectives",{"prompt":"note: Separate private objective"}).json()["id"]
+        other_artifact=self.post("/api/task",{"text":"document: Other private title\nOther private body"}).json()["id"]
+        o,a="objective.read:"+rid,"artifact.read:"+artifact
+        did=self.enrolled([o,a])
+        for denied in ["objective.read:"+other_obj,"artifact.read:"+other_artifact,"objective.read:*","artifact.download:"+artifact]:
+            self.assertEqual(self.challenge(did,denied).status_code,403)
+        single=self.execute(did,self.challenge(did,o).json())
+        self.assertEqual(single.status_code,200,single.text)
+        self.assertEqual(single.json()["result"]["status"],"awaiting_approval")
+        first=self.sync(did,[{"operation":o,"cursor":None},{"operation":a,"cursor":None}])
+        by={r["operation"]:r for r in first}
+        self.assertEqual(set(by[o]["result"]),{"id","status","progress","updated_at"})
+        self.assertEqual(by[o]["result"]["progress"],{"total":1,"completed":0,"failed":0})
+        self.assertEqual(set(by[a]["result"]),{"id","status","mime_type","size","created_at"})
+        self.assertEqual(by[a]["result"]["status"],"registered")
+        self.assertGreater(by[a]["result"]["size"],0)
+        for private in ("Private objective","private_stage","Private artifact",other_obj,other_artifact,"plan_hash","digest","path"):
+            self.assertNotIn(private,json.dumps(first))
+        self.assertEqual(self.post("/api/objectives/"+rid+"/approve",{"plan_hash":obj["plan_hash"]}).status_code,200)
+        for _ in range(80):
+            progress=self.owner.get("/api/objectives/"+rid,headers=self.h).json()
+            if progress["status"]=="completed":
+                break
+            time.sleep(.1)
+        self.assertEqual(progress["status"],"completed")
+        cursors=[{"operation":r["operation"],"cursor":r["cursor"]} for r in first]
+        changed={r["operation"]:r for r in self.sync(did,cursors)}
+        self.assertTrue(changed[o]["changed"])
+        self.assertEqual(changed[o]["result"]["progress"],{"total":1,"completed":1,"failed":0})
+        self.assertFalse(changed[a]["changed"])
+        self.assertIsNone(changed[a]["result"])
+        proof=self.sync_challenge(did,cursors).json()
+        self.assertEqual(self.sync_execute(did,proof).status_code,200)
+        self.assertEqual(self.sync_execute(did,proof).status_code,401)
+        proof=self.sync_challenge(did,cursors).json()
+        self.assertEqual(self.owner.delete("/api/phone-owner/devices/"+did,headers=self.h).status_code,200)
+        self.assertEqual(self.sync_execute(did,proof).status_code,401)
+
+    def test_objective_artifact_scope_missing_resource_and_stop(self):
+        key=spki(self.key)
+        result=self.post("/api/phone-owner/offers",{"label":"Synthetic","public_key":encode(key),
+            "fingerprint":hashlib.sha256(key).hexdigest(),"scopes":["objective.read:"+"0"*32],"confirm":True})
+        self.assertEqual(result.status_code,404)
+        objective=self.post("/api/objectives",{"prompt":"note: Synthetic cancelled objective"}).json()["id"]
+        scope="objective.read:"+objective
+        did=self.enrolled([scope])
+        proof=self.sync_challenge(did,[{"operation":scope,"cursor":None}]).json()
+        self.assertEqual(self.post("/api/stop",{}).status_code,200)
+        self.assertEqual(self.sync_execute(did,proof).status_code,409)
+        self.assertEqual(self.post("/api/resume",{}).status_code,200)
+        self.assertEqual(self.sync_execute(did,proof).status_code,401)
+        with self.app.state.engine.tx() as c:
+            c.execute("DELETE FROM objective_steps WHERE run_id=?",(objective,))
+            c.execute("DELETE FROM objective_runs WHERE id=?",(objective,))
+        snapshot=self.execute(did,self.challenge(did,scope).json())
+        self.assertEqual(snapshot.json()["result"],{"status":"resource_unavailable"})
 
     def test_sync_exact_grants_cursors_and_route_separation(self):
         a=self.post("/api/sessions",{"title":"Shared exact resource"}).json()["id"]

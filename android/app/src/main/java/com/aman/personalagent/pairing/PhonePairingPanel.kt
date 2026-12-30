@@ -143,6 +143,7 @@ import java.util.concurrent.CancellationException
                     }) { Text("Read $allowed") }
                 }
                 snapshot?.let { value -> SelectionContainer { Text(value) } }
+                Text("Objective reads show only host-reviewed progress and counts. Artifact reads show registration metadata, not file download or integrity proof.")
                 Text("One-time sync: select specific previously granted scopes. Only a manual button press requests them; no automatic polling or background sync. A follow-up sync may return unchanged results without message data.")
                 existing.scopes.filter(PhoneProtocol::scope).forEach { allowed ->
                     androidx.compose.foundation.layout.Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {

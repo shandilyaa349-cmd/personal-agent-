@@ -58,7 +58,16 @@ class RenderedSessionTests(unittest.TestCase):
                 self.assertEqual(client.post(path + "/owner-action",json={"action":"inspect","lease_token":lease}).status_code,403)
                 self.assertEqual(client.post(path + "/action",json={"action":"inspect"}).status_code,200)
                 lease2 = client.post(path + "/takeover",json={}).json()["lease_token"]
-                self.assertEqual(client.post("/api/stop").status_code,200)
+                stop=client.post("/api/stop")
+                if stop.status_code==503:
+                    self.assertTrue(stop.json()["stopped"])
+                    self.assertEqual(client.post("/api/resume").status_code,409)
+                    import time
+                    deadline=time.monotonic()+30
+                    while client.get(prefix+"/status").json()["closing"] and time.monotonic()<deadline:time.sleep(.2)
+                    stop=client.post("/api/stop")
+                self.assertEqual(stop.status_code,200,stop.text)
+                self.assertTrue(client.get(prefix+"/status").json()["closed"])
                 self.assertEqual(client.post(path + "/owner-action",json={"action":"inspect","lease_token":lease2}).status_code,423)
                 self.assertEqual(client.post("/api/resume").status_code,200)
                 self.assertEqual(client.post(path + "/action",json={"action":"inspect"}).status_code,423)
@@ -69,6 +78,40 @@ class RenderedSessionTests(unittest.TestCase):
                 if session:
                     session.thread.join(timeout=10)
                     self.assertFalse(session.thread.is_alive())
+
+    def test_actual_expired_session_status_and_restart(self):
+        import time
+        with TemporaryDirectory() as folder:
+            app=create_app(Path(folder)); client=TestClient(app); prefix="/api/browser-lab/session"
+            self.assertEqual(client.get(prefix+"/status").status_code,401)
+            client.headers["Authorization"]="Bearer "+app.state.engine.token
+            self.assertEqual(client.get(prefix+"/status").json()["state"],"none")
+            started=client.post(prefix+"/start",json={});self.assertEqual(started.status_code,200,started.text[:200])
+            ident=started.json()["session_id"];path=prefix+"/"+ident
+            try:
+                status=client.get(prefix+"/status").json();self.assertEqual(status["session_id"],ident);self.assertEqual(status["state"],"active")
+                self.assertNotIn("screenshot_png_base64",status)
+                with bs._LOCK:session=bs._LIVE[app];session.until=time.monotonic()-1
+                self.assertEqual(client.post(path+"/action",json={"action":"inspect"}).status_code,423)
+                deadline=time.monotonic()+30
+                while time.monotonic()<deadline:
+                    status=client.get(prefix+"/status").json()
+                    if status["closed"]:break
+                    time.sleep(.1)
+                self.assertEqual(status["state"],"closed",status);self.assertFalse(session.thread.is_alive())
+                self.assertTrue(client.delete(path).json()["closed"])
+                restarted=client.post(prefix+"/start",json={});self.assertEqual(restarted.status_code,200,restarted.text[:200])
+                self.assertNotEqual(restarted.json()["session_id"],ident)
+                self.assertEqual(client.delete(path).status_code,404)
+                stop=client.post("/api/stop")
+                if stop.status_code==503:
+                    self.assertEqual(client.post("/api/resume").status_code,409)
+                    deadline=time.monotonic()+30
+                    while client.get(prefix+"/status").json()["closing"] and time.monotonic()<deadline:time.sleep(.2)
+                    stop=client.post("/api/stop")
+                self.assertEqual(stop.status_code,200,stop.text)
+                self.assertTrue(client.get(prefix+"/status").json()["closed"])
+            finally:bs.invalidate_sessions(app)
 
     def test_explicit_close_lifecycle(self):
         with TemporaryDirectory() as folder:
@@ -102,6 +145,22 @@ class RenderedSessionTests(unittest.TestCase):
 
 
 class SessionPolicyTests(unittest.TestCase):
+    def test_unconfirmed_worker_has_no_closed_receipt_and_blocks_resume(self):
+        # Fault-injection only: a terminated worker lacking disconnect evidence.
+        from unittest.mock import Mock
+        with TemporaryDirectory() as folder:
+            app=create_app(Path(folder));client=TestClient(app);client.headers["Authorization"]="Bearer "+app.state.engine.token
+            worker=bs._Session(app);worker.thread=Mock();worker.thread.is_alive.return_value=False
+            with bs._LOCK:bs._LIVE[app]=worker
+            try:
+                base="/api/browser-lab/session";status=client.get(base+"/status").json()
+                self.assertEqual(status["state"],"cleanup_unconfirmed");self.assertFalse(status["closed"])
+                self.assertFalse(client.delete(base+"/"+worker.id).json()["closed"])
+                stop=client.post("/api/stop");self.assertEqual(stop.status_code,503);self.assertTrue(stop.json()["stopped"])
+                self.assertEqual(client.post("/api/resume").status_code,409)
+            finally:
+                with bs._LOCK:bs._LIVE.pop(app,None)
+
     def test_proxy_denies_any_forwarding(self):
         with bs._deny_proxy() as (url, rejected):
             local = urlsplit(url)

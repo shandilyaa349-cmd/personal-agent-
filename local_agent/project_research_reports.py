@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+from typing import Literal
 import re
 import threading
 import time
@@ -33,6 +34,8 @@ class ReportInput(BaseModel):
     prompt:str=Field(min_length=1,max_length=1800)
     company:str|None=Field(default=None,min_length=1,max_length=100)
     urls:list[str]|None=Field(default=None,min_length=1,max_length=4)
+    formats:list[Literal["xlsx","pdf","docx"]]|None=Field(default=None,min_length=1,max_length=3)
+    discovery_id:str|None=Field(default=None,pattern=r"^[a-f0-9]{32}$")
 
 
 class RunInput(ReportInput):
@@ -77,7 +80,12 @@ def normalize(body):
     except ValueError as error:raise HTTPException(400,"Use a non-sensitive company label and question") from error
     if len(label)>100 or any(ch in label for ch in "\r\n\t") or len(question)>500:
         raise HTTPException(400,"Company or research question too long")
-    return {"company":label,"question":question,"sources":urls,"formats":["xlsx","pdf"]}
+    selected=body.formats if body.formats is not None else ["xlsx","pdf"]
+    if len(set(selected))!=len(selected):raise HTTPException(400,"Duplicate report formats")
+    result={"company":label,"question":question,"sources":urls,
+            "formats":[name for name in ("xlsx","pdf","docx") if name in selected],"report_version":2}
+    if body.discovery_id is not None:result["discovery_id"]=body.discovery_id
+    return result
 
 
 def _contact(excerpt,regex,group=0):
@@ -122,6 +130,8 @@ class ResearchReports:
             c.execute("""CREATE TABLE IF NOT EXISTS project_research_reports(
                 id TEXT PRIMARY KEY,project_id TEXT NOT NULL,request BLOB NOT NULL,status TEXT NOT NULL,
                 evidence BLOB NOT NULL,xlsx_id TEXT,pdf_id TEXT,created_at TEXT NOT NULL,completed_at TEXT)""")
+            if "docx_id" not in {r["name"] for r in c.execute("PRAGMA table_info(project_research_reports)")}:
+                c.execute("ALTER TABLE project_research_reports ADD COLUMN docx_id TEXT")
             c.execute("CREATE INDEX IF NOT EXISTS project_research_reports_scope ON project_research_reports(project_id,id)")
             c.execute("UPDATE project_research_reports SET status='interrupted',completed_at=? WHERE status='running'",(now(),))
 
@@ -129,13 +139,25 @@ class ResearchReports:
         if not re.fullmatch(r"[a-f0-9]{32}",pid) or not c.execute("SELECT 1 FROM projects WHERE id=?",(pid,)).fetchone():
             raise HTTPException(404,"Project unavailable")
 
+    def _discovery(self,c,pid,scope):
+        did=scope.get("discovery_id")
+        if did is None:return
+        row=c.execute("SELECT status,request,result FROM project_source_discoveries WHERE project_id=? AND id=?",(pid,did)).fetchone()
+        if not row:raise HTTPException(404,"Project source discovery unavailable")
+        if row["status"]!="fetched":raise HTTPException(409,"Only fetched seed discovery may support sources")
+        request=json.loads(self.engine.dec(row["request"]))
+        result=json.loads(self.engine.dec(row["result"]))
+        allowed={request["url"],*(x["url"] for x in result.get("candidates",[]))}
+        if not set(scope["sources"])<=allowed:
+            raise HTTPException(403,"Selected source not part of this project discovery; review it independently")
+
     def _epoch(self,c,epoch):
         if self.engine._stopped(c) or c.execute("SELECT epoch FROM local_review_epoch WHERE id=1").fetchone()[0]!=epoch:
             raise HTTPException(409,"Research report cancelled")
 
     def preview(self,pid,body):
         scope=normalize(body)
-        with self.engine.tx() as c:self._project(c,pid)
+        with self.engine.tx() as c:self._project(c,pid);self._discovery(c,pid,scope)
         return {"scope":scope,"approval_required":True,"network_used":False,"executed":False,
                 **self.review.issue(SCOPE,{"project_id":pid,"scope":scope})}
 
@@ -167,6 +189,10 @@ class ResearchReports:
                             excerpt_sha256=hashlib.sha256(excerpt.encode()).hexdigest(),
                             fetched_at_utc=result["fetched_at_utc"],evidence=evidence,email=email,phone=phone,
                             note=NOTE+(" Context only, no keyword hit." if evidence and not evidence["matched_terms"] else ""))
+                        raw_hash=result.get("raw_body_sha256")
+                        raw_bytes=result.get("raw_body_bytes")
+                        if re.fullmatch(r"[a-f0-9]{64}",str(raw_hash)) and type(raw_bytes) is int and 0<=raw_bytes<=research.MAX_BYTES:
+                            row.update(raw_body_sha256=raw_hash,raw_body_bytes=raw_bytes)
                 except research._ResearchStopped:
                     row.update(status="not_attempted",note="Emergency STOP; request not started")
                 except ValueError:
@@ -198,29 +224,29 @@ class ResearchReports:
                 "created_at":row["created_at"],"completed_at":row["completed_at"],
                 "fetched_count":sum(s.get("status")=="fetched" for s in data.get("sources",[])),
                 "requested_count":len(scope["sources"]),
-                "artifacts":{k:self._artifact_metadata(c,row,k) for k in ("xlsx","pdf")},
+                "artifacts":{k:self._artifact_metadata(c,row,k) for k in scope["formats"]},
                 "verification_note":NOTE,"untrusted_content":True,"outreach_sent":False,
                 "network_used":data.get("network_attempted",any(s.get("status") in {"fetched","failed","blocked","discarded"} for s in data.get("sources",[])))}
         if full:result["sources"]=data.get("sources",[]);result["error"]=data.get("error")
         return result
 
-    def _finish(self,c,pid,rid,status,data,xlsx=None,pdf=None):
-        c.execute("UPDATE project_research_reports SET status=?,evidence=?,xlsx_id=?,pdf_id=?,completed_at=? WHERE project_id=? AND id=?",
-                  (status,self.engine.enc(json.dumps(data,ensure_ascii=False)),xlsx,pdf,now(),pid,rid))
+    def _finish(self,c,pid,rid,status,data,xlsx=None,pdf=None,docx=None):
+        c.execute("UPDATE project_research_reports SET status=?,evidence=?,xlsx_id=?,pdf_id=?,docx_id=?,completed_at=? WHERE project_id=? AND id=?",
+                  (status,self.engine.enc(json.dumps(data,ensure_ascii=False)),xlsx,pdf,docx,now(),pid,rid))
 
     def run(self,pid,body):
         scope=normalize(body)
         if not self.slot.acquire(blocking=False):raise HTTPException(429,"Research report busy")
         try:
             with self.engine.tx() as c:
-                self._project(c,pid)
+                self._project(c,pid);self._discovery(c,pid,scope)
                 if c.execute("SELECT COUNT(*) FROM project_research_reports WHERE project_id=?",(pid,)).fetchone()[0]>=MAX_REPORTS:
                     raise HTTPException(409,"Project report limit reached")
             epoch=self.review.consume(body.approval_id,SCOPE,{"project_id":pid,"scope":scope},body.confirm)
             rid=uuid.uuid4().hex
             with self.engine.tx() as c:
-                self._project(c,pid);self._epoch(c,epoch)
-                c.execute("INSERT INTO project_research_reports VALUES(?,?,?,?,?,NULL,NULL,?,NULL)",
+                self._project(c,pid);self._epoch(c,epoch);self._discovery(c,pid,scope)
+                c.execute("INSERT INTO project_research_reports(id,project_id,request,status,evidence,xlsx_id,pdf_id,created_at,completed_at,docx_id) VALUES(?,?,?,?,?,NULL,NULL,?,NULL,NULL)",
                           (rid,pid,self.engine.enc(json.dumps(scope,ensure_ascii=False)),"running",
                            self.engine.enc("{}"),now()))
             sources=self._fetch(scope,epoch)
@@ -234,19 +260,19 @@ class ResearchReports:
             created=[]
             try:
                 expected=formats.render(scope,sources)
-                generated=formats.generate(expected)
+                generated=formats.generate(expected,scope["formats"])
                 ids={}
                 with self.engine.tx() as c:
                     self._epoch(c,epoch)
-                    for kind in ("xlsx","pdf"):
+                    for kind in scope["formats"]:
                         aid=uuid.uuid4().hex
-                        task_kind="spreadsheet" if kind=="xlsx" else "pdf"
+                        task_kind={"xlsx":"spreadsheet","pdf":"pdf","docx":"document"}[kind]
                         target=self.engine.artifact_root/(aid+"."+kind)
                         if target.exists():raise RuntimeError("Unexpected artifact ID collision")
                         raw,verification=generated[kind]
                         created.append((target,raw))
                         artifact=artifacts.create_artifact(self.engine.root,aid,task_kind,expected["title"],
-                             expected["csv"] if kind=="xlsx" else expected["pdf_body"])
+                             expected[{"xlsx":"csv","pdf":"pdf_body","docx":"docx_body"}[kind]])
                         if artifact["path"]!=target or artifact["size"]!=len(raw) or target.read_bytes()!=raw:
                             raise RuntimeError("Generated artifact readback failed")
                         descriptor=self.engine.enc(f"Project research evidence report {kind}")
@@ -258,7 +284,7 @@ class ResearchReports:
                                   len(raw),now(),target.name,digest))
                         ids[kind]=aid
                     data["pdf_omissions"]=expected["pdf_omissions"]
-                    self._finish(c,pid,rid,status,data,ids["xlsx"],ids["pdf"])
+                    self._finish(c,pid,rid,status,data,ids.get("xlsx"),ids.get("pdf"),ids.get("docx"))
                     return self._public(c,self._report_row(c,pid,rid))
             except (ValueError,RuntimeError,OSError,HTTPException) as error:
                 # Rollback cannot remove files already atomically published;
@@ -286,7 +312,7 @@ class ResearchReports:
         with self.engine.tx() as c:return self._public(c,self._report_row(c,pid,rid))
 
     def read_artifact(self,pid,rid,kind):
-        if kind not in ("pdf","xlsx"):raise HTTPException(404,"Report format unavailable")
+        if kind not in ("pdf","xlsx","docx"):raise HTTPException(404,"Report format unavailable")
         with self.engine.tx() as c:
             row=self._report_row(c,pid,rid);aid=row[kind+"_id"]
             if not aid:raise HTTPException(404,"Verified report artifact unavailable")
@@ -309,13 +335,15 @@ class ResearchReports:
                 if len(raw)!=art["size"] or hashlib.sha256(raw).hexdigest()!=art["digest"]:
                     raise RuntimeError("Report artifact digest mismatch")
                 expected=formats.render(json.loads(self.engine.dec(row["request"])),json.loads(self.engine.dec(row["evidence"]))["sources"])
-                preview=formats.xlsx_read(raw,expected) if kind=="xlsx" else formats.pdf_read(raw,expected)
+                preview={"xlsx":formats.xlsx_read,"pdf":formats.pdf_read,"docx":formats.docx_read}[kind](raw,expected)
             except (ValueError,RuntimeError,OSError) as error:
                 raise HTTPException(409,"Report artifact read-back verification failed") from error
             return raw,art["name"],art["mime_type"],preview
 
 
 def install_research_reports(app,engine,auth,review):
+    from .project_source_discovery import install_source_discoveries
+    install_source_discoveries(app,engine,auth,review)
     store=ResearchReports(engine,review)
     app.state.project_research_reports=store
     router=APIRouter(prefix="/api/projects/{pid}/research-reports",dependencies=[Depends(auth)])

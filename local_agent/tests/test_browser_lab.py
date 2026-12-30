@@ -26,6 +26,15 @@ def _submit(origin, token=None):
 
 
 class BrowserLabTests(unittest.TestCase):
+    def test_windows_installed_browser_fallback_without_env(self):
+        chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+        with patch.object(lab, "os", SimpleNamespace(name="nt", environ={}, access=lambda *a: True, X_OK=1)), patch.object(lab.shutil, "which", return_value=None), patch.object(lab, "Path", side_effect=lambda p: SimpleNamespace(is_file=lambda: p == chrome)):
+            assert lab._browser_path() == chrome
+
+    def test_explicit_missing_browser_does_not_fallback(self):
+        with patch.object(lab, "os", SimpleNamespace(name="nt", environ={"PERSONAL_AGENT_CHROMIUM_PATH": "missing.exe"}, access=lambda *a: True, X_OK=1)), patch.object(lab, "Path", return_value=SimpleNamespace(is_file=lambda: False)):
+            assert lab._browser_path() is None
+
     def test_fixture_server_requires_approval_and_honors_stop(self):
         with lab._fixture("fixture", False) as (origin, receipts, token):
             with self.assertRaises(HTTPError) as denied:

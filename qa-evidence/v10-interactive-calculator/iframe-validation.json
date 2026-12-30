@@ -1,0 +1,1 @@
+{"status":"failed","attempts":2,"observed_error":"Playwright TargetClosedError at sandboxed srcdoc set_content","direct_generated_artifact_and_api":"passed","dashboard_embedded_preview":"not shipped; verified offline HTML download only"}

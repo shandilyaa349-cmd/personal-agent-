@@ -1,10 +1,15 @@
 """Durable reviewed task objectives with real bounded local specialist operations."""
 from __future__ import annotations
 import ast,hashlib,hmac,json,re,threading,time,uuid
+import contextlib
+from concurrent.futures import ThreadPoolExecutor
 from .engine import safe_text
 from .workspace_files import create_file,read_file
 MAX_ATTEMPTS=2
 TERMINAL={'completed','failed','cancelled'}
+PARALLEL_READ_ROLES={'research','memory','software_development','testing','security','verification','resource_optimization','recovery'}
+def _parallel_safe(role,args):
+    return role in PARALLEL_READ_ROLES or (role=='reporting' and args.get('kind')=='checklist')
 ROLES={
  'master_orchestrator':('coordinator','Exact reviewed dependency plan and durable state'),
  'research':('local','Project-only indexed lexical evidence'),
@@ -86,24 +91,30 @@ def parse_commands(commands,project_id=None):
 class ObjectiveStore:
     def __init__(self,engine,app):
         self.engine=engine;self.app=app;self.tick_lock=threading.Lock()
+        from .goal_insights import GoalInsights
+        self.insights=GoalInsights(engine)
         with engine.tx() as c:
-            c.execute('''CREATE TABLE IF NOT EXISTS objective_runs(id TEXT PRIMARY KEY,title BLOB NOT NULL,project_id TEXT,prompt BLOB,source TEXT NOT NULL,plan_hash TEXT NOT NULL,state TEXT NOT NULL,created_at REAL NOT NULL,updated_at REAL NOT NULL,idem TEXT UNIQUE)''')
+            c.execute('''CREATE TABLE IF NOT EXISTS objective_runs(id TEXT PRIMARY KEY,title BLOB NOT NULL,project_id TEXT,prompt BLOB,source TEXT NOT NULL,plan_hash TEXT NOT NULL,state TEXT NOT NULL,created_at REAL NOT NULL,updated_at REAL NOT NULL,idem TEXT UNIQUE,notify_terminal INTEGER NOT NULL DEFAULT 0)''')
+            if not any(r["name"]=="notify_terminal" for r in c.execute("PRAGMA table_info(objective_runs)")):
+                c.execute("ALTER TABLE objective_runs ADD COLUMN notify_terminal INTEGER NOT NULL DEFAULT 0")
             c.execute('''CREATE TABLE IF NOT EXISTS objective_steps(run_id TEXT NOT NULL,step_id TEXT NOT NULL,ordinal INTEGER NOT NULL,receipt_id TEXT UNIQUE NOT NULL,tool TEXT NOT NULL,args BLOB NOT NULL,deps BLOB NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL,next_try REAL NOT NULL,lease_until REAL,lease_token TEXT,result BLOB,started_at REAL,finished_at REAL,PRIMARY KEY(run_id,step_id))''')
     def _row(self,c,rid):
         row=c.execute('SELECT * FROM objective_runs WHERE id=?',(rid,)).fetchone()
         if not row:raise KeyError(rid)
         return row
     def _view(self,c,row):
-        d={k:row[k] for k in ('id','project_id','source','plan_hash','state','created_at','updated_at')};d['status']=d['state'];d['title']=self.engine.dec(row['title']);d['prompt']=self.engine.dec(row['prompt']) if row['prompt'] else None;d['steps']=[]
+        d={k:row[k] for k in ('id','project_id','source','plan_hash','state','created_at','updated_at')};d['status']=d['state'];d['notify_terminal']=bool(row['notify_terminal']);d['title']=self.engine.dec(row['title']);d['prompt']=self.engine.dec(row['prompt']) if row['prompt'] else None;d['steps']=[]
         for step in c.execute('SELECT * FROM objective_steps WHERE run_id=? ORDER BY ordinal',(row['id'],)):
             d['steps'].append({'id':step['step_id'],'role':step['tool'],'args':json.loads(self.engine.dec(step['args'])),'depends_on':json.loads(self.engine.dec(step['deps'])),'state':step['state'],'attempts':step['attempts'],'started_at':step['started_at'],'finished_at':step['finished_at'],'result':json.loads(self.engine.dec(step['result'])) if step['result'] else None})
         d['progress']={'completed':sum(s['state']=='completed' for s in d['steps']),'total':len(d['steps']),'failed':sum(s['state']=='failed' for s in d['steps'])};return d
-    def create(self,title,steps,project_id=None,prompt=None,source='typed',idem=None):
+    def create(self,title,steps,project_id=None,prompt=None,source='typed',idem=None,notify_terminal=False):
         title=safe_text(title)
         if len(title)>120:raise ValueError('Plan title too long')
         steps=validate_objective(steps,project_id)
         if idem is not None and not re.fullmatch('[A-Za-z0-9_-]{1,100}',idem):raise ValueError('Invalid idempotency key')
-        digest=hmac.new(self.engine.key_material,json.dumps([title,project_id,prompt,source,steps],sort_keys=True,ensure_ascii=False).encode(),hashlib.sha256).hexdigest()
+        payload=[title,project_id,prompt,source,steps]
+        if notify_terminal:payload.append({'notify_terminal':True})
+        digest=hmac.new(self.engine.key_material,json.dumps(payload,sort_keys=True,ensure_ascii=False).encode(),hashlib.sha256).hexdigest()
         with self.engine.tx() as c:
             if project_id is not None and not c.execute('SELECT 1 FROM projects WHERE id=?',(project_id,)).fetchone():raise KeyError(project_id)
             if idem is not None:
@@ -114,7 +125,7 @@ class ObjectiveStore:
             if self.engine._stopped(c):raise RuntimeError('Emergency stop active')
             if c.execute('SELECT COUNT(*) FROM objective_runs').fetchone()[0]>=100:raise RuntimeError('Execution run limit reached')
             rid=uuid.uuid4().hex;now=time.time()
-            c.execute('INSERT INTO objective_runs VALUES(?,?,?,?,?,?,?,?,?,?)',(rid,self.engine.enc(title),project_id,self.engine.enc(prompt) if prompt else None,source,digest,'awaiting_approval',now,now,idem))
+            c.execute('INSERT INTO objective_runs VALUES(?,?,?,?,?,?,?,?,?,?,?)',(rid,self.engine.enc(title),project_id,self.engine.enc(prompt) if prompt else None,source,digest,'awaiting_approval',now,now,idem,int(notify_terminal)))
             for i,s in enumerate(steps):
                 c.execute('INSERT INTO objective_steps VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(rid,s['id'],i,uuid.uuid4().hex,s['role'],self.engine.enc(json.dumps(s['args'])),self.engine.enc(json.dumps(s['depends_on'])),'waiting',0,now,None,None,None,None,None))
             return self._view(c,self._row(c,rid))
@@ -161,10 +172,13 @@ class ObjectiveStore:
         states=[r['state'] for r in c.execute('SELECT state FROM objective_steps WHERE run_id=?',(rid,))]
         if states and all(s=='completed' for s in states):state='completed'
         elif any(s=='failed' for s in states):
-            state='failed';c.execute("UPDATE objective_steps SET state='cancelled',lease_until=NULL,lease_token=NULL,finished_at=? WHERE run_id=? AND state IN ('waiting','retry')",(time.time(),rid))
+            state='failed';c.execute("UPDATE objective_steps SET state='cancelled',lease_until=NULL,lease_token=NULL,finished_at=? WHERE run_id=? AND state IN ('waiting','retry','running')",(time.time(),rid))
         else:state='running'
-        c.execute("UPDATE objective_runs SET state=?,updated_at=? WHERE id=? AND state IN ('approved','running')",(state,time.time(),rid))
-    def _claim(self):
+        changed=c.execute("UPDATE objective_runs SET state=?,updated_at=? WHERE id=? AND state IN ('approved','running')",(state,time.time(),rid)).rowcount
+        if changed and state in ('completed','failed') and self._row(c,rid)['notify_terminal']:
+            text='Local objective completed. Review verified receipts.' if state=='completed' else 'Local objective stopped after a failed stage. Review the recorded results.'
+            self.insights._suggest(c,'objective',rid,'terminal:'+state,text)
+    def _claim(self,parallel_only=False):
         with self.engine.tx() as c:
             if self.engine._stopped(c):return None
             now=time.time()
@@ -174,12 +188,14 @@ class ObjectiveStore:
                     if r['state']=='running' and r['lease_until']>now:continue
                     if r['state'] not in ('waiting','retry','running') or r['next_try']>now:continue
                     if not all(states[d]=='completed' for d in json.loads(self.engine.dec(r['deps']))):continue
+                    args=json.loads(self.engine.dec(r['args']))
+                    if parallel_only and not _parallel_safe(r['tool'],args):continue
                     if r['attempts']>=MAX_ATTEMPTS:
                         c.execute("UPDATE objective_steps SET state='failed',lease_until=NULL,lease_token=NULL,result=?,finished_at=? WHERE run_id=? AND step_id=?",(self.engine.enc(json.dumps({'error':'Retry budget exhausted; no completion claimed'})),time.time(),rid,r['step_id']));self._refresh(c,rid);break
                     token=uuid.uuid4().hex
                     c.execute("UPDATE objective_steps SET state='running',attempts=attempts+1,lease_until=?,lease_token=?,started_at=COALESCE(started_at,?) WHERE run_id=? AND step_id=?",(now+30,token,now,rid,r['step_id']))
                     c.execute("UPDATE objective_runs SET state='running',updated_at=? WHERE id=?",(now,rid))
-                    return rid,r['step_id'],token,r['receipt_id'],r['tool'],json.loads(self.engine.dec(r['args']))
+                    return rid,r['step_id'],token,r['receipt_id'],r['tool'],args
             return None
     def _artifact(self,receipt,kind,title,body):
         from .artifacts import create_artifact
@@ -271,17 +287,19 @@ class ObjectiveStore:
             return self._artifact(receipt,'document',args['title'],'\n'.join(lines))
         raise ValueError('Unsupported role')
     def _perform(self,rid,sid,token,receipt,tool,args):
-        # Lock local note write + receipt commit together vs STOP/cancel; no long external call.
-        with self.engine.lock:
+        # Read-only/static work may overlap. Writable stages stay serialized against STOP.
+        lock=contextlib.nullcontext() if _parallel_safe(tool,args) else self.engine.lock
+        with lock:
             with self.engine.tx() as c:
                 step=c.execute('SELECT * FROM objective_steps WHERE run_id=? AND step_id=?',(rid,sid)).fetchone()
-                if not step or step['state']!='running' or step['lease_token']!=token:return
+                if not step or step['state']!='running' or step['lease_token']!=token or self._row(c,rid)['state'] not in ('approved','running'):return
                 if self.engine._stopped(c):self._cancel(c,rid);return
             try:result=self._compute(rid,sid,tool,args,receipt);state='failed' if result.get('passed') is False else 'completed'
             except Exception:result={'error':'Local tool did not produce a verified result'};state='failed'
             with self.engine.tx() as c:
                 step=c.execute('SELECT * FROM objective_steps WHERE run_id=? AND step_id=?',(rid,sid)).fetchone()
-                if not step or step['state']!='running' or step['lease_token']!=token:return
+                if not step or step['state']!='running' or step['lease_token']!=token or self._row(c,rid)['state'] not in ('approved','running'):return
+                if self.engine._stopped(c):self._cancel(c,rid);return
                 if state=='failed' and tool in ('research','memory','verification','resource_optimization','recovery') and step['attempts']<MAX_ATTEMPTS:state='retry'
                 c.execute('UPDATE objective_steps SET state=?,next_try=?,lease_until=NULL,lease_token=NULL,result=?,finished_at=? WHERE run_id=? AND step_id=?',(state,time.time()+1,self.engine.enc(json.dumps(result)),time.time() if state in TERMINAL else None,rid,sid))
                 self._refresh(c,rid)
@@ -289,7 +307,14 @@ class ObjectiveStore:
         if not self.tick_lock.acquire(blocking=False):return
         try:
             claim=self._claim()
-            if claim:self._perform(*claim)
+            if claim is None:return
+            second=self._claim(parallel_only=True) if _parallel_safe(claim[4],claim[5]) else None
+            if second is None:self._perform(*claim)
+            else:
+                # Two bounded independent claims, same owner approval and durable leases.
+                with ThreadPoolExecutor(max_workers=2,thread_name_prefix='objective-read') as pool:
+                    jobs=[pool.submit(self._perform,*item) for item in (claim,second)]
+                    for job in jobs:job.result()
         finally:self.tick_lock.release()
 
 from fastapi import Depends,HTTPException
@@ -308,6 +333,7 @@ class ObjectiveInput(BaseModel):
     project_id:str|None=Field(default=None,max_length=32)
     steps:list[ObjectiveStep]|None=Field(default=None,min_length=1,max_length=15)
     idempotency_key:str|None=Field(default=None,max_length=100)
+    notify_terminal:bool=False
 class ObjectiveApproval(BaseModel):
     model_config=ConfigDict(extra='forbid')
     plan_hash:str=Field(pattern='^[a-f0-9]{64}$')
@@ -340,7 +366,7 @@ def install_objectives(app,store,auth,call,choose_model):
     def listing():return call(store.list)
     @app.post('/api/objectives',dependencies=guard)
     def create(req:ObjectiveInput):
-        steps,prompt,source=prepare(req);return call(store.create,req.title,steps,req.project_id,prompt,source,req.idempotency_key)
+        steps,prompt,source=prepare(req);return call(store.create,req.title,steps,req.project_id,prompt,source,req.idempotency_key,req.notify_terminal)
     @app.get('/api/objectives/{rid}',dependencies=guard)
     def get(rid:str):return call(store.get,rid)
     @app.post('/api/objectives/{rid}/approve',dependencies=guard)

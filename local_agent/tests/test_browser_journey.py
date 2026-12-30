@@ -83,11 +83,21 @@ class NativeJourneyTests(unittest.TestCase):
                 self.assertEqual(client.post(path+"/action",json={"action":"close_tab","tab_id":first}).status_code,409)
                 self.assertTrue(action("try_forbidden_redirect")["redirect_blocked"])
                 preview=action("preview_download")["approval"]
-                client.post("/api/stop");client.post("/api/resume")
+                stop=client.post("/api/stop")
+                if stop.status_code==503:
+                    self.assertEqual(client.post("/api/resume").status_code,409)
+                    with bs._LOCK:session=bs._LIVE.get(app)
+                    session.thread.join(timeout=30)
+                    self.assertTrue(session.lifecycle()["closed"])
+                    stop=client.post("/api/stop")
+                self.assertEqual(stop.status_code,200,stop.text)
+                self.assertEqual(client.post("/api/resume").status_code,200)
                 self.assertEqual(client.post(path+"/action",json={"action":"approve_download","approval_token":preview["approval_token"]}).status_code,423)
             finally:
-                bs.invalidate_sessions(app)
                 with bs._LOCK:session=bs._LIVE.get(app)
-                if session:session.thread.join(timeout=15);self.assertFalse(session.thread.is_alive())
+                if session:
+                    session.stop.set();session.thread.join(timeout=30)
+                    self.assertTrue(session.lifecycle()["closed"],session.lifecycle())
+                bs.invalidate_sessions(app)
 
 if __name__=="__main__":unittest.main()

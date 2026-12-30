@@ -26,10 +26,16 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-stop-close-") as folder:
             section.get_by_role("button",name="Open live fixture").click()
             expect(section.get_by_alt_text("Actual controlled browser viewport")).to_be_visible(timeout=30000)
             page.get_by_role("button",name="Stop agent",exact=True).first.click()
-            expect(section.get_by_text("Shutdown pending",exact=True)).to_be_visible(timeout=15000)
-            expect(section.get_by_alt_text("Actual controlled browser viewport")).to_have_count(0)
-            section.get_by_role("button",name="Retry close").click()
-            expect(section.get_by_text("Controlled fixture closed.",exact=True)).to_be_visible(timeout=20000)
+            # STOP may finish within its bounded wait or honestly remain
+            # pending. Polling must never claim closure before real receipt.
+            expect(section.get_by_alt_text("Actual controlled browser viewport")).to_have_count(0,timeout=15000)
+            pending=section.get_by_role("button",name="Retry close")
+            receipt=section.get_by_text("Controlled fixture closed.",exact=True)
+            deadline=time.monotonic()+35
+            while time.monotonic()<deadline and not receipt.is_visible():
+                if pending.is_visible() and pending.is_enabled():pending.click()
+                page.wait_for_timeout(200)
+            expect(receipt).to_be_visible(timeout=5000)
             expect(section.get_by_text("Shutdown pending",exact=True)).to_have_count(0)
             from local_agent.browser_session import _LOCK,_LIVE
             with _LOCK: owned=_LIVE.get(app)

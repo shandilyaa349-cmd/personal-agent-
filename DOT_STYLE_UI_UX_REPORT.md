@@ -1,3 +1,8 @@
 # Personal Agent OS v0.10 - DOT STYLE UI UX REPORT
 
 Original desktop three-panel workspace, responsive mobile 390x844, desktop 1440x1000, persistent non-sensitive theme/sidebar preferences, authenticated search, actual session open/recent/new chat, Spaces/Plugins/Scheduled/Profile navigation. Real Chromium test passed; project-scoped workspace switching hides other project artifact and clears stale selection. Original assistant character is driven only by persisted states; no claims for stages with no actual event. Right rail real PDF/DOCX text, Markdown/CSV workspace revisions and exact download; PPTX download-only, binary file editing and unrestricted live screen not implemented. Exact screenshots from disposable QA only.
+
+
+## v1.0 autonomous workspace candidate update
+
+Original resizable desktop panels, pointer + keyboard sizing, limited preference persistence without token. Actual independent Chromium smoke from dc327e0 and objective workspace passed, registered DOCX tabs open/change/close, cross-project artifacts denied, mobile responsive. Separate actual local generated tool Chrome workflow passed. No arbitrary embedded script preview; offline interactive file download tested.

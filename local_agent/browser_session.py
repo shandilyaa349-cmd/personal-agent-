@@ -104,7 +104,19 @@ class _Session:
         self.lease_until = 0.0
         self.initial = None
         self.failed = False
+        self.shutdown_verified = False
         self.thread = Thread(target=self._worker, daemon=True)
+
+    def lifecycle(self):
+        alive=self.thread.is_alive()
+        if not alive:
+            state="closed" if self.shutdown_verified else "cleanup_unconfirmed"
+        elif self.stop.is_set() or _stopped(self.app) or self.failed or time.monotonic()>=self.until or (self.lease and time.monotonic()>=self.lease_until):
+            self.stop.set();state="closing"
+        else:
+            state="active"
+        return {"session_id":self.id,"state":state,"closed":state=="closed","closing":state=="closing",
+                "expires_seconds":max(0,int(self.until-time.monotonic())) if state=="active" else 0}
 
     def usable(self):
         if (_stopped(self.app) or self.stop.is_set() or self.failed or time.monotonic() >= self.until
@@ -116,11 +128,15 @@ class _Session:
         self.usable()
         result: queue.Queue = queue.Queue(maxsize=1)
         self.jobs.put_nowait((action, text, tab_id, approval_token, result))
-        try:
-            value = result.get(timeout=20)
-        except queue.Empty:
-            self.stop.set()
-            raise HTTPException(504, "Fixture browser timed out.") from None
+        deadline=time.monotonic()+20
+        while True:
+            try:
+                value=result.get(timeout=.1);break
+            except queue.Empty:
+                self.usable()
+                if time.monotonic()>=deadline:
+                    self.stop.set()
+                    raise HTTPException(504,"Fixture browser timed out; shutdown requested.") from None
         if isinstance(value, HTTPException):
             raise value
         if isinstance(value, Exception):
@@ -269,7 +285,12 @@ class _Session:
                         except Exception as exc:
                             output.put(exc);self.stop.set()
                 finally:
-                    browser.close()
+                    try:
+                        browser.close()
+                    finally:
+                        # A disconnected browser plus terminated worker is our
+                        # actual closure proof. Errors are not successful receipts.
+                        self.shutdown_verified=not browser.is_connected()
         except Exception:
             self.failed = True
         finally:
@@ -282,6 +303,9 @@ def invalidate_sessions(app):
         session = _LIVE.get(app)
     if session:
         session.stop.set()
+        session.thread.join(timeout=5)
+        if session.lifecycle()["state"]!="closed":
+            raise RuntimeError("Owned Chromium shutdown not confirmed; retry STOP or restart local service.")
 
 
 def _lookup(request: Request, session_id: str):
@@ -313,8 +337,9 @@ def start(payload: Start, request: Request):
     if not _chrome_path() or not importlib.util.find_spec("playwright"):
         raise HTTPException(503, "Optional local Chromium and Playwright are required.")
     with _LOCK:
-        if any(item.thread.is_alive() for item in _LIVE.values()):
-            raise HTTPException(409, "One owned browser session may run at a time.")
+        if _stopped(request.app):raise HTTPException(423,"Emergency stop is active.")
+        if any(item.lifecycle()["state"]!="closed" for item in _LIVE.values()):
+            raise HTTPException(409,"Close existing owned browser; unconfirmed cleanup requires local service restart.")
         _LIVE.clear()
         session = _Session(request.app)
         _LIVE[request.app] = session
@@ -324,6 +349,13 @@ def start(payload: Start, request: Request):
         raise HTTPException(502, "Unable to render the owned fixture.")
     session.usable()
     return session.initial
+
+
+@router.get("/status")
+def lifecycle_status(request: Request):
+    with _LOCK:
+        session=_LIVE.get(request.app)
+    return session.lifecycle() if session else {"session_id":None,"state":"none","closed":False,"closing":False,"expires_seconds":0}
 
 
 @router.post("/{session_id}/action")
@@ -383,5 +415,4 @@ def close(session_id: str, request: Request):
             raise HTTPException(404, "No matching owned fixture session.")
         session.stop.set()
     session.thread.join(timeout=1)
-    closed = not session.thread.is_alive()
-    return {"closed": closed, "closing": not closed, "session_id": session.id}
+    return session.lifecycle()

@@ -93,7 +93,7 @@ class ProjectRetrieval:
             if any(r["project_id"]!=pid for r in association):
                 raise HTTPException(403,"Artifact belongs to another project")
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_research_reports'").fetchone():
-                report=c.execute("SELECT project_id FROM project_research_reports WHERE xlsx_id=? OR pdf_id=?",(reference,reference)).fetchone()
+                report=c.execute("SELECT project_id FROM project_research_reports WHERE xlsx_id=? OR pdf_id=? OR docx_id=?",(reference,reference,reference)).fetchone()
                 if report and report["project_id"]!=pid:
                     raise HTTPException(403,"Research report artifact belongs to another project")
             fmt=Path(row["name"]).suffix.lower()[1:]

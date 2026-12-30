@@ -47,6 +47,22 @@ class PhoneProtocolTest {
         assertTrue(runCatching{PhoneProtocol.decode(nonce+"=",32)}.isFailure)
     }
 
+    @Test fun exactObjectiveAndArtifactScopesAreReadOnlyAndBoundToSignedClaims() {
+        val objective="objective.read:"+"1".repeat(32)
+        val artifact="artifact.read:"+"2".repeat(32)
+        val allowed=listOf(artifact,objective)
+        assertTrue(PhoneProtocol.scopes(allowed))
+        for(s in listOf("objective.read","objective.read:*","objective.approve:"+"1".repeat(32),
+                        "artifact.download:"+"2".repeat(32),"artifact.read:../file")) {
+            assertFalse(s,PhoneProtocol.scope(s))
+        }
+        val bytes=PhoneProtocol.pairBytes(offer,fingerprint,allowed,fixed,nonce,cert)
+        PhoneProtocol.verifyPair(bytes,offer,fingerprint,allowed,fixed,nonce,cert,fixed-120)
+        assertTrue(runCatching {
+            PhoneProtocol.verifyPair(bytes,offer,fingerprint,listOf(objective),fixed,nonce,cert,fixed-120)
+        }.isFailure)
+    }
+
     @Test fun localQrSyntheticRoundtripAndBounds() {
         val fixture="{\"protocol\":\"personal-agent-phone/v1\",\"fixture\":\"QR only\"}"
         val matrix=QRCodeWriter().encode(fixture,BarcodeFormat.QR_CODE,300,300)

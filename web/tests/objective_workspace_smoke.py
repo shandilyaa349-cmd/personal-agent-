@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-v10-objective-ui-") as t
             page.get_by_label("Project scope").select_option(first)
             page.get_by_label("Objective title (optional)").fill("Synthetic durable objective")
             page.get_by_label("What should the agent do?").fill("workflow: note: Synthetic durable note; checklist: Review|Verify; report: Synthetic evidence report")
+            page.get_by_label("Notify me in the local suggestions feed",exact=False).check()
             page.get_by_role("button",name="Preview objective plan").click()
             page.get_by_role("button",name="Review and approve exact plan").wait_for()
             records=page.request.get(url+"/api/objectives",headers=auth).json()["objectives"]
@@ -47,6 +48,8 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-v10-objective-ui-") as t
                 page.wait_for_timeout(300)
             assert obj["state"]=="completed",obj
             assert obj["progress"]["completed"]==3
+            suggestions=page.request.get(url+"/api/local-suggestions",headers=auth).json()["suggestions"]
+            assert len([s for s in suggestions if s["source_id"]==rid and s["source_kind"]=="objective" and s["event_id"]=="terminal:completed"])==1
             assert any(f.read_text()=="Synthetic durable note" for f in (root/"notes").glob("*.txt"))
             assert obj["project_id"]==first
             generated=obj["steps"][-1]["result"]["artifact_id"]

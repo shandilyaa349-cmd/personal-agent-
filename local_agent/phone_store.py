@@ -29,7 +29,7 @@ TASK_STATUS = "__memory_status_v1__"
 MEMORY_SCOPE = re.compile(r"^memory\.submit:[0-9a-f]{64}$")
 MAX_PHONE_SUBMISSIONS = 500
 ID = re.compile(r"^[0-9a-f]{32}$")
-SCOPE = re.compile(r"^(?:session|job|notification)\.read:[0-9a-f]{32}$")
+SCOPE = re.compile(r"^(?:session|job|notification|objective|artifact)\.read:[0-9a-f]{32}$")
 
 
 def encode(raw):
@@ -149,7 +149,7 @@ class PhoneStore:
         if scope=="status.read" or MEMORY_SCOPE.fullmatch(scope):
             return True
         kind,identifier=scope.split(":",1)
-        table={"session.read":"chat_sessions","job.read":"tasks","notification.read":"events"}[kind]
+        table={"session.read":"chat_sessions","job.read":"tasks","notification.read":"events","objective.read":"objective_runs","artifact.read":"artifacts"}[kind]
         return c.execute(f"SELECT 1 FROM {table} WHERE id=?",(identifier,)).fetchone() is not None
 
     def _resource(self,c,scope):
@@ -174,6 +174,23 @@ class PhoneStore:
             # Explicit activity-event metadata, not raw personal phone notification text.
             row = c.execute("SELECT id,kind,created_at FROM events WHERE id=?", (identifier,)).fetchone()
             return dict(row) if row else None
+        if kind=="objective.read":
+            # Aggregate exact reviewed run progress, no project identifiers, plan,
+            # prompt, title, stage names, arguments, results or artifact references.
+            row=c.execute("""SELECT id,state AS status,updated_at FROM objective_runs WHERE id=?""",(identifier,)).fetchone()
+            if row is None:
+                return None
+            progress=c.execute("""SELECT COUNT(*) AS total,
+                COALESCE(SUM(state='completed'),0) AS completed,
+                COALESCE(SUM(state='failed'),0) AS failed
+                FROM objective_steps WHERE run_id=?""",(identifier,)).fetchone()
+            return {**dict(row),"progress":dict(progress)}
+        if kind=="artifact.read":
+            # Registry metadata only. No path, name, digest, contents, parent
+            # task ID or access to the file system. Registration is not download
+            # authorization or current file integrity verification.
+            row=c.execute("SELECT id,mime_type,size,created_at FROM artifacts WHERE id=?",(identifier,)).fetchone()
+            return {**dict(row),"status":"registered"} if row else None
         return None
 
     def offer(self, label, spki, fingerprint, scopes, confirm, memory_text=None):

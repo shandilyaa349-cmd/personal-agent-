@@ -23,6 +23,7 @@ class IntentRequest(BaseModel):
     model_config=ConfigDict(extra="forbid")
     prompt: str=Field(min_length=1,max_length=180)
     workspace_id: str | None=Field(default=None,pattern=r"^[a-f0-9]{32}$")
+    interactive: bool=False
 
 
 class IntentApprove(BaseModel):
@@ -33,7 +34,7 @@ class IntentApprove(BaseModel):
 _INTENT=re.compile(r"(?i)(?:create|build|update|fix) (?:a )?calculator (?:that )?(adds?|subtracts?|multipl(?:y|ies)) (-?\d{1,4}) (?:and|from|by|to) (-?\d{1,4})(?:; expected (-?\d{1,8}))?[.!]?\Z")
 _OP={"add":"add","adds":"add","subtract":"subtract","subtracts":"subtract",
      "multiply":"multiply","multiplies":"multiply"}
-_SYMBOL={"add":"+","subtract":"−","multiply":"×"}
+_SYMBOL={"add":"+","subtract":"Ã¢Ë†â€™","multiply":"Ãƒâ€”"}
 
 
 def parse_intent(prompt):
@@ -113,15 +114,26 @@ def verify_artifact_record(ident,workspace_id,result,artifact,sha256):
         raise ValueError("Malformed generated preview record.")
     value=json.loads(result)
     if (not isinstance(value,dict) or value.get("workflow_id")!=ident or value.get("workspace_id")!=workspace_id
-            or value.get("status")!="verified_static_preview" or value.get("artifact_sha256")!=sha256
+            or value.get("status") not in ("verified_static_preview","verified_interactive_preview") or value.get("artifact_sha256")!=sha256
             or value.get("artifact_bytes")!=len(artifact)
             or value.get("artifact_url")!="/api/coding-workbench/workflows/"+ident+"/artifact"):
         raise ValueError("Generated preview identity mismatch.")
     spec=Spec(**value["spec"]).model_dump()
     a,b=spec["left"],spec["right"]
     expected={"add":a+b,"subtract":a-b,"multiply":a*b}[spec["operation"]]
+    interactive=value["status"]=="verified_interactive_preview"
+    if interactive:
+        from .interactive_calculator import artifact as interactive_artifact, verify_receipt
+        expected_bytes=interactive_artifact(spec)
+        verify_receipt(spec,artifact,value.get("browser_receipt"))
+        if value.get("interactive") is not True or value.get("visual_browser_verified") is not True:
+            raise ValueError("Interactive status mismatch")
+    else:
+        expected_bytes=_artifact(spec,expected)
+        if value.get("interactive") is not False or value.get("visual_browser_verified") is not False:
+            raise ValueError("Static status mismatch")
     if (type(value.get("actual")) is not int or value["actual"]!=expected or value.get("expected")!=expected
-            or artifact!=_artifact(spec,expected) or hashlib.sha256(artifact).hexdigest()!=sha256):
+            or artifact!=expected_bytes or hashlib.sha256(artifact).hexdigest()!=sha256):
         raise ValueError("Generated preview content mismatch.")
     return value
 
@@ -163,19 +175,27 @@ class IntentWorkflows:
                         _generated(desired)[name].decode().splitlines(True),
                         fromfile="a/"+name if generation else "/dev/null",tofile="b/"+name))
                         for name,data in old.items())
+            generated_html=None
+            if payload.interactive:
+                from .interactive_calculator import artifact, _available
+                if not _available():
+                    raise HTTPException(503,"Interactive preview requires optional Playwright and Chromium.")
+                generated_html=artifact(desired)
             now=time.monotonic()
             self.pending={k:v for k,v in self.pending.items() if v["until"]>now}
             if len(self.pending)>=32:
                 raise HTTPException(429,"Too many pending coding workflows.")
             token=secrets.token_urlsafe(32)
-            self.pending[token]={"id":ident,"generation":generation,"spec":desired,"expected":expected,"until":now+90}
+            self.pending[token]={"id":ident,"generation":generation,"spec":desired,"expected":expected,"until":now+90,"interactive":payload.interactive,"artifact_sha256":hashlib.sha256(generated_html).hexdigest() if generated_html else None}
             return {"workspace_id":ident,"intent":"generated_arithmetic_calculator","spec":desired,"expected":expected,
-                    "current_git_diff":current_git_diff,"approved_diff":diff,"approval_token":token,"expires_seconds":90,
-                    "steps":["create tested local scaffold" if not generation else "run current generated app against requested behavior",
+                    "current_git_diff":current_git_diff,"approved_diff":diff,
+                    "interactive":payload.interactive,"approved_artifact_sha256":hashlib.sha256(generated_html).hexdigest() if generated_html else None,
+                    "approved_artifact_diff":"".join(difflib.unified_diff([],generated_html.decode().splitlines(True),fromfile="/dev/null",tofile="verified-interactive-calculator.html")) if generated_html else None,"approval_token":token,"expires_seconds":90,
+                    "steps":(["test exact browser template before local changes"] if payload.interactive else [])+["create tested local scaffold" if not generation else "run current generated app against requested behavior",
                              "apply exact displayed declarative fix only when needed",
                              "run approved generated test and acceptance comparison",
                              "commit exact generated diff locally if nonempty",
-                             "save verified static HTML output artifact"],
+                             "save verified offline interactive HTML" if payload.interactive else "save verified static HTML output artifact"],
                     "scope":"disposable generated calculator only","executed":False,
                     "arbitrary_code_execution":False,"remote_push_available":False}
 
@@ -213,7 +233,21 @@ class IntentWorkflows:
                 if db.execute("SELECT COUNT(*) FROM coding_intent_workflows").fetchone()[0]>=100:
                     raise HTTPException(409,"Generated workflow preview storage limit reached.")
             ident,target=plan["id"],plan["spec"]
+            if plan["generation"]:
+                current=self.worker._row(ident)
+                if current["generation"]!=plan["generation"]:
+                    raise HTTPException(409,"Registered workspace changed; request fresh workflow approval.")
+                _manifest(self.worker._path(current),current["manifest"])
             receipts=[]
+            browser_receipt=None
+            interactive_data=None
+            if plan["interactive"]:
+                from .interactive_calculator import artifact,accept
+                interactive_data=artifact(target)
+                if hashlib.sha256(interactive_data).hexdigest()!=plan["artifact_sha256"]:
+                    raise OSError("Approved interactive artifact changed.")
+                browser_receipt=accept(target,interactive_data,self.worker._active)
+                receipts.append(browser_receipt)
             baseline=None
             fixed=False
             if not plan["generation"]:
@@ -244,17 +278,18 @@ class IntentWorkflows:
                 receipts.append(committed["receipt"])
             else:
                 committed=tested
-            data=_artifact(target,final["actual"])
+            data=interactive_data or _artifact(target,final["actual"])
             digest=hashlib.sha256(data).hexdigest()
             workflow_id=uuid.uuid4().hex
-            outcome={"workflow_id":workflow_id,"workspace_id":ident,"status":"verified_static_preview",
+            outcome={"workflow_id":workflow_id,"workspace_id":ident,"status":"verified_interactive_preview" if browser_receipt else "verified_static_preview",
                      "spec":target,"expected":plan["expected"],"actual":final["actual"],
                      "baseline":baseline,"fixed":fixed,"receipts":receipts,
                      "commit_sha":committed["commit_sha"],"branch":committed["branch"],
                      "artifact_sha256":digest,"artifact_bytes":len(data),
                      "artifact_url":"/api/coding-workbench/workflows/"+workflow_id+"/artifact",
-                     "artifact_kind":"static_verified_html_output","visual_browser_verified":False,
-                     "interactive":False,"remote_push_available":False}
+                     "artifact_kind":"interactive_verified_offline_html" if browser_receipt else "static_verified_html_output",
+                     "visual_browser_verified":bool(browser_receipt),"browser_receipt":browser_receipt,
+                     "interactive":bool(browser_receipt),"remote_push_available":False}
             self.worker._active()
             with self.engine.tx() as c:
                 if self.engine._stopped(c):
@@ -274,11 +309,17 @@ class IntentWorkflows:
         if row is None:
             raise HTTPException(404,"Unknown workflow artifact.")
         try:
-            verify_artifact_record(ident,row["workspace_id"],row["result"],row["artifact"],row["sha256"])
+            record=verify_artifact_record(ident,row["workspace_id"],row["result"],row["artifact"],row["sha256"])
         except (ValueError,KeyError,TypeError,OSError):
             raise HTTPException(409,"Artifact integrity could not be verified.") from None
-        return Response(row["artifact"],media_type="text/html",headers={"Content-Security-Policy":"default-src 'none'; sandbox",
-                "X-Content-Type-Options":"nosniff","Content-Disposition":"attachment; filename=verified-calculator.html"})
+        csp="default-src 'none'; sandbox"
+        filename="verified-calculator.html"
+        if record["status"]=="verified_interactive_preview":
+            from .interactive_calculator import CSP
+            csp=CSP+"; sandbox allow-scripts"
+            filename="verified-interactive-calculator.html"
+        return Response(row["artifact"],media_type="text/html",headers={"Content-Security-Policy":csp,
+                "X-Content-Type-Options":"nosniff","Content-Disposition":"attachment; filename="+filename})
 
 
 def install_intent_routes(app,worker,auth):

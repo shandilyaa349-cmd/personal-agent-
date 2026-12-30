@@ -1,5 +1,7 @@
 # Reviewed one-prompt company source evidence reports
 
+Current v1.0 extension: [reviewed linked-source discovery and additional DOCX reports](PROJECT_SOURCE_DISCOVERY.md). The v0.10 baseline evidence below remains historical.
+
 ## Scope and safety
 
 This is an actual bounded owner-approved public-source research workflow. One prompt describes the requested company and exact source URLs; the service does not infer or invent the company, buyer list, emails, phone numbers, search results or current demand. Add "Company: Your label" and the exact public HTTPS URLs in a single prompt (or provide explicit company and URL fields). The label identifies the owner's requested research target; it does not verify that a webpage belongs to that company.

@@ -1,0 +1,53 @@
+{
+  "browser_receipt": {
+    "action": "chromium_interactive_acceptance",
+    "browser_rendered": true,
+    "test": "passed",
+    "artifact_sha256": "e0c9b2b5785160e2ccb51200761fa2c08c5f3934551fbc1143a2695a439eb3c1",
+    "vectors": [
+      {
+        "operation": "multiply",
+        "left": 4,
+        "right": 7,
+        "expected": "28",
+        "actual": "28"
+      },
+      {
+        "operation": "add",
+        "left": -8,
+        "right": 3,
+        "expected": "-5",
+        "actual": "-5"
+      },
+      {
+        "operation": "subtract",
+        "left": 4,
+        "right": 9,
+        "expected": "-5",
+        "actual": "-5"
+      },
+      {
+        "operation": "multiply",
+        "left": 7,
+        "right": 6,
+        "expected": "42",
+        "actual": "42"
+      },
+      {
+        "operation": "add",
+        "left": 1001,
+        "right": 2,
+        "expected": "Invalid integer input",
+        "actual": "Invalid integer input"
+      }
+    ],
+    "network_requests": 0
+  },
+  "actual": 28,
+  "expected": 28,
+  "fixed": true,
+  "baseline_test": "failed",
+  "baseline_actual": 5,
+  "artifact_sha256": "e0c9b2b5785160e2ccb51200761fa2c08c5f3934551fbc1143a2695a439eb3c1",
+  "commit_sha": "af66da60e31c54e5daed452184bcc12c213d948a"
+}
