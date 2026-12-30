@@ -1,0 +1,43 @@
+{
+  "status": "PASS",
+  "actual_model": "Qwen 2.5 0.5B Q4_K_M",
+  "model_sha": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "port": 18085,
+  "available_bytes": 2041819136,
+  "startup_seconds": 2.593,
+  "plan_seconds": 4.828,
+  "plan_http": 200,
+  "source": "llama.cpp",
+  "plan_executed": false,
+  "steps": [
+    {
+      "id": "stage_1",
+      "role": "document",
+      "args": {
+        "kind": "note",
+        "text": "Draft"
+      },
+      "depends_on": []
+    },
+    {
+      "id": "stage_2",
+      "role": "reporting",
+      "args": {
+        "kind": "checklist",
+        "items": [
+          "Review",
+          "Finish"
+        ]
+      },
+      "depends_on": [
+        "stage_1"
+      ]
+    }
+  ],
+  "approved_actual_objective_state": "completed",
+  "progress": {
+    "completed": 2,
+    "total": 2,
+    "failed": 0
+  }
+}

@@ -8,7 +8,7 @@ class GeneratedToolsTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root=Path(self.temp.name)/"root"
+        self.root=Path(self.temp.name).resolve()/"root"
         maintenance.initialize_disposable(self.root)
         self.app=create_app(self.root)
         self.c=TestClient(self.app)
@@ -68,10 +68,10 @@ class GeneratedToolsTests(unittest.TestCase):
         preview=self.post("/"+ident+"/enable/preview",{}).json()
         self.post("/"+ident+"/enable",{"approval_id":preview["approval_id"],"confirm":True}).raise_for_status()
         pending=self.post(path+"/preview",{"text":"Inspect"}).json()["approval_id"]
-        file=Path(self.temp.name)/"artifact.paos";phrase="synthetic-backup-passphrase"
+        file=Path(self.temp.name).resolve()/"artifact.paos";phrase="synthetic-backup-passphrase"
         receipt=backup.create_backup(self.root,file,passphrase=phrase)
         self.assertTrue(receipt["verified"])
-        restored=Path(self.temp.name)/"restore"
+        restored=Path(self.temp.name).resolve()/"restore"
         restored_result=backup.restore_backup(file,receipt["sha256"],restored,passphrase=phrase)
         self.assertTrue(restored_result["stopped"])
         app=create_app(restored);client=TestClient(app);headers={"Authorization":"Bearer "+app.state.engine.token}

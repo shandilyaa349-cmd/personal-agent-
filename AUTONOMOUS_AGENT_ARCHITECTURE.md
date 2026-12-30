@@ -6,3 +6,5 @@ Existing FastAPI/SQLite/Next.js preserved. Durable objective_runs/objective_step
 ## v1.0 autonomous workspace candidate update
 
 Two bounded independent pure local ready stages concurrent under ThreadPoolExecutor, writes serial, persistent leases, opt-in terminal suggestions. Actual independent thread AST stage receipts and process restart with dependent note exactly once. Typed exact approved actions only; no model self-permission.
+
+Actual pinned local Qwen model acceptance: structured preview from natural prompt source llama.cpp, 2 valid ordered stages, no execution until approved, both completed. Generic note/checklist wording is shallow; not generalized autonomous AI.
