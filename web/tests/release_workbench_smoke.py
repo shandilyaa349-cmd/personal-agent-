@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-v07-workbench-") as root
                 page.get_by_role("button",name="Revoke phone",exact=True).wait_for()
                 page.get_by_role("button",name="Revoke phone",exact=True).click()
                 page.get_by_role("button",name="Confirm phone revocation").click()
-                expect(page.get_by_text("Phone permission revoked. Existing credentials cannot authorize further reads.",exact=True)).to_be_visible()
+                expect(page.get_by_text("Phone permission revoked. Existing credentials cannot authorize further reads or submissions.",exact=True)).to_be_visible()
                 assert phone.post("/api/phone/challenge",json={"device_id":did,"operation":"status.read"}).status_code==401
             print("Actual project workflow, immutable workspace revisions and browser QR to pinned TLS synthetic-device session read + revocation PASS",flush=True)
 
