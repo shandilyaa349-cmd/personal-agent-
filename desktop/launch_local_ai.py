@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import launch
 
 PORT = 8081
+PREVIEW_MODEL_PORT = 18082
 ALIAS = "qwen-local"
 RUNTIME = (
     "https://github.com/ggml-org/llama.cpp/releases/download/b13815/llama-b13815-bin-win-cpu-x64.zip",
@@ -90,11 +91,11 @@ def extract_runtime(archive, destination):
     return executables[0]
 
 
-def wait_for_model(proc, key, timeout=120):
+def wait_for_model(proc, key, timeout=120, port=PORT):
     until = time.monotonic() + timeout
     while proc.poll() is None and time.monotonic() < until:
         try:
-            req = urllib.request.Request(f"http://127.0.0.1:{PORT}/health", headers={"Authorization": "Bearer " + key})
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/health", headers={"Authorization": "Bearer " + key})
             with launch.OPENER.open(req, timeout=2) as res:
                 if json.loads(res.read(4096)).get("status") == "ok":
                     return proc.poll() is None
@@ -110,6 +111,7 @@ def main():
     parser.add_argument("--phone-bridge",action="store_true",help="Only with --preview: enable private USB TLS bridge.")
     args=parser.parse_args()
     if args.phone_bridge and not args.preview:parser.error("--phone-bridge requires --preview")
+    model_port=PREVIEW_MODEL_PORT if args.preview else PORT
     if args.preview:
         from desktop import preview_launch
         backend_port=preview_launch.DEFAULT_PORT
@@ -123,7 +125,7 @@ def main():
     try:
         if not launch.venv_interpreter().is_file():
             raise RuntimeError("Run desktop Setup_Personal_Agent.cmd first, or use portable package.")
-        if not launch.port_free(PORT) or not launch.port_free(backend_port):
+        if not launch.port_free(model_port) or not launch.port_free(backend_port):
             raise RuntimeError("Local model or selected backend port is occupied. No other process was stopped.")
         cache = cache_root / "models"
         cache.mkdir(parents=True, exist_ok=True)
@@ -147,20 +149,21 @@ def main():
             fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="ascii") as f:
                 f.write(key + "\n")
-            if not launch.port_free(PORT) or not launch.port_free(backend_port):
+            if not launch.port_free(model_port) or not launch.port_free(backend_port):
                 raise RuntimeError("Port conflict detected before launch.")
-            proc = subprocess.Popen([str(exe), "--host", "127.0.0.1", "--port", str(PORT),
+            proc = subprocess.Popen([str(exe), "--host", "127.0.0.1", "--port", str(model_port),
                                      "--model", str(model), "--alias", ALIAS, "--ctx-size", "1024",
                                      "--threads", "4", "--api-key-file", str(key_file)], cwd=exe.parent, env=os.environ.copy())
             try:
                 print("Waiting for local CPU model to load...")
-                if not wait_for_model(proc, key):
+                if not wait_for_model(proc, key, port=model_port):
                     raise RuntimeError("Local model failed to become ready. Standard launcher still works.")
                 print("Local AI is ready. Opening Personal Agent...")
                 env = os.environ.copy()
                 env.pop("PERSONAL_AGENT_OLLAMA_MODEL", None)
                 env["PERSONAL_AGENT_LLAMA_MODEL"] = ALIAS
                 env["PERSONAL_AGENT_LLAMA_API_KEY_FILE"] = str(key_file)
+                env["PERSONAL_AGENT_STREAM_LLAMA_PORT"] = str(model_port)
                 child_args=([str(launch.venv_interpreter()),"-m","desktop.preview_launch","--local-model"]+(["--phone-bridge"] if args.phone_bridge else []) if args.preview else [str(launch.venv_interpreter()),str(Path(__file__).with_name("launch.py"))])
                 child = subprocess.Popen(child_args,
                                          cwd=launch.ROOT, env=env)

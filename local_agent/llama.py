@@ -20,6 +20,12 @@ def configured_model() -> str | None:
     configured_key()
     return model
 
+def configured_port() -> int:
+    port=os.getenv("PERSONAL_AGENT_STREAM_LLAMA_PORT","8081")
+    if not port.isascii() or not port.isdecimal() or not 1024<=int(port)<=65535:
+        raise ValueError("Invalid local model port")
+    return int(port)
+
 def configured_key() -> str:
     path = os.getenv("PERSONAL_AGENT_LLAMA_API_KEY_FILE", "").strip()
     try:
@@ -57,7 +63,7 @@ def draft(text: str, model: str, transport=None, *, planning: bool=False) -> str
         # permits grammar-constrained values, including a top-level array.
         payload["response_format"]={"type":"json_object","schema":PLAN_SCHEMA}
     with httpx.Client(timeout=httpx.Timeout(30, connect=3), trust_env=False, follow_redirects=False, transport=transport) as client:
-        with client.stream("POST", "http://127.0.0.1:8081/v1/chat/completions", headers={"Authorization": "Bearer " + key}, json=payload) as response:
+        with client.stream("POST", f"http://127.0.0.1:{configured_port()}/v1/chat/completions", headers={"Authorization": "Bearer " + key}, json=payload) as response:
             response.raise_for_status()
             body = bytearray()
             for chunk in response.iter_bytes():

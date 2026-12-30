@@ -48,6 +48,9 @@ def environment(local_model=False):
             value=source.get(name)
             if not value:raise RuntimeError("Optional local model launcher is not configured.")
             env[name]=value
+        port=source.get("PERSONAL_AGENT_STREAM_LLAMA_PORT","18082")
+        if port!="18082":raise RuntimeError("Preview model must use isolated loopback port 18082.")
+        env["PERSONAL_AGENT_STREAM_LLAMA_PORT"]=port
     return env
 
 
@@ -75,7 +78,7 @@ def main():
     args=parser.parse_args()
     try:
         if os.name!="nt":raise RuntimeError("Windows candidate requires Windows.")
-        if not 1024<=args.port<=65535 or args.port in (8765,8081,11434):
+        if not 1024<=args.port<=65535 or args.port in (8765,8081,11434,18082,18787):
             raise ValueError("Select an isolated preview port, not a stable/model port.")
         if args.test_data_dir and not args.no_browser:raise ValueError("Acceptance directory requires --no-browser.")
         directory=test_data_dir(args.test_data_dir) if args.test_data_dir else preview_data_dir()

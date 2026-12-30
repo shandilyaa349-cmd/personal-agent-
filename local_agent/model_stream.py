@@ -3,15 +3,13 @@ import json
 import os
 import httpx
 from .engine import safe_text
-from .llama import configured_key
+from .llama import configured_key, configured_port
 
 async def model_stream(provider, model, prompt, transport=None):
     prompt=safe_text(prompt)
     instruction='Reply with helpful text only. Do not execute or claim actions or use tools.'
     if provider=='llama.cpp':
-        port=os.getenv('PERSONAL_AGENT_STREAM_LLAMA_PORT','8081')
-        if not port.isascii() or not port.isdecimal() or not 1024<=int(port)<=65535:raise ValueError('Invalid local stream port')
-        url=f'http://127.0.0.1:{int(port)}/v1/chat/completions'
+        url=f'http://127.0.0.1:{configured_port()}/v1/chat/completions'
         headers={'Authorization':'Bearer '+configured_key()}
         payload={'model':model,'messages':[{'role':'system','content':instruction},{'role':'user','content':prompt}],'stream':True,'max_tokens':128,'temperature':0.2}
     elif provider=='ollama':
