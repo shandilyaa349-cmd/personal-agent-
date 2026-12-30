@@ -180,6 +180,16 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse(self.engine.stopped())
 
 
+    def test_specialist_persisted_running_lease_refused(self):
+        with self.engine.tx() as c:
+            c.execute("CREATE TABLE specialist_runs(id TEXT PRIMARY KEY, status TEXT)")
+            c.execute("INSERT INTO specialist_runs VALUES ('synthetic','running')")
+        preview=m.preview_reset(self.root)
+        with self.assertRaises(m.MaintenanceError):
+            m.confirm_reset(self.root,self.identity,preview["challenge"])
+        self.assertTrue((self.root/"access.token").exists())
+        self.assertFalse(self.engine.stopped())
+
     def test_actual_server_termination_reset_and_restart(self):
         # Own loopback process only, no external communication.
         with socket.socket() as sock:

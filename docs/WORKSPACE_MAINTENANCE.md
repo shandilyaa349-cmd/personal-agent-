@@ -22,7 +22,7 @@ python -m local_agent.maintenance --data-dir "<same disposable directory>" previ
 python -m local_agent.maintenance --data-dir "<same disposable directory>" confirm-reset
 ```
 
-The last command prompts in an interactive terminal for the exact workspace ID and short-lived one-time challenge and the literal phrase DELETE DISPOSABLE WORKSPACE. A different root, expired/replayed challenge, unknown workspace entry, linked path, active service, vault writer or recorded in-flight action refuses reset. The approved journal survives interruptions. Pending scheduling/device approvals and local connector grants are canceled/removed, prior vault challenge epochs fail after reset, and fresh tokens/data start in STOP state. Resume only explicitly.
+The last command prompts in an interactive terminal for the exact workspace ID and short-lived one-time challenge and the literal phrase DELETE DISPOSABLE WORKSPACE. A different root, expired/replayed challenge, unknown workspace entry, linked path, active service, vault writer or recorded in-flight action or specialist lease refuses reset. The approved journal survives interruptions. Pending scheduling/device approvals and local connector grants are canceled/removed, prior vault challenge epochs fail after reset, and fresh tokens/data start in STOP state. Resume only explicitly.
 
 ```powershell
 python -m local_agent.maintenance --data-dir "<same disposable directory>" recovery-status

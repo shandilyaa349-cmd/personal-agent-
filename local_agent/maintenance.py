@@ -310,6 +310,21 @@ def _pause_and_revoke(root):
     with contextlib.closing(sqlite3.connect(db, timeout=1)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         tables = _table_names(conn)
+        # Later local specialist workers may persist leases independently of
+        # ordinary tasks. Never wipe an uncertain in-flight record.
+        for table in ("specialist_jobs", "specialist_runs"):
+            if table not in tables:
+                continue
+            columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+            fields = [field for field in ("status", "state") if field in columns]
+            if not fields:
+                if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                    raise MaintenanceError("Unknown specialist lease state; reset refused")
+                continue
+            for field in fields:
+                query = f"SELECT 1 FROM {table} WHERE lower({field}) IN ('running','leased','claimed','executing','dispatching','in_progress','active') LIMIT 1"
+                if conn.execute(query).fetchone():
+                    raise MaintenanceError("In-flight specialist lease; reset refused pending manual investigation")
         if "settings" in tables:
             conn.execute("UPDATE settings SET value=1 WHERE key='stopped'")
         if "tasks" in tables:
