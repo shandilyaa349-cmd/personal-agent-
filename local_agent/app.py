@@ -98,6 +98,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         try: yield
         finally:
             await asyncio.to_thread(desktop_editor.stop)
+            await asyncio.to_thread(computer_fixture.stop)
             runner.cancel()
             specialist_runner.cancel()
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
@@ -340,6 +341,7 @@ def create_app(root: Path | None = None) -> FastAPI:
                 ("sessions", sessions.cancel_all),
                 ("specialists", specialists.stop_running),
                 ("owned_desktop_editor", desktop_editor.stop),
+                ("owned_computer_fixture", computer_fixture.stop),
                 ("connector_approval", connector_access.invalidate),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
                 ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
@@ -366,6 +368,8 @@ def create_app(root: Path | None = None) -> FastAPI:
     workspace_revisions=install_workspace_revisions(app,engine,auth)
     from .project_store import install_projects
     install_projects(app,engine,auth,call)
+    from .computer_fixture import install_computer
+    computer_fixture=install_computer(app,engine,auth)
     from .device_pairing import install_pairing
     install_pairing(app,engine,sessions,auth)
     from .browser_lab import router as browser_lab_router
