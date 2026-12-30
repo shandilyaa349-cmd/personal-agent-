@@ -11,6 +11,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -175,10 +176,16 @@ class Runner:
     def __init__(self,stopped):
         self.stopped=stopped
 
-    def run(self,args,root,*,input_bytes=None,timeout=_TIMEOUT):
+    def run(self,args,root,*,input_bytes=None,timeout=_TIMEOUT,isolated_index=None):
         if self.stopped():
             raise HTTPException(423,"Emergency STOP active.")
-        proc=subprocess.Popen(args,executable=args[0],cwd=str(root),env=_environment(),shell=False,
+        env=_environment()
+        if isolated_index is not None:
+            # Internal generated temporary index only; never an API parameter.
+            path=Path(isolated_index)
+            if not path.is_absolute() or path.resolve()!=path or not _regular(path):raise OSError("Unsafe isolated Git index")
+            env["GIT_INDEX_FILE"]=str(path)
+        proc=subprocess.Popen(args,executable=args[0],cwd=str(root),env=env,shell=False,
                  stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
                  stdout=subprocess.PIPE,stderr=subprocess.PIPE,close_fds=True,
                  creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
@@ -297,12 +304,12 @@ class Workbench:
             raise OSError("Generated project does not match registered declarative spec.")
         return root
 
-    def _git(self,root,*args):
+    def _git(self,root,*args,isolated_index=None):
         executable=str(_git_executable())
         flags=["-c","core.hooksPath="+os.devnull,"-c","core.autocrlf=false","-c","core.fsmonitor=false","-c","gc.auto=0",
                "-c","maintenance.auto=false","-c","commit.gpgSign=false","-c","user.name=PersonalAgent Workbench",
                "-c","user.email=workbench@personal-agent.invalid","-c","protocol.file.allow=never"]
-        return self.runner.run([executable,*flags,*args],root)
+        return self.runner.run([executable,*flags,*args],root,isolated_index=isolated_index)
 
     def _commit(self,root,message):
         self._git(root,"add","--",*_FILES)
@@ -327,8 +334,15 @@ class Workbench:
         return {"action":"test","verified":True,"child_pid":pid,"source_sha256":_digest(source),**result}
 
     def _diff(self,root):
-        value,_=self._git(root,"diff","--no-ext-diff","--no-textconv","HEAD","--",*_FILES)
-        return value
+        # Git may refresh index stat information after an encrypted restore
+        # even on a read-only diff. Isolate that mutation in a private copy.
+        original=root/".git"/"index"
+        if not _regular(original) or original.stat().st_size>262144:raise OSError("Unsafe registered Git index")
+        with tempfile.TemporaryDirectory(prefix="personal-agent-git-index-") as d:
+            index=Path(d).resolve()/"index"
+            _write_new(index,original.read_bytes())
+            value,_=self._git(root,"diff","--no-ext-diff","--no-textconv","HEAD","--",*_FILES,isolated_index=index)
+            return value
 
     def inspect(self,ident):
         with self.lock:
