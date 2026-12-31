@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -67,7 +68,14 @@ class OwnerReview:
                 raise HTTPException(429, "Too many pending reviews")
             key = secrets.token_urlsafe(32)
             self.pending[key] = (now + APPROVAL_TTL, epoch, scope, canon)
-        return {"approval_id": key, "expires_in": APPROVAL_TTL}
+        # The outer preview returns its existing exact target/payload fields.
+        # This common descriptor is a receipt, not a new authorization method.
+        # UTC time is display-only; enforcement remains monotonic server-side.
+        summary = {"scope": scope, "payload_sha256": hashlib.sha256(canon.encode("utf-8")).hexdigest(),
+                   "canonical_payload_bytes": len(canon.encode("utf-8")),
+                   "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=APPROVAL_TTL)).isoformat(),
+                   "expires_in_seconds": APPROVAL_TTL, "one_use": True}
+        return {"approval_id": key, "expires_in": APPROVAL_TTL, "review_descriptor": summary}
 
     def consume(self, key, scope, data, confirm):
         if confirm is not True:
