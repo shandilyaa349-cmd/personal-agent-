@@ -281,7 +281,7 @@ def parse_commands(commands,project_id=None,*,allow_public=False):
 
 class ObjectiveStore:
     def __init__(self,engine,app,policy=None):
-        self.engine=engine;self.app=app;self.policy=policy;self.tick_lock=threading.Lock();self.model_choice=None;self.role_model_choice=None;self.model_receipt=None
+        self.engine=engine;self.app=app;self.policy=policy;self.tick_lock=threading.Lock();self.model_choice=None;self.role_model_choice=None;self.model_receipt=None;self.model_daily_usage=None
         from .goal_insights import GoalInsights
         self.insights=GoalInsights(engine)
         from .isolated_worker import ObjectiveIsolatedWorker
@@ -602,7 +602,7 @@ class ObjectiveStore:
                     and step["lease_until"]>time.time() and self._row(c,rid)["state"] in ("approved","running")
                     and not self.engine._stopped(c))
         if not active():return
-        model_token=None
+        model_token=None;reservation=None;usage={};outcome="failed"
         try:
             choice=self.role_model_choice(role) if self.role_model_choice is not None else self.model_choice() if self.model_choice is not None else None
             if not choice or self.policy is None:
@@ -610,26 +610,38 @@ class ObjectiveStore:
                 state="failed"
             else:
                 provider,model,_=choice
-                model_token=self.policy.try_model()
+                try:model_token=self.policy.try_model()
+                except ResourceDeferred:
+                    if self.model_daily_usage is not None:self.model_daily_usage.pressure_deferred(role)
+                    raise
                 if not active():return
-                from .model_budget import budget_scope,usage_scope
+                from .model_budget import budget_scope,usage_scope,effective_budget
                 with budget_scope(self.policy.model_limits(),cancelled=lambda:not active()),usage_scope() as usage:
+                    if self.model_daily_usage is not None:
+                        reservation=self.model_daily_usage.reserve(role,effective_budget(provider,streaming=True).tokens)
                     result=draft(role,args["question"],provider,model,active,self.policy.context_budget())
                     result["usage"]=dict(usage)
+                    outcome="completed"
                 if self.model_receipt is not None:self.model_receipt(role,provider,model,result["usage"])
                 state="completed"
-        except ResourceDeferred:
+        except ResourceDeferred as error:
             # Admission pressure is not a failed inference and does not consume attempts.
+            # Daily allowance deferrals back off; a confirmed cap change is rechecked.
+            retry_after=getattr(error,"retry_after_seconds",3)
             with self.engine.tx() as c:
-                c.execute("UPDATE objective_steps SET state='retry',attempts=attempts-1,next_try=?,lease_token=NULL,lease_until=NULL WHERE run_id=? AND step_id=? AND state='running' AND lease_token=?",(time.time()+3,rid,sid,token))
+                c.execute("UPDATE objective_steps SET state='retry',attempts=attempts-1,next_try=?,lease_token=NULL,lease_until=NULL WHERE run_id=? AND step_id=? AND state='running' AND lease_token=?",(time.time()+retry_after,rid,sid,token))
             return
         except ReasoningCancelled:
+            outcome="cancelled"
             return
         except Exception:
             result={"status":"model_failed","error":"Local specialist produced no accepted advisory draft"}
             state="failed"
         finally:
-            if model_token is not None:self.policy.release(model_token)
+            try:
+                if reservation is not None:self.model_daily_usage.finish(reservation,outcome,usage)
+            finally:
+                if model_token is not None:self.policy.release(model_token)
         # The exact lease must still be live after model output. Never publish late output.
         with self.engine.tx() as c:
             step=c.execute("SELECT state,lease_token,lease_until FROM objective_steps WHERE run_id=? AND step_id=?",(rid,sid)).fetchone()

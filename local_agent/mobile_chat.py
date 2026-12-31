@@ -104,10 +104,11 @@ class MobileChatJobs:
                     answer=draft(prompt,model)
                 state="completed" if isinstance(answer,str) and answer.strip() else "invalid_response"
                 if state!="completed":answer=None
-        except ResourceDeferred:
+        except ResourceDeferred as error:
+            retry_after=getattr(error,"retry_after_seconds",3)
             with self.engine.tx() as c:
                 if self._valid(c,row):
-                    c.execute("UPDATE phone_chat_jobs SET state='queued',next_try=?,updated_at=? WHERE device_id=? AND request_id=? AND state='running'",(time.time()+3,time.time(),row["device_id"],row["request_id"]))
+                    c.execute("UPDATE phone_chat_jobs SET state='queued',next_try=?,updated_at=? WHERE device_id=? AND request_id=? AND state='running'",(time.time()+retry_after,time.time(),row["device_id"],row["request_id"]))
                 else:self._terminal(c,row,"interrupted")
             return
         except (ValueError,RuntimeError,TypeError,OSError,httpx.HTTPError,TimeoutError):pass
