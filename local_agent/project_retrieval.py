@@ -8,11 +8,13 @@ import re
 import uuid
 import httpx
 from cryptography.fernet import InvalidToken
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,Request
+from starlette.concurrency import run_in_threadpool
+from fastapi.responses import Response
 from pydantic import BaseModel,ConfigDict,Field,StrictBool
 from typing import Literal
 from .engine import now,safe_text
-from . import workspace_files as wf, document_extract as extractor, local_embedding
+from . import workspace_files as wf, document_extract as extractor, local_embedding, project_imports
 
 MAX_DOCS=30
 MAX_CHUNKS=400
@@ -56,6 +58,7 @@ class ProjectRetrieval:
             c.execute("""CREATE TABLE IF NOT EXISTS project_document_chunks(
                 document_id TEXT NOT NULL,ordinal INTEGER NOT NULL,start_offset INTEGER NOT NULL,
                 end_offset INTEGER NOT NULL,page INTEGER,text BLOB NOT NULL,PRIMARY KEY(document_id,ordinal))""")
+        self.imports=project_imports.Imports(engine,review,self)
 
     def project(self,c,pid):
         if not re.fullmatch(r"[0-9a-f]{32}",pid) or not c.execute("SELECT 1 FROM projects WHERE id=?",(pid,)).fetchone():
@@ -105,6 +108,13 @@ class ProjectRetrieval:
             meta={"kind":kind,"path":logical,"reference":reference,"root_path":logical,"revision":1,
                   "head_revision":1,"digest":row["digest"],"size":row["size"],"format":fmt}
             reader=lambda:extractor.artifact_bytes(self.engine,row)
+        elif kind=="import":
+            upload,extracted=self.imports.read(c,pid,reference)
+            key="import:"+reference
+            logical="imports/"+reference+"/"+upload["name"]
+            meta={"kind":kind,"path":logical,"reference":reference,"root_path":logical,"revision":1,
+                  "head_revision":1,"digest":upload["digest"],"size":upload["size"],"format":upload["format"]}
+            reader=lambda:extracted
         else:raise HTTPException(400,"Unknown registered document source")
         if exclusive and c.execute("SELECT 1 FROM project_documents WHERE source_key=? AND project_id!=?",(key,pid)).fetchone():
             raise HTTPException(403,"Document lineage already belongs to another project")
@@ -133,7 +143,7 @@ class ProjectRetrieval:
             existing=c.execute("SELECT * FROM project_documents WHERE project_id=? AND kind=? AND reference=? AND digest=?",
                                (pid,kind,meta["reference"],meta["digest"])).fetchone()
             if existing:return {"document":self._metadata(c,existing,meta),"indexed":True,"already_indexed":True}
-            try:text,basis,ranges=extractor.extract(meta["format"],data);chunks=extractor.chunks(text,ranges)
+            try:text,basis,ranges=data if kind=="import" else extractor.extract(meta["format"],data);chunks=extractor.chunks(text,ranges)
             except (ValueError,RuntimeError,OSError,UnicodeError) as error:
                 raise HTTPException(400,"Document extraction unavailable or unsafe") from error
             if c.execute("SELECT COUNT(*) FROM project_documents WHERE project_id=?",(pid,)).fetchone()[0]>=MAX_DOCS:
@@ -184,7 +194,7 @@ class ProjectRetrieval:
         meta,key,data=self._source(c,pid,row["kind"],row["reference"],read=True)
         if key!=row["source_key"] or any(meta[k]!=row[k] for k in ("path","root_path","revision","digest","size","format")):
             raise HTTPException(409,"Indexed source metadata changed")
-        try:text,basis,ranges=extractor.extract(meta["format"],data);expected=extractor.chunks(text,ranges)
+        try:text,basis,ranges=data if row["kind"]=="import" else extractor.extract(meta["format"],data);expected=extractor.chunks(text,ranges)
         except (ValueError,RuntimeError,OSError,UnicodeError) as error:
             raise HTTPException(409,"Indexed source extraction unavailable") from error
         if basis!=row["offset_basis"] or len(expected)!=row["chunk_count"]:
@@ -260,12 +270,14 @@ class ProjectRetrieval:
 
 class Selector(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
-    kind:Literal["workspace","artifact"]
+    kind:Literal["workspace","artifact","import"]
     path:str|None=Field(default=None,max_length=160)
     artifact_id:str|None=Field(default=None,pattern=r"^[a-f0-9]{32}$")
+    import_id:str|None=Field(default=None,pattern=r"^[a-f0-9]{32}$")
     def ref(self):
-        if self.kind=="workspace" and self.path is not None and self.artifact_id is None:return self.path
-        if self.kind=="artifact" and self.artifact_id is not None and self.path is None:return self.artifact_id
+        if self.kind=="workspace" and self.path is not None and self.artifact_id is None and self.import_id is None:return self.path
+        if self.kind=="artifact" and self.artifact_id is not None and self.path is None and self.import_id is None:return self.artifact_id
+        if self.kind=="import" and self.import_id is not None and self.path is None and self.artifact_id is None:return self.import_id
         raise HTTPException(400,"Choose exactly one registered source selector")
 
 
@@ -286,6 +298,24 @@ class SearchInput(BaseModel):
 def install_retrieval(app,engine,auth,review,policy=None):
     store=ProjectRetrieval(engine,review,policy)
     router=APIRouter(prefix="/api/projects/{pid}",dependencies=[Depends(auth)])
+    @router.post("/imports/preview")
+    async def import_preview(pid:str,request:Request):
+        body=await project_imports.parse_request(request,project_imports.Input)
+        return await run_in_threadpool(store.imports.preview,pid,body)
+    @router.post("/imports/approve")
+    async def import_approve(pid:str,request:Request):
+        body=await project_imports.parse_request(request,project_imports.Approve)
+        return await run_in_threadpool(store.imports.approve,pid,body)
+    @router.get("/imports")
+    def import_list(pid:str):return store.imports.listing(pid)
+    @router.get("/imports/{ident}/download")
+    def import_download(pid:str,ident:str):
+        meta,data=store.imports.download(pid,ident)
+        return Response(data,media_type="application/octet-stream",headers={
+            "Content-Disposition":"attachment; filename="+chr(34)+meta["name"]+chr(34),
+            "X-Imported-SHA256":meta["digest"],"Content-Security-Policy":"default-src 'none'; sandbox"})
+    @router.delete("/imports/{ident}")
+    def import_delete(pid:str,ident:str,confirm:bool=False):return store.imports.delete(pid,ident,confirm)
     @router.post("/documents/preview")
     def preview(pid:str,body:Selector):return store.preview(pid,body.kind,body.ref())
     @router.post("/documents/index")
