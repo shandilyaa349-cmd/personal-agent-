@@ -45,6 +45,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
            "projects","project_sessions","project_memories","project_templates","project_template_runs","project_board_resources",
            "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","project_source_discoveries","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","generated_websites","connector_manifests","generated_tools","objective_runs","objective_steps","external_downloads","project_imports"}
+_TABLES.update({"public_research_watches","public_research_checks"})
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
@@ -287,6 +288,7 @@ def _disable(db):
         db.execute("UPDATE specialist_runs SET lease_token=NULL,lease_until=NULL")
     _cancel_autonomous(db,tables)
     _cancel_objectives(db,tables)
+    _disable_research_watches(db,tables)
     if "event_watches" in tables:db.execute("UPDATE event_watches SET state='disabled'")
     if "connector_manifests" in tables:db.execute("UPDATE connector_manifests SET enabled=0,state_revision=state_revision+1")
     if "generated_tools" in tables:db.execute("UPDATE generated_tools SET enabled=0,state_revision=state_revision+1")
@@ -295,6 +297,14 @@ def _disable(db):
     for table in _AUTH_TABLES & tables:
         db.execute(f"DROP TABLE {table}")
 
+
+
+def _disable_research_watches(db,tables):
+    if "public_research_watches" in tables:
+        db.execute("UPDATE public_research_watches SET state='disabled',claim_id=NULL,next_due=NULL WHERE state IN ('active','paused','awaiting_approval')")
+        db.execute("UPDATE public_research_watches SET claim_id=NULL WHERE claim_id IS NOT NULL")
+    if "public_research_checks" in tables:
+        db.execute("UPDATE public_research_checks SET state='interrupted',finished_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE state='running'")
 
 
 def _cancel_autonomous(db,tables):
@@ -608,8 +618,11 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
                 raise BackupError("Recorded in-flight autonomous work")
             if "objective_steps" in tables and c.execute("SELECT 1 FROM objective_steps WHERE state='running' LIMIT 1").fetchone():
                 raise BackupError("Recorded in-flight objective work")
+            if "public_research_checks" in tables and c.execute("SELECT 1 FROM public_research_checks WHERE state='running' LIMIT 1").fetchone():
+                raise BackupError("Recorded in-flight public research check")
             _cancel_autonomous(c,tables)
             _cancel_objectives(c,tables)
+            _disable_research_watches(c,tables)
             redacted_cached_entries=_redact_objective_memory(c,tables,root,scope)
             c.execute("INSERT OR REPLACE INTO settings VALUES ('stopped',1)")
             if scope=="memory":
