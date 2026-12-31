@@ -41,8 +41,9 @@ class SpeechTests(unittest.TestCase):
         c=TestClient(create_app(self.root))
         self.assertEqual(c.get("/api/profile/appearance",headers=self.h).json()["avatar"],"leaf")
         self.assertEqual(self.post("/api/speech/synthesize",{"text":"Hello","confirm":False}).status_code,400)
-        self.assertEqual(self.post("/api/speech/transcribe",{"wav":"AAAA","recognizer":"none","confirm":True}).status_code,400)
-        self.assertEqual(self.post("/api/speech/transcribe",{"wav":base64.b64encode(pcm()).decode(),"recognizer":"none","confirm":False}).status_code,400)
+        self.assertEqual(self.post("/api/speech/transcribe",{"wav":"AAAA","recognizer":"none","confirm":True,"consent_attested":True}).status_code,400)
+        self.assertEqual(self.post("/api/speech/transcribe",{"wav":base64.b64encode(pcm()).decode(),"recognizer":"none","confirm":False,"consent_attested":True}).status_code,400)
+        self.assertEqual(self.post("/api/speech/transcribe",{"wav":base64.b64encode(pcm()).decode(),"recognizer":"none","confirm":True,"consent_attested":False}).status_code,400)
     def test_stop_denies_and_stale_generation_is_rejected(self):
         service=SpeechService(self.app.state.engine);stamp=service.stamp()
         service.invalidate()
