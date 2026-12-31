@@ -4,6 +4,7 @@ import hashlib,hmac,json,re,threading,time,uuid
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
 from .engine import safe_text
+from . import objective_delivery as delivery
 from .workspace_files import create_file,read_file
 from .objective_reasoning import ROLES as MODEL_ROLES, MAX_QUESTION
 MAX_ATTEMPTS=2
@@ -191,6 +192,7 @@ class ObjectiveStore:
             columns={r['name'] for r in c.execute('PRAGMA table_info(objective_steps)')}
             if 'branch_gate' not in columns:c.execute('ALTER TABLE objective_steps ADD COLUMN branch_gate BLOB')
             if 'execution_mode' not in columns:c.execute("ALTER TABLE objective_steps ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'in_process'")
+            delivery.initialize(c)
     def _row(self,c,rid):
         row=c.execute('SELECT * FROM objective_runs WHERE id=?',(rid,)).fetchone()
         if not row:raise KeyError(rid)
@@ -201,17 +203,19 @@ class ObjectiveStore:
             d['steps'].append({'id':step['step_id'],'role':step['tool'],'args':json.loads(self.engine.dec(step['args'])),'depends_on':json.loads(self.engine.dec(step['deps'])),'state':step['state'],'attempts':step['attempts'],'started_at':step['started_at'],'finished_at':step['finished_at'],'result':json.loads(self.engine.dec(step['result'])) if step['result'] else None})
             if step['branch_gate']:d['steps'][-1]['when']=json.loads(self.engine.dec(step['branch_gate']))
             if step['execution_mode']=='isolated_process':d['steps'][-1]['execution_mode']='isolated_process'
+        d['conversation_delivery']=delivery.view(row)
         d['progress']={'completed':sum(s['state']=='completed' for s in d['steps']),'total':len(d['steps']),'failed':sum(s['state']=='failed' for s in d['steps'])}
         skipped=sum(s['state']=='skipped' for s in d['steps'])
         if skipped:d['progress']['skipped']=skipped
         return d
-    def create(self,title,steps,project_id=None,prompt=None,source='typed',idem=None,notify_terminal=False):
+    def create(self,title,steps,project_id=None,prompt=None,source='typed',idem=None,notify_terminal=False,delivery_session=None):
         title=safe_text(title)
         if len(title)>120:raise ValueError('Plan title too long')
         steps=validate_objective(steps,project_id)
         if idem is not None and not re.fullmatch('[A-Za-z0-9_-]{1,100}',idem):raise ValueError('Invalid idempotency key')
         payload=[title,project_id,prompt,source,steps]
         if notify_terminal:payload.append({'notify_terminal':True})
+        if delivery_session is not None:payload.append({'delivery_session':delivery_session})
         digest=hmac.new(self.engine.key_material,json.dumps(payload,sort_keys=True,ensure_ascii=False).encode(),hashlib.sha256).hexdigest()
         with self.engine.tx() as c:
             if project_id is not None and not c.execute('SELECT 1 FROM projects WHERE id=?',(project_id,)).fetchone():raise KeyError(project_id)
@@ -221,9 +225,10 @@ class ObjectiveStore:
                     if old['plan_hash']!=digest:raise ValueError('Idempotency conflict')
                     return self._view(c,old)
             if self.engine._stopped(c):raise RuntimeError('Emergency stop active')
+            if delivery_session is not None and not delivery.target_valid(c,delivery_session,project_id):raise ValueError('Delivery conversation must be active and in the exact objective project')
             if c.execute('SELECT COUNT(*) FROM objective_runs').fetchone()[0]>=100:raise RuntimeError('Execution run limit reached')
             rid=uuid.uuid4().hex;now=time.time()
-            c.execute('INSERT INTO objective_runs VALUES(?,?,?,?,?,?,?,?,?,?,?)',(rid,self.engine.enc(title),project_id,self.engine.enc(prompt) if prompt else None,source,digest,'awaiting_approval',now,now,idem,int(notify_terminal)))
+            c.execute('INSERT INTO objective_runs(id,title,project_id,prompt,source,plan_hash,state,created_at,updated_at,idem,notify_terminal,delivery_session,delivery_epoch,delivery_state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(rid,self.engine.enc(title),project_id,self.engine.enc(prompt) if prompt else None,source,digest,'awaiting_approval',now,now,idem,int(notify_terminal),delivery_session,delivery.epoch(c) if delivery_session is not None else None,'pending' if delivery_session is not None else 'off'))
             for i,s in enumerate(steps):
                 c.execute('INSERT INTO objective_steps(run_id,step_id,ordinal,receipt_id,tool,args,deps,state,attempts,next_try,lease_until,lease_token,result,started_at,finished_at,branch_gate,execution_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(rid,s['id'],i,uuid.uuid4().hex,s['role'],self.engine.enc(json.dumps(s['args'])),self.engine.enc(json.dumps(s['depends_on'])),'waiting',0,now,None,None,None,None,None,self.engine.enc(json.dumps(s['when'])) if 'when' in s else None,s.get('execution_mode','in_process')))
             return self._view(c,self._row(c,rid))
@@ -239,11 +244,14 @@ class ObjectiveStore:
             row=self._row(c,rid)
             if not hmac.compare_digest(row['plan_hash'],digest):raise ValueError('Approval does not match exact plan')
             if self.engine._stopped(c):raise RuntimeError('Emergency stop active')
-            if row['state']=='awaiting_approval':c.execute("UPDATE objective_runs SET state='approved',updated_at=? WHERE id=?",(time.time(),rid))
+            if row['state']=='awaiting_approval':
+                if row['delivery_session'] and (row['delivery_epoch']!=delivery.epoch(c) or not delivery.target_valid(c,row['delivery_session'],row['project_id'])):raise ValueError('Exact delivery permission changed; create a fresh objective')
+                c.execute("UPDATE objective_runs SET state='approved',updated_at=? WHERE id=?",(time.time(),rid))
             elif row['state']=='cancelled':raise RuntimeError('Execution cancelled')
             return self._view(c,self._row(c,rid))
     def _cancel(self,c,rid):
         c.execute("UPDATE objective_runs SET state='cancelled',updated_at=? WHERE id=? AND state NOT IN ('completed','failed','cancelled')",(time.time(),rid))
+        c.execute("UPDATE objective_runs SET delivery_state='cancelled' WHERE id=? AND delivery_state='pending' AND state='cancelled'",(rid,))
         c.execute("UPDATE objective_steps SET state='cancelled',lease_token=NULL,lease_until=NULL,finished_at=? WHERE run_id=? AND state NOT IN ('completed','failed','cancelled','skipped')",(time.time(),rid))
     def cancel(self,rid):
         with self.engine.tx() as c:self._row(c,rid);self._cancel(c,rid);view=self._view(c,self._row(c,rid))
@@ -281,6 +289,7 @@ class ObjectiveStore:
         if changed and state in ('completed','failed') and self._row(c,rid)['notify_terminal']:
             text='Local objective completed. Review verified receipts.' if state=='completed' else 'Local objective stopped after a failed stage. Review the recorded results.'
             self.insights._suggest(c,'objective',rid,'terminal:'+state,text)
+        if changed and state in ('completed','failed'):delivery.deliver(self.engine,c,self._row(c,rid))
     def _claim(self,parallel_only=False):
         with self.engine.tx() as c:
             if self.engine._stopped(c):return None
@@ -518,6 +527,7 @@ class ObjectiveStore:
         if not self.tick_lock.acquire(blocking=False):return
         tokens=[]
         try:
+            delivery.poll(self.engine)
             first=self.policy.try_worker() if self.policy is not None else "legacy"
             if first is None:return
             tokens.append(first)
@@ -565,6 +575,7 @@ class ObjectiveInput(BaseModel):
     steps:list[ObjectiveStep]|None=Field(default=None,min_length=1,max_length=15)
     idempotency_key:str|None=Field(default=None,max_length=100)
     notify_terminal:bool=False
+    delivery_session:str|None=Field(default=None,pattern='^[a-f0-9]{32}$')
 class ObjectiveApproval(BaseModel):
     model_config=ConfigDict(extra='forbid')
     plan_hash:str=Field(pattern='^[a-f0-9]{64}$')
@@ -603,7 +614,7 @@ def install_objectives(app,store,auth,call,choose_model):
     def listing():return call(store.list)
     @app.post('/api/objectives',dependencies=guard)
     def create(req:ObjectiveInput):
-        steps,prompt,source=prepare(req);return call(store.create,req.title,steps,req.project_id,prompt,source,req.idempotency_key,req.notify_terminal)
+        steps,prompt,source=prepare(req);return call(store.create,req.title,steps,req.project_id,prompt,source,req.idempotency_key,req.notify_terminal,req.delivery_session)
     @app.get('/api/objectives/{rid}',dependencies=guard)
     def get(rid:str):return call(store.get,rid)
     @app.post('/api/objectives/{rid}/approve',dependencies=guard)
