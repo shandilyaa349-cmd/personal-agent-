@@ -8,6 +8,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,6 +22,7 @@ import org.json.JSONObject
 @Composable internal fun PhonePairingPanel(client: PhonePairingClient, stopped: Boolean, chooseQr: () -> Unit,
     importedOffer: String?, importStatus: String?, consumeImport: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     var publicKey by remember { mutableStateOf<String?>(null) }
     var grant by remember { mutableStateOf<PhoneGrant?>(null) }
     var rawOffer by remember { mutableStateOf("") }
@@ -86,7 +89,7 @@ import org.json.JSONObject
         }
     }
 
-    Card(modifier=Modifier.fillMaxWidth()) {
+    Card(modifier=Modifier.fillMaxWidth().testTag("companion-phone-pairing")) {
         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Text("Private desktop link",style=MaterialTheme.typography.titleLarge)
             Text("Candidate: USB-only link to the paired desktop at ${PhoneProtocol.ENDPOINT}. Owner must authorize USB debugging and configure the local reverse bridge. No public API, LAN, cloud or owner access token. Background chat runs only on the paired laptop; refresh is explicit.")
@@ -222,8 +225,9 @@ import org.json.JSONObject
                     Text("Background assistant chat",style=MaterialTheme.typography.titleMedium)
                     Text("Send one message to the authorized laptop session. Laptop local AI works independently while this screen is closed; no external actions or tools. Laptop/USB must be available to refresh.")
                     OutlinedTextField(value=chatText,onValueChange={chatText=it.take(500);chatRequestId=null},enabled=!stopped&&!busy,singleLine=true,
-                        label={Text("Message to assistant")},modifier=Modifier.fillMaxWidth())
-                    Button(enabled=!stopped&&!busy&&chatText.isNotBlank(),onClick={
+                        label={Text("Message to assistant")},modifier=Modifier.fillMaxWidth().testTag("companion-chat-input"))
+                    Button(modifier=Modifier.testTag("companion-chat-send"),enabled=!stopped&&!busy&&chatText.isNotBlank(),onClick={
+                        focusManager.clearFocus()
                         val text=chatText.trim();val rid=chatRequestId ?: java.util.UUID.randomUUID().toString().replace("-","")
                         chatRequestId=rid
                         chatReceipt=null
@@ -233,8 +237,8 @@ import org.json.JSONObject
                             status="Laptop accepted background turn: $result. You may close this screen; refresh when you return."
                         }
                     }) { Text(if(chatRequestId!=null) "Retry same message safely" else "Send background message") }
-                    chatReceipt?.let { Text("Last acceptance: $it") }
-                    OutlinedButton(enabled=!stopped&&!busy,onClick={
+                    chatReceipt?.let { Text("Last acceptance: $it",modifier=Modifier.testTag("companion-chat-acceptance")) }
+                    OutlinedButton(modifier=Modifier.testTag("companion-chat-refresh"),enabled=!stopped&&!busy,onClick={
                         action {
                             val snapshots=withContext(Dispatchers.IO){client.sync(existing,listOf("chat_progress.read:"+sid,"session.read:"+sid).sorted(),emptyMap())}
                             synced=snapshots;snapshot=null;status="Verified laptop progress and conversation refreshed."

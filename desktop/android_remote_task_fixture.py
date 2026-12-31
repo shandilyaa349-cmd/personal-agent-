@@ -30,6 +30,12 @@ BACKGROUND_CLASS="com.aman.personalagent.pairing.BackgroundChatUiFixtureDeviceTe
 FIXTURE_METHODS={CLASS:{"prepareIdentity","submitAndReadOwnStatus"},
                  BACKGROUND_CLASS:{"prepareBackgroundIdentity","submitThroughUi","reopenAndRefreshUi"}}
 TEXT="Synthetic Android emulator remote memory"
+BACKGROUND_FAILURE_STAGES={
+    "submitThroughUi":{"enroll","submit_activity","submit_setup","submit_pairing_panel","submit_input",
+                       "submit_send","submit_receipt","submit_no_response"},
+    "reopenAndRefreshUi":{"reopen_grant","reopen_activity","reopen_setup","reopen_pairing_panel",
+                         "reopen_refresh","reopen_completed","reopen_prompt","reopen_response","reopen_forget"},
+}
 
 
 def encode(value):
@@ -82,7 +88,18 @@ def require_instrument_success(output, method, *, fixture_class=CLASS):
         # offer data, stack messages, or user content.
         known=[code if -4<=code<=2 else "other" for code in status_codes[:12]]
         ended=[value if value in {"-1","0","1"} else "other" for value in final[:4]]
-        raise RuntimeError("Android fixture failed: "+method+
+        stage="unknown"
+        if fixture_class==BACKGROUND_CLASS:
+            # Only the exact test-owned exception prefix and a method-specific fixed label.
+            # Never copy arbitrary device text, claims, keys, offers, transcripts or causes.
+            prefix=re.escape(BACKGROUND_CLASS+"$StageFailure: PA_BACKGROUND_STAGE=")
+            failed=[f for code,f in records if code in {-2,-1} and
+                    f.get("class")==fixture_class and f.get("test")==method]
+            if len(failed)==1:
+                marker=re.fullmatch(prefix+r"([a-z_]+)",failed[0].get("stack",""))
+                if marker and marker.group(1) in BACKGROUND_FAILURE_STAGES.get(method,set()):
+                    stage=marker.group(1)
+        raise RuntimeError("Android fixture failed: "+method+"; failure_stage="+stage+
                            "; status_codes="+str(known)+" final_codes="+str(ended)+
                            " target_lifecycle="+str(expected==[1,0])+
                            " failure_marker="+str("FAILURES!!!" in output or "INSTRUMENTATION_FAILED" in output))

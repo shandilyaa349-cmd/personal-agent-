@@ -2,22 +2,23 @@ package com.aman.personalagent.pairing
 
 import android.os.Build
 import android.os.Bundle
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
-import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiObject2
-import androidx.test.uiautomator.Until
 import com.aman.personalagent.MainActivity
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Real candidate UI, real signed localhost TLS; only opted-in disposable CI emulator. */
 @RunWith(AndroidJUnit4::class)
 class BackgroundChatUiFixtureDeviceTest {
+    // Empty rule does not open an Activity before the explicit disposable guard.
+    @get:Rule val compose=createEmptyComposeRule()
     private val text="Write a short synthetic orchard note"
     private val response="Synthetic background response from hosted UI fixture."
     private fun fixture()=InstrumentationRegistry.getInstrumentation().also { inst ->
@@ -34,21 +35,33 @@ class BackgroundChatUiFixtureDeviceTest {
             values.forEach { (key,value)->putString(key,value) }
         })
     }
-    private fun reveal(device:UiDevice,text:String,contains:Boolean=false):UiObject2 {
-        val selector=if(contains) By.textContains(text) else By.text(text)
-        repeat(32) {
-            device.wait(Until.findObject(selector),400)?.let { return it }
-            val x=device.displayWidth/2
-            device.swipe(x,device.displayHeight*72/100,x,device.displayHeight*25/100,18)
-            device.waitForIdle(500)
+    private class StageFailure(name:String,cause:Throwable):AssertionError("PA_BACKGROUND_STAGE="+name,cause)
+    private fun <T> stage(name:String, block:()->T):T = try { block() }
+        catch (known:StageFailure) { throw known }
+        catch (failure:Throwable) {
+            // The host reports only this allowlisted stage; never relay device payloads or stacks.
+            throw StageFailure(name,failure)
         }
-        throw AssertionError("Expected synthetic UI control not visible")
+    private fun waitTag(tag:String) {
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().size==1 }
     }
-    private fun setupScreen(device: UiDevice) {
-        val setup=device.wait(Until.findObject(By.text("Setup")),5000)
-        assertNotNull("Candidate Setup navigation is missing",setup)
-        setup!!.click()
-        device.waitForIdle(1000)
+    private fun scroll(tag:String):SemanticsNodeInteraction {
+        waitTag(tag)
+        return compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+    }
+    private fun waitVisibleText(value:String) {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(value).fetchSemanticsNodes().size==1 }
+        compose.onNodeWithText(value).performScrollTo().assertIsDisplayed().assertTextEquals(value)
+    }
+    private fun setupScreen() {
+        compose.onNodeWithTag("companion-nav-Setup").assertIsDisplayed().assertIsEnabled().performClick()
+        compose.waitForIdle()
+    }
+    private fun showPairingPanel() {
+        // First compose the last large list item; then target descendants by their
+        // own semantics and explicitly bring each into view, even if clipped.
+        compose.onNodeWithTag("companion-list").performScrollToNode(hasTestTag("companion-phone-pairing"))
+        compose.waitForIdle()
     }
 
     @Test fun prepareBackgroundIdentity() {
@@ -64,34 +77,43 @@ class BackgroundChatUiFixtureDeviceTest {
         val inst=fixture()
         val args=InstrumentationRegistry.getArguments()
         val client=PhonePairingClient(inst.targetContext,stopped={false})
-        val offer=String(PhoneProtocol.decode(requireNotNull(args.getString("fixtureOffer")),12000),Charsets.UTF_8)
-        val pin=requireNotNull(args.getString("fixturePin"))
-        val reviewed=client.prepareOffer(offer)
-        assertEquals(pin,reviewed.certificate)
-        val grant=client.enroll(reviewed,pin)
-        val operation=grant.scopes.single { it.startsWith("chat.submit:") }
-        val sid=operation.substringAfter(':')
-        assertEquals(listOf("chat.submit:"+sid,"chat_progress.read:"+sid,"session.read:"+sid).sorted(),grant.scopes)
-        val device=UiDevice.getInstance(inst)
-        ActivityScenario.launch(MainActivity::class.java).use {
-            setupScreen(device)
-            reveal(device,"Background assistant chat")
-            var fields=device.findObjects(By.clazz("android.widget.EditText"))
-            if(fields.isEmpty()) {
-                reveal(device,"Send background message")
-                fields=device.findObjects(By.clazz("android.widget.EditText"))
+        val grant=stage("enroll") {
+            val offer=String(PhoneProtocol.decode(requireNotNull(args.getString("fixtureOffer")),12000),Charsets.UTF_8)
+            val pin=requireNotNull(args.getString("fixturePin"))
+            val reviewed=client.prepareOffer(offer)
+            assertEquals(pin,reviewed.certificate)
+            val grant=client.enroll(reviewed,pin)
+            val operation=grant.scopes.single { it.startsWith("chat.submit:") }
+            val sid=operation.substringAfter(':')
+            assertEquals(listOf("chat.submit:"+sid,"chat_progress.read:"+sid,"session.read:"+sid).sorted(),grant.scopes)
+            grant
+        }
+        stage("submit_activity") {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                stage("submit_setup") { setupScreen() }
+                stage("submit_pairing_panel") {
+                    showPairingPanel()
+                    waitVisibleText("Background assistant chat")
+                }
+                stage("submit_input") {
+                    val field=scroll("companion-chat-input").assertIsEnabled()
+                    field.performTextReplacement(text)
+                    field.assertTextContains(text)
+                }
+                stage("submit_send") {
+                    scroll("companion-chat-send").assertIsEnabled()
+                        .assertTextEquals("Send background message").performClick()
+                }
+                stage("submit_receipt") {
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodes(hasTestTag("companion-chat-acceptance") and hasText("Last acceptance: queued"))
+                            .fetchSemanticsNodes().size==1
+                    }
+                    scroll("companion-chat-acceptance").assertTextEquals("Last acceptance: queued")
+                }
+                // Acceptance only. No model output is expected before the host gate opens.
+                stage("submit_no_response") { compose.onNodeWithText(response).assertDoesNotExist() }
             }
-            assertEquals("Exactly one fixture chat input should be visible",1,fields.size)
-            fields.single().setText(text)
-            device.waitForIdle(500)
-            if(device.hasObject(By.pkg("com.google.android.inputmethod.latin")) ||
-                device.hasObject(By.pkg("com.android.inputmethod.latin"))) device.pressBack()
-            val button=reveal(device,"Send background message")
-            assertTrue(button.isEnabled)
-            button.click()
-            reveal(device,"Last acceptance: queued",contains=true)
-            // Acceptance only. No model output is expected before the host gate opens.
-            assertFalse(device.hasObject(By.text(response)))
         }
         emit("fixture_background_device" to grant.deviceId,"fixture_background_ui_submitted" to "true")
     }
@@ -99,20 +121,26 @@ class BackgroundChatUiFixtureDeviceTest {
     @Test fun reopenAndRefreshUi() {
         val inst=fixture()
         val client=PhonePairingClient(inst.targetContext,stopped={false})
-        val grant=requireNotNull(client.grant())
-        assertTrue(grant.scopes.any { it.startsWith("chat.submit:") })
-        val device=UiDevice.getInstance(inst)
-        ActivityScenario.launch(MainActivity::class.java).use {
-            setupScreen(device)
-            val refresh=reveal(device,"Refresh chat and progress")
-            assertTrue(refresh.isEnabled)
-            refresh.click()
-            reveal(device,"Laptop turn 1: completed")
-            reveal(device,text)
-            reveal(device,response)
+        val grant=stage("reopen_grant") {
+            requireNotNull(client.grant()).also { saved ->
+                assertTrue(saved.scopes.any { it.startsWith("chat.submit:") })
+            }
+        }
+        stage("reopen_activity") {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                stage("reopen_setup") { setupScreen() }
+                stage("reopen_pairing_panel") { showPairingPanel() }
+                stage("reopen_refresh") {
+                    scroll("companion-chat-refresh").assertIsEnabled()
+                        .assertTextEquals("Refresh chat and progress").performClick()
+                }
+                stage("reopen_completed") { waitVisibleText("Laptop turn 1: completed") }
+                stage("reopen_prompt") { waitVisibleText(text) }
+                stage("reopen_response") { waitVisibleText(response) }
+            }
         }
         // Dispose only this fresh test identity after the UI proved real signed refresh.
-        client.forget()
+        stage("reopen_forget") { client.forget() }
         emit("fixture_background_ui_reopened" to "true","fixture_background_device" to grant.deviceId)
     }
 }

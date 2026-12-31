@@ -59,6 +59,31 @@ class AndroidRemoteTaskFixtureRunnerTest(unittest.TestCase):
         self.assertNotIn(private,str(error.exception))
         self.assertIn("status_codes=[1, 2, -2]",str(error.exception))
 
+    def test_background_failure_reports_only_method_specific_allowlisted_stage(self):
+        private="do-not-echo-fixture-offer-key-or-transcript"
+        prefix="INSTRUMENTATION_STATUS: stack="+BACKGROUND_CLASS+"$StageFailure: PA_BACKGROUND_STAGE="
+        failed=result(method="submitThroughUi",finish=-2,klass=BACKGROUND_CLASS)
+        for marker,expected in [
+            ("submit_input","submit_input"),
+            ("reopen_response","unknown"),
+            ("private_payload","unknown"),
+            ("submit_input "+private,"unknown"),
+        ]:
+            output=failed.replace("INSTRUMENTATION_STATUS_CODE: -2",
+                                  prefix+marker+"\nCaused by: java.lang.Exception: "+private+"\nINSTRUMENTATION_STATUS_CODE: -2")
+            with self.subTest(marker=marker),self.assertRaises(RuntimeError) as error:
+                require_instrument_success(output,"submitThroughUi",fixture_class=BACKGROUND_CLASS)
+            self.assertIn("failure_stage="+expected,str(error.exception))
+            self.assertNotIn(private,str(error.exception))
+        # A stage outside the failed target record, or on another fixture method, is ignored.
+        with self.assertRaises(RuntimeError) as error:
+            require_instrument_success(failed+prefix+"submit_input\n","submitThroughUi",fixture_class=BACKGROUND_CLASS)
+        self.assertIn("failure_stage=unknown",str(error.exception))
+        # Unrelated fixture class must never expose even a recognized background stage.
+        with self.assertRaises(RuntimeError) as error:
+            require_instrument_success(result(finish=-2)+prefix+"submit_input\n","prepareIdentity")
+        self.assertIn("failure_stage=unknown",str(error.exception))
+
 
 if __name__=="__main__":
     unittest.main()
