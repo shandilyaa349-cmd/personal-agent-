@@ -19,9 +19,35 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install hash-pinned development lint
+        run: 'python -m pip install --only-binary=:all: --no-deps --require-hashes -r local_agent/requirements-ci.txt'
+      - name: Check Python runtime correctness
+        run: python -m ruff check --target-version py312 --select F63,F7,F82 local_agent desktop web/tests
       - run: python -m pip install -r local_agent/requirements.txt
+      - run: python -m pip check
       - run: python -m unittest discover -s local_agent/tests -v
       - run: python -m unittest discover -s desktop/tests -v
+      - name: Install and verify exact optional local LangChain dependencies
+        run: |
+          python -m pip install --only-binary=:all: -r local_agent/requirements-langchain.txt
+          python -m pip check
+      - name: Run mandatory installed LangChain acceptance (no optional skips)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import importlib.metadata
+          import unittest
+          from local_agent.langchain_local import VERSION, TRACE_VERSION
+          assert importlib.metadata.version("langchain-core") == VERSION
+          assert importlib.metadata.version("langsmith") == TRACE_VERSION
+          suite = unittest.defaultTestLoader.loadTestsFromName("local_agent.tests.test_langchain_local")
+          expected = suite.countTestCases()
+          assert expected >= 3
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != expected or result.skipped:
+              raise SystemExit("Installed LangChain acceptance must execute all tests without skips")
+          PY
   web:
     if: github.event_name != 'schedule'
     timeout-minutes: 15
@@ -35,11 +61,14 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
         working-directory: web
+      - name: Check locked web dependencies for high or critical vulnerabilities
+        run: npm audit --package-lock-only --audit-level=high
+        working-directory: web
       - run: npm run typecheck
         working-directory: web
       - run: npm run build
         working-directory: web
-      - run: node --test tests/chat-stream.test.mjs tests/pwa.test.mjs
+      - run: node --test tests/chat-stream.test.mjs tests/chat-followup.test.mjs tests/pwa.test.mjs tests/api-boundary.test.mjs
         working-directory: web
       - uses: actions/upload-artifact@v4
         with:
@@ -47,7 +76,7 @@ jobs:
           path: web/out
   windows-unit:
     if: github.event_name != 'schedule'
-    timeout-minutes: 15
+    timeout-minutes: 20
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +84,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r local_agent/requirements.txt
+      - run: python -m pip check
       - run: python -m unittest discover -s local_agent/tests -v
       - run: python -m unittest discover -s desktop/tests -v
   android:
@@ -120,18 +150,19 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r local_agent/requirements.txt -r local_agent/requirements-browser.txt
-      - name: Select real hosted Chromium browser
+      - run: python -m pip check
+      - name: Install exact Playwright-matched hosted Chromium
         shell: bash
+        env:
+          PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: "120000"
         run: |
           set -euo pipefail
-          if command -v google-chrome >/dev/null && test -x "$(command -v google-chrome)"; then
-            chromium="$(command -v google-chrome)"
-            "$chromium" --version
-          else
-            python -m playwright install --with-deps chromium
-            chromium="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
-          fi
+          # requirements-browser.txt pins the Playwright browser revision.
+          # Do not silently substitute mutable preinstalled runner Chrome.
+          python -m playwright install --with-deps chromium
+          chromium="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           test -x "$chromium"
+          timeout 45s "$chromium" --version
           printf 'PERSONAL_AGENT_CHROMIUM_PATH=%s\n' "$chromium" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
@@ -176,6 +207,7 @@ jobs:
           python-version: '3.12'
       - name: Install private bridge fixture dependencies
         run: python -m pip install -r local_agent/requirements.txt
+      - run: python -m pip check
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -243,6 +275,7 @@ jobs:
           "$adb" -s "$serial" install -r "$app_apk"
           "$adb" -s "$serial" install -r -t "$test_apk"
           python ../desktop/android_remote_task_fixture.py --serial "$serial" --confirm-disposable-fixture --evidence "$RUNNER_TEMP/android-remote-task-evidence.json"
+          python ../desktop/android_background_chat_fixture.py --serial "$serial" --confirm-disposable-fixture --evidence "$RUNNER_TEMP/android-background-chat-evidence.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -253,3 +286,4 @@ jobs:
             android/app/build/reports/androidTests/connected
             ${{ runner.temp }}/personal-agent-emulator.log
             ${{ runner.temp }}/android-remote-task-evidence.json
+            ${{ runner.temp }}/android-background-chat-evidence.json

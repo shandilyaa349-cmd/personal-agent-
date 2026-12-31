@@ -88,3 +88,26 @@ Native acceptance of the extracted artifact (explicitly authorized synthetic onl
 runtime\python.exe -m desktop.candidate_acceptance --confirm-synthetic
 ```
 It verifies the packaged file manifest, runs the actual embedded Windows interpreter and candidate launcher on a disposable port/data directory, tests local dashboard, authentication, confirmed workflow and DOCX download, STOP/resume, and then requests owned-process shutdown. It does not run live model inference or launch third-party apps.
+
+
+## Optional Hugging Face model selection
+
+The default remains the tested Qwen2.5-0.5B-Instruct Q4_K_M. The optional official Qwen3 text-only Q8_0 choices use immutable repository revision, exact byte length and SHA-256 validation before activation. Select one model only; the launcher will never terminate another occupied instance or switch an active service behind your back.
+
+From an extracted candidate root, run:
+```powershell
+.\runtime\python.exe -m desktop.launch_local_ai --list-models
+.\runtime\python.exe -m desktop.launch_local_ai --preview --model qwen3-0.6b --install-only
+.\runtime\python.exe -m desktop.launch_local_ai --preview --model qwen3-0.6b
+```
+For a source checkout with Python installed, replace `.\runtime\python.exe` with `python`. Use the original start command or `--model qwen2.5-0.5b` to return to the default. A download is always separately confirmed; `--install-only` performs verification without starting any model or backend. The selected model is launched only after selected backend and known model ports are vacant and physical RAM admission passes twice. Qwen3 uses the pinned llama.cpp Jinja non-thinking template and zero reasoning-budget to support bounded, low-latency drafting; all tool permissions remain outside the model. Nothing binds publicly and no inference-service account or subscription is required. Alternative model quality/live Windows inference must be accepted separately; this is not proof of Dot parity.
+
+| Model | Official immutable artifact | Bytes | Conservative free RAM admission |
+|---|---|---:|---:|
+| Qwen2.5-0.5B | [Qwen official pin](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/9217f5db79a29953eb74d5343926648285ec7e67) | 491400032 | 1.5 GiB |
+| Qwen3-0.6B | [Qwen official pin](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/tree/23749fefcc72300e3a2ad315e1317431b06b590a) | 639446688 | 2.25 GiB |
+| Qwen3-1.7B | [Qwen official pin](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/tree/90862c4b9d2787eaed51d12237eafdfe7c5f6077) | 1834426016 | 4.5 GiB |
+
+All are Apache-2.0. Free RAM thresholds are conservative project policy, not vendor memory claims or benchmark results. Qwen3.5-0.8B GGUF (ggml-org converter) also exists but is multimodal research/prototyping-oriented and not selected until actual runtime compatibility and task quality are tested. The 1.7B option is for a quieter/larger-memory system, not this laptop's current live session. Existing MiniLM semantic retrieval remains independent; do not load a second model concurrently on low RAM. Models and API keys are not bundled or committed.
+
+Reference: [pinned llama.cpp b13815 server flags](https://github.com/ggml-org/llama.cpp/blob/b13815/tools/server/README.md).

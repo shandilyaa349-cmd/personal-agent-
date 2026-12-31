@@ -82,6 +82,38 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-stream-browser-") as dat
                 expect(page.get_by_role("button",name="Resume",exact=True)).to_be_enabled()
                 page.get_by_role("button",name="Resume",exact=True).click()
                 expect(page.get_by_role("button",name="Stop agent",exact=False)).to_be_enabled()
+                # Phone-sized UI: local task proofs and a separate explicitly queued chat follow-up.
+                create("Mobile follow-up acceptance")
+                auth={"Authorization":"Bearer "+(Path(data)/"access.token").read_text().strip()}
+                note=page.request.post(url+"/api/task",headers=auth,data={"text":"Note: Verified mobile progress receipt"})
+                assert note.ok,note.text()
+                task=note.json()
+                if task["status"]=="awaiting_approval":
+                    note=page.request.post(url+"/api/tasks/"+task["id"]+"/approve",headers=auth,data={})
+                    assert note.ok,note.text()
+                page.set_viewport_size({"width":390,"height":844})
+                expect(page.get_by_role("button",name="Conversations",exact=True)).to_be_visible()
+                expect(page.locator(".session-pane")).to_be_hidden()
+                expect(page.get_by_label("Workspace task progress")).to_contain_text("Verified mobile progress receipt",timeout=12000)
+                expect(page.get_by_label("Workspace task progress")).to_contain_text("1 recorded result",timeout=12000)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                send("First mobile synthetic chat")
+                page.get_by_label("Next message draft",exact=True).fill("Queued mobile synthetic followup")
+                page.get_by_role("button",name="Send after verified reply",exact=True).click()
+                expect(page.get_by_text("Follow-up waiting locally (not sent)",exact=True)).to_be_visible()
+                if os.getenv("MOBILE_PROGRESS_SCREENSHOT_DIR"):
+                    page.screenshot(path=str(Path(os.environ["MOBILE_PROGRESS_SCREENSHOT_DIR"])/"mobile-chat-progress.png"))
+                expect(page.locator(".chat-message.assistant:not(.streaming-message)")).to_have_count(2,timeout=30000)
+                wait_end()
+                expect(page.locator(".chat-message.user").get_by_text("Queued mobile synthetic followup",exact=True)).to_have_count(1)
+                send("Cancel mobile synthetic chat")
+                page.get_by_label("Next message draft",exact=True).fill("Retained unsent draft")
+                page.get_by_role("button",name="Send after verified reply",exact=True).click()
+                page.get_by_role("button",name="Cancel response",exact=True).click()
+                wait_end()
+                expect(page.get_by_label("Message",exact=True)).to_have_value("Retained unsent draft")
+                expect(page.locator(".chat-message.user").get_by_text("Retained unsent draft",exact=True)).to_have_count(0)
+                page.set_viewport_size({"width":1280,"height":800})
                 page.get_by_role("button",name="Settings",exact=True).click()
                 page.get_by_role("heading",name="Install on this device").wait_for()
                 manifest=page.evaluate("async()=>await (await fetch('/manifest.webmanifest')).json()")
@@ -91,6 +123,6 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-stream-browser-") as dat
                 assert keys==[["personal-agent-public-offline-v1",["/offline.html"]]],keys
                 assert page.evaluate("()=>localStorage.length+sessionStorage.length")==0
                 browser.close()
-            print("PASS actual Chromium + local FastAPI SSE: incremental synthetic model delta, verified terminal history, cancel, session switch isolation, emergency STOP, manifest + public-only service-worker cache")
+            print("PASS actual Chromium + local FastAPI SSE: incremental synthetic model delta, verified terminal history, cancel, session switch isolation, emergency STOP, phone draft and receipt queue, manifest + public-only service-worker cache")
         finally:
             server.should_exit=True;thread.join(10)

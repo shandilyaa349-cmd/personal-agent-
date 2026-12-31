@@ -23,3 +23,15 @@ ADB devices -l on authorized Windows host returned empty; no physical Android in
 ## Next live closure
 
 Read-only ADB device enumeration again returned zero authorized physical devices. Actual Windows host private TLS phone tests 17/17, signed device tests 8/8; this does not prove physical Android acceptance or phone voice. Existing prior actual emulator 11 pass/2 skip; exact new candidate build/CI separate. Owner must connect USB debugging and authorize the device for physical candidate installation, microphone/tool testing and private pairing. No SIM call recording or personal WhatsApp access is attempted.
+
+## Hosted d2cf18f exact source receipt
+
+GitHub Actions 52905054532 all six jobs green. Android debug artifact ID 18304627808, archive SHA256 41ced7dfcf566f262d75ed6f31a478c249ca49731203576c0ca02231e3833822, independent local APK SHA256 81a42ea8deb14c60ef19b9b0f0835f523f760faf84c7168d04293964423e3efd, 29,004,439 bytes. Matching CI source d2cf18f437cf794c7f829571f2336622fdf2074c and ci-apk-sha256.txt; CI apksigner verified v2 debug signer, package com.aman.personalagent.candidate.v13. Emulator artifact 18305830928 archive SHA256 861ad7bc67d9ebf92f1a95bec76cc8b907a52ce732d45ab7afd3edf79e8ade39; independently read actual instrumentation XML 13 tests, 11 pass, 2 skips, 0 failures/errors. ADB devices -l again empty. Physical Android installation, microphone, official calling and cross-device physical acceptance remain blocked.
+
+## 31 December mobile background integration
+
+New signed background-chat UI hosted fixture prepared; actual local signed TLS real Qwen synthetic-device test passed 4.19s and 3.09s. Prior exact hosted APK/emulator 11 pass/2 skip. Pending hosted UI actual acceptance and physical hardware.
+
+## 31 December hosted CI repair
+
+Exact run 52927756250 for 14dde83d72d5fe5a54cc717b5c28672276a51ca6: Android build and emulator failed at Kotlin compileDebugAndroidTestKotlin, CompanionActionsUiDeviceTest.kt:58, because performTextReplacement returns Unit with the pinned Compose API. Repair daa73fe separates replacement from its exact semantic assertion; no test removed or weakened. Android instrumentation rerun required; physical device still unverified.

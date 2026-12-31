@@ -17,7 +17,7 @@ async def model_stream(provider, model, prompt, transport=None):
         url=f'http://127.0.0.1:{configured_port()}/v1/chat/completions'
         key=configured_key();reject_secret(prompt,key);guard=SecretStreamGuard(key)
         headers={'Authorization':'Bearer '+key}
-        payload={'model':model,'messages':[{'role':'system','content':policy},{'role':'user','content':prompt}],'stream':True,'max_tokens':budget.tokens,'temperature':0.2}
+        payload={'model':model,'messages':[{'role':'system','content':policy},{'role':'user','content':prompt}],'stream':True,'stream_options':{'include_usage':True},'max_tokens':budget.tokens,'temperature':0.2}
     elif provider=='ollama':
         url='http://127.0.0.1:11434/api/generate';headers={}
         payload={'model':model,'system':policy,'prompt':prompt,'stream':True,'options':{'num_predict':budget.tokens}}
@@ -63,12 +63,12 @@ async def model_stream(provider, model, prompt, transport=None):
                     if not isinstance(part,str) or any(0xD800<=ord(ch)<=0xDFFF for ch in part):raise RuntimeError('Invalid text delta')
                     chars+=len(part)
                     if chars>2000:raise RuntimeError('Local stream text too large')
-                    safe_part=guard.feed(part)
-                    if safe_part:yield safe_part
+                    for safe_part in guard.feed(part):
+                        yield safe_part
                     if done:break
                 if done:break
                 if len(buffered)>32768:raise RuntimeError('Oversized frame')
         finally:await response.aclose()
     if not done:raise RuntimeError('Incomplete local model stream')
-    remainder=guard.finish()
-    if remainder:yield remainder
+    for remainder in guard.finish():
+        yield remainder

@@ -3,27 +3,35 @@ package com.aman.personalagent.pairing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.CancellationException
+import org.json.JSONObject
 
-/** Explicit owner enrollment and read-only snapshots. Never polls or uploads phone data. */
+/** Explicit owner enrollment, scoped foreground reads and approved laptop background drafts. */
 @Composable internal fun PhonePairingPanel(client: PhonePairingClient, stopped: Boolean, chooseQr: () -> Unit,
     importedOffer: String?, importStatus: String?, consumeImport: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     var publicKey by remember { mutableStateOf<String?>(null) }
     var grant by remember { mutableStateOf<PhoneGrant?>(null) }
     var rawOffer by remember { mutableStateOf("") }
     var reviewed by remember { mutableStateOf<PhoneOffer?>(null) }
     var comparedPin by remember { mutableStateOf("") }
     var snapshot by remember { mutableStateOf<String?>(null) }
+    var chatText by remember { mutableStateOf("") }
+    var chatReceipt by remember { mutableStateOf<String?>(null) }
+    var chatRequestId by remember { mutableStateOf<String?>(null) }
     var remoteText by remember { mutableStateOf("") }
     var remoteConfirmed by remember { mutableStateOf(false) }
     var remoteReceipt by remember { mutableStateOf<PhoneTaskReceipt?>(null) }
@@ -54,6 +62,7 @@ import java.util.concurrent.CancellationException
         if (stopped) {
             running?.cancel();client.cancel()
             reviewed=null;rawOffer="";comparedPin="";snapshot=null;selection=emptySet();synced=emptyMap();remoteText="";remoteConfirmed=false;remoteReceipt=null
+            chatText="";chatReceipt=null;chatRequestId=null
             status="Stopped. No new reads or remote task submissions; resume explicitly."
         }
     }
@@ -80,10 +89,10 @@ import java.util.concurrent.CancellationException
         }
     }
 
-    Card(modifier=Modifier.fillMaxWidth()) {
+    Card(modifier=Modifier.fillMaxWidth().testTag("companion-phone-pairing")) {
         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Text("Private desktop link",style=MaterialTheme.typography.titleLarge)
-            Text("Candidate: USB-only link to the paired desktop at ${PhoneProtocol.ENDPOINT}. Owner must authorize USB debugging and configure the local reverse bridge. No public API, LAN, cloud, owner access token, phone uploads or background sync.")
+            Text("Candidate: USB-only link to the paired desktop at ${PhoneProtocol.ENDPOINT}. Owner must authorize USB debugging and configure the local reverse bridge. No public API, LAN, cloud or owner access token. Background chat runs only on the paired laptop; refresh is explicit.")
             Text(status)
             if (publicKey == null) {
                 Button(enabled=!busy&&!stopped,onClick={
@@ -132,7 +141,7 @@ import java.util.concurrent.CancellationException
 
             grant?.let { existing ->
                 Text("Paired grant (desktop may revoke): ${existing.deviceId}")
-                Text("Read-only sections below request fresh signed challenges; results are not saved or acted on.")
+                Text("Read sections request signed challenges; results are transient on this phone.")
                 existing.scopes.filter(PhoneProtocol::scope).forEach { allowed ->
                     OutlinedButton(enabled=!stopped&&!busy,onClick={
                         snapshot=null;synced=emptyMap()
@@ -166,7 +175,10 @@ import java.util.concurrent.CancellationException
                 }) { Text("Sync selected scopes once") }
                 synced.values.forEach { result ->
                     Text(result.operation+" • "+(if(result.changed) "changed" else "unchanged (in-memory prior result)"))
-                    result.snapshot?.let { value -> SelectionContainer { Text(value) } }
+                    result.snapshot?.let { value ->
+                        if(!result.operation.startsWith("session.read:") && !result.operation.startsWith("chat_progress.read:")) SelectionContainer { Text(value) }
+                        else if(existing.scopes.none { PhoneProtocol.chatGrant(it) && it.substringAfter(':')==result.operation.substringAfter(':') }) SelectionContainer { Text(value) }
+                    }
                 }
                 TextButton(enabled=!busy,onClick={snapshot=null;synced=emptyMap();selection=emptySet();client.cancel();status="Transient snapshots and cursors cleared."}) { Text("Clear snapshots and cursors") }
                 existing.scopes.singleOrNull(PhoneProtocol::memoryGrant)?.let { approvedScope ->
@@ -208,6 +220,66 @@ import java.util.concurrent.CancellationException
                     }
                     Text("If submission is interrupted, query the status. Do not retry blindly. Desktop STOP or revocation refuses future proofs.")
                 }
+                existing.scopes.filter(PhoneProtocol::chatGrant).forEach { allowed ->
+                    val sid=allowed.substringAfter(':')
+                    Text("Background assistant chat",style=MaterialTheme.typography.titleMedium)
+                    Text("Send one message to the authorized laptop session. Laptop local AI works independently while this screen is closed; no external actions or tools. Laptop/USB must be available to refresh.")
+                    OutlinedTextField(value=chatText,onValueChange={chatText=it.take(500);chatRequestId=null},enabled=!stopped&&!busy,singleLine=true,
+                        label={Text("Message to assistant")},modifier=Modifier.fillMaxWidth().testTag("companion-chat-input"))
+                    Button(modifier=Modifier.testTag("companion-chat-send"),enabled=!stopped&&!busy&&chatText.isNotBlank(),onClick={
+                        focusManager.clearFocus()
+                        val text=chatText.trim();val rid=chatRequestId ?: java.util.UUID.randomUUID().toString().replace("-","")
+                        chatRequestId=rid
+                        chatReceipt=null
+                        action(remote=true) {
+                            val result=withContext(Dispatchers.IO){client.submitChat(existing,allowed,text,rid)}
+                            chatReceipt=result;chatText="";chatRequestId=null
+                            status="Laptop accepted background turn: $result. You may close this screen; refresh when you return."
+                        }
+                    }) { Text(if(chatRequestId!=null) "Retry same message safely" else "Send background message") }
+                    chatReceipt?.let { Text("Last acceptance: $it",modifier=Modifier.testTag("companion-chat-acceptance")) }
+                    OutlinedButton(modifier=Modifier.testTag("companion-chat-refresh"),enabled=!stopped&&!busy,onClick={
+                        action {
+                            val snapshots=withContext(Dispatchers.IO){client.sync(existing,listOf("chat_progress.read:"+sid,"session.read:"+sid).sorted(),emptyMap())}
+                            synced=snapshots;snapshot=null;status="Verified laptop progress and conversation refreshed."
+                        }
+                    }) { Text("Refresh chat and progress") }
+                    // Only render the snapshots that were validated by the bound, signed sync.
+                    synced["chat_progress.read:"+sid]?.snapshot?.let { raw ->
+                        val data=JSONObject(raw)
+                        if(data.optString("status")=="resource_unavailable") Text("Laptop progress unavailable")
+                        else {
+                            val jobs=data.getJSONArray("jobs")
+                            if(jobs.length()==0) Text("No laptop background turns yet.")
+                            for(index in 0 until jobs.length()) {
+                                val job=jobs.getJSONObject(index)
+                                Text("Laptop turn "+(index+1)+": "+job.getString("state").replace('_',' '),
+                                    style=MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                    synced["session.read:"+sid]?.snapshot?.let { raw ->
+                        val data=JSONObject(raw)
+                        if(data.optString("status")=="resource_unavailable") Text("Laptop conversation unavailable")
+                        else {
+                            val messages=data.getJSONArray("messages")
+                            if(messages.length()==0) Text("No laptop messages yet.")
+                            for(index in 0 until messages.length()) {
+                                val message=messages.getJSONObject(index)
+                                val user=message.getString("role")=="user"
+                                Surface(modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,
+                                    color=if(user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
+                                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                        Text(if(user) "You" else "Assistant",style=MaterialTheme.typography.labelMedium)
+                                        SelectionContainer { Text(message.getString("text")) }
+                                        Text(message.getString("status").replace('_',' '),style=MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text("If sending was interrupted, refresh first. Retrying unchanged text on this screen reuses its original request ID; no automatic resubmission.")
+                }
                 Text("For a rotated/expired TLS pin or a revoked grant, revoke this device first on the trusted desktop, then remove this phone identity and enroll again.")
             }
             if (publicKey != null) {
@@ -224,7 +296,7 @@ import java.util.concurrent.CancellationException
             action {
                 withContext(Dispatchers.IO){client.forget()}
                 publicKey=null;grant=null;reviewed=null;rawOffer="";comparedPin="";snapshot=null;synced=emptyMap();selection=emptySet()
-                remoteText="";remoteConfirmed=false;remoteReceipt=null
+                remoteText="";remoteConfirmed=false;remoteReceipt=null;chatText="";chatReceipt=null;chatRequestId=null
                 status="Local signing key and grant removed. Desktop revocation must be confirmed separately."
             }
         }) { Text("Remove identity") }},

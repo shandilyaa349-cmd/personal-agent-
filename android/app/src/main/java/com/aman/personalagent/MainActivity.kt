@@ -24,6 +24,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
@@ -378,6 +383,7 @@ class MainActivity : ComponentActivity() {
         var summary by remember { mutableStateOf<Pair<Int, Int>?>(null) }
         val scope = rememberCoroutineScope()
         val listState = rememberLazyListState()
+        val focusManager = LocalFocusManager.current
         val stopAll: () -> Unit = {
             stopped = true; agentPrefs.edit().putBoolean("stopped",true).commit()
             muteVoice();discardTranscript();transcriptConsent=false
@@ -420,10 +426,11 @@ class MainActivity : ComponentActivity() {
             selected=null;draft="";confirmSend=false;deviceAction=null;transcriptConsent=false
         }
         deviceAction?.let { action ->
-            AlertDialog(onDismissRequest={deviceAction=null}, title={Text("Approve this action?")},
+            AlertDialog(onDismissRequest={deviceAction=null}, title={Text("Approve this action?",modifier=Modifier.testTag("companion-review-title"))},
                 text={Text(DeviceActionRouter.describe(action))},
-                confirmButton={Button(onClick={
+                confirmButton={Button(modifier=Modifier.testTag("companion-review-approve"),onClick={
                     deviceAction=null
+                    focusManager.clearFocus()
                     if (!foreground || stopped || agentPrefs.getBoolean("stopped",false)) status="Inactive or stopped; no action taken."
                     else when(action) {
                         is DeviceAction.Document -> {
@@ -464,7 +471,7 @@ class MainActivity : ComponentActivity() {
                     }
                     command=""
                 }) { Text("Approve") }},
-                dismissButton={TextButton(onClick={deviceAction=null}) { Text("Cancel") }})
+                dismissButton={TextButton(modifier=Modifier.testTag("companion-review-cancel"),onClick={deviceAction=null}) { Text("Cancel") }})
         }
         pendingDelete?.let { id ->
             AlertDialog(onDismissRequest={pendingDelete=null},title={Text("Delete this local record?")},confirmButton={
@@ -501,26 +508,31 @@ class MainActivity : ComponentActivity() {
         }
 
         Scaffold(containerColor = Ink, topBar = {
-            TopAppBar(title = { Column { Text("PERSONAL AGENT", fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, fontSize = 17.sp)
-                Text(voiceStateLabel(), fontSize = 10.sp, color = if(voiceMuted) Alert else Mint) } },
+            Column(Modifier.fillMaxWidth().background(Ink)) {
+                TopAppBar(title = { Column { Text("PERSONAL AGENT", fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, fontSize = 17.sp)
+                Text(voiceStateLabel(), modifier=Modifier.testTag("companion-voice-state"),fontSize = 10.sp, color = if(voiceMuted) Alert else Mint) } },
                 actions = {
-                    TextButton(enabled=!stopped,onClick={status=toggleVoice()}) { Text(if(voiceMuted) "UNMUTE" else "MUTE") }
+                    TextButton(modifier=Modifier.testTag("companion-voice-toggle"),enabled=!stopped,onClick={status=toggleVoice()}) { Text(if(voiceMuted) "UNMUTE" else "MUTE") }
                     TextButton(onClick = stopAll, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("STOP", fontWeight = FontWeight.Bold) }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Ink))
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Ink))
+                Text(status, modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=8.dp)
+                    .testTag("companion-status").semantics { liveRegion=LiveRegionMode.Polite },
+                    color=Muted, fontSize=13.sp)
+            }
         }, bottomBar = {
             NavigationBar(containerColor = Panel) {
                 listOf(4,0,1,2,3).forEach { i ->
                     val label=listOf("Inbox","History","Calls","Setup","Agent")[i]
-                    NavigationBarItem(selected = tab == i, onClick = { if(tab!=i && conversationActive) releaseVoice(); tab = i }, icon = {
+                    NavigationBarItem(modifier=Modifier.testTag("companion-nav-"+label),selected = tab == i, onClick = { if(tab!=i && conversationActive) releaseVoice(); tab = i }, icon = {
                         Text(listOf("✉", "◷", "☎", "⚙", "◈")[i], fontSize = 22.sp)
                     }, label = { Text(label) })
                 }
             }
         }) { padding ->
-            LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+            LazyColumn(Modifier.testTag("companion-list").fillMaxSize().padding(padding).padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp), state=listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-                item { StatusPanel(status, enabled, connected) }
+                item { StatusPanel(enabled, connected) }
                 when (tab) {
                     4 -> {
                         item {
@@ -529,7 +541,7 @@ class MainActivity : ComponentActivity() {
                             Text("How can I help?", fontSize=22.sp,fontWeight=FontWeight.Bold)
                             Text("Local command engine • no cloud or account needed", color=Muted)
                             if(stopped) Button(onClick={agentPrefs.edit().putBoolean("stopped",false).commit(); stopped=false; status="Agent resumed. Other permissions stay disabled."}) { Text("Resume agent") }
-                            OutlinedTextField(command,{if(conversationActive) releaseVoice();command=it.take(500); voiceOrigin=null; voiceReview=null},label={Text("Task, note, reminder or device action")},modifier=Modifier.fillMaxWidth())
+                            OutlinedTextField(command,{if(conversationActive) releaseVoice();command=it.take(500); voiceOrigin=null; voiceReview=null},label={Text("Task, note, reminder or device action")},modifier=Modifier.fillMaxWidth().testTag("companion-command"))
                             Text("Try the shortcuts below, then edit the example and review. Sensitive actions are never automatic.",color=Muted,fontSize=12.sp)
                             Text("Optional local voice conversation: up to 3 turns or 90 seconds, with the microphone restarting only after offline playback. Ask time, date, help, status or repeat. Tasks end the session for manual review.",color=Muted,fontSize=12.sp)
                             OutlinedButton(enabled=!stopped&&!voiceMuted&&!conversationActive&&voicePhase==VoicePhase.IDLE,onClick={
@@ -543,7 +555,7 @@ class MainActivity : ComponentActivity() {
                                 conversationText?.let { Text(it,color=Muted) }
                                 Button(onClick={releaseVoice();status="Conversation cancelled; microphone and output released."}) { Text("End conversation") }
                             }
-                            OutlinedButton(enabled=!stopped&&!voiceMuted&&!conversationActive&&voicePhase==VoicePhase.IDLE,onClick={
+                            OutlinedButton(modifier=Modifier.testTag("companion-speak-command"),enabled=!stopped&&!voiceMuted&&!conversationActive&&voicePhase==VoicePhase.IDLE,onClick={
                                 if(!voiceAllowed()) status = "Voice requires a resumed, active agent."
                                 else if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                                 else {
@@ -577,11 +589,14 @@ class MainActivity : ComponentActivity() {
                                 }) { Text("Speak review response") }
                                 Text("Local scripted acknowledgment only, not an AI answer or executed task.",color=Muted,fontSize=12.sp)
                             }
-                            Button(enabled=!stopped && !conversationActive && command.isNotBlank(), onClick={
+                            Button(modifier=Modifier.testTag("companion-run-command"),enabled=!stopped && !conversationActive && command.isNotBlank(), onClick={
                                 // Explicit owner execution retires the voice acknowledgment.
                                 voiceOrigin=null;voiceReview=null
                                 val action=DeviceActionRouter.parse(command)
-                                if(action!=null) deviceAction=action
+                                if(action!=null) {
+                                    focusManager.clearFocus()
+                                    deviceAction=action
+                                }
                                 else {
                                 val parsed=CommandRouter.parse(command)
                                 when(parsed) {
@@ -816,7 +831,7 @@ class MainActivity : ComponentActivity() {
                         }
                         item {
                             SettingCard("3 · Call screening", "Requires user-chosen Android call-screening role. Does not replace the phone dialer. No calls are blocked.") {
-                                Button(enabled = !stopped, onClick = { CallBridge.roleRequest(this@MainActivity)?.let { roleRequest.launch(it) } ?: run { status = "Screening role unavailable or already held." } }) { Text("Request screening role") }
+                                Button(modifier=Modifier.testTag("companion-screening-request"),enabled = !stopped, onClick = { CallBridge.roleRequest(this@MainActivity)?.let { roleRequest.launch(it) } ?: run { status = "Screening role unavailable or already held." } }) { Text("Request screening role") }
                                 Text(if(CallBridge.routeAvailable(this@MainActivity)) "Supported route available; observation needs your consent." else "No permitted screening or notification route; call observation remains off.")
                                 Row(verticalAlignment = Alignment.CenterVertically) { Text("Observe supported calls", Modifier.weight(1f)); Switch(callEnabled, enabled = !stopped && CallBridge.routeAvailable(this@MainActivity), onCheckedChange = { callEnabled=CallBridge.setEnabled(this@MainActivity, it); status=if(callEnabled) "Call metadata observation enabled." else "Call observation off or unavailable." }) }
                             }
@@ -915,11 +930,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-@Composable private fun StatusPanel(status: String, enabled: Boolean, connected: Boolean) {
+@Composable private fun StatusPanel(enabled: Boolean, connected: Boolean) {
     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(if (enabled && connected) "● MONITORING ON" else "● MONITORING PAUSED", color = if (enabled && connected) Mint else Alert, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text(status, color = Muted, fontSize = 13.sp)
         }
     }
 }

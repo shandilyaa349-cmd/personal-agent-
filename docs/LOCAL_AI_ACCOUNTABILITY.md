@@ -1,0 +1,28 @@
+# Local AI accountability and daily allowance
+
+Scope: production-guide AI cost discipline and observability, implemented for the existing private local-first runtime. Exact reviewed baseline ece17cadeef2c27838ac6acd7e7184780bbffb84. No new paid/cloud provider, SDK, telemetry service, external database or model process.
+
+## Baseline and changes
+
+The existing runtime already has fixed local model routes, an explicit zero paid-API ceiling, owner-confirmed per-request output/context/time limits, provider-response validation, physical-memory admission, one shared model slot and independently scoped queued objectives/phone work. Those limits and protections remain in effect. Prior model-budget observability showed the most recent in-memory provider receipt per role; that was not a daily aggregate quota.
+
+The resource panel now exposes an owner-confirmed local daily requested-output allowance (default 65,536; configurable 16-1,000,000). GET /api/resources/model-usage returns only an authenticated owner-visible aggregate. PUT on that route requires the explicit confirmation field and refuses changes while emergency stop is active. The existing model-budget endpoint includes the same daily usage summary.
+
+A generative admission reserves the effective provider-specific request output-token ceiling in the existing SQLite settings transaction (BEGIN IMMEDIATE) before the provider invocation. Atomic reservations are shared across draft/planning/background phone, session streaming, and reviewed analyst/critic stages. Failure, cancellation, timeout, missing counts or uncertain dispatch never refund a reservation. This is a conservative requested-output ceiling, not an estimate of generated tokens. Actual validated provider-reported prompt/output/total counts are stored separately, with coverage counters and unknown counts. Local resource deferrals consume no allowance. Existing specialist/mobile queue behavior remains, with daily exhaustion rechecked after 60 seconds instead of the normal three-second admission retry.
+
+Metrics consist of fixed role counters: reservations and reserved output capacity, completed/failed/cancelled adapter results, resource and cap deferrals, provider-reported numeric tokens/counts, unsettled/unknown counts, and settled latency aggregate/max. Completion represents accepted local adapter activity, not external task success or an independently verified model answer. No prompt, response, bearer token, model name, personal record, destination address or job/route ID is stored in the new ledger. Telemetry is entirely local. The fixed keys reuse the existing settings table and do not add a DB table/schema dependency. Metrics are bounded to the current UTC day only; clock rollback cannot create another allowance, and settlement arriving after rollover is excluded from the new day. A restart retains the committed counters. An owner reset/restore of an older database or external database tampering can roll back counters; this is not a tamper-proof financial billing control.
+
+The paid-route ceiling remains zero. Local electricity and device costs, direct provider-server traffic outside this app, semantic embedding/image inference, and daily input-token quotas are not measured/enforced by this output-reservation feature. Existing separate input/context limits and non-generation resource guards still apply. No private response cache introduced: doing so would retain user text and risk returning stale personalized output; there is no claim of response-cache coverage. The existing deterministic calculation route uses no model and remains available subject to its own approval/STOP boundary.
+
+## Actual Windows scoped acceptance
+
+Ran on the existing packaged Python runtime in a separate disposable workspace. Model endpoints used an actual local loopback HTTP fixture with synthetic provider packets, including SSE; no actual local LLM process was started, stopped or called. The six new API tests passed within the focused **36/36 regression functions (51.861 seconds)**:
+
+- Actual authenticated bounded draft HTTP requests: successful (provider reported output 4, prompt 8), failed provider reply and missing usage; all reserved 16 each, total 48. Fourth request refused before a fourth provider POST. Deterministic arithmetic continued with zero additional reservation. Private aggregate records were integers only and contained neither fixture prompt nor model identifier.
+- Owner-only permission, strict allowance value/confirmation, STOP rejection and persisted exact remaining allowance after independent app initialization on the same DB.
+- Concurrent requests from two independent app objects and SQLite connections against a 16-token ceiling; exactly one provider POST and one refused request.
+- Real loopback SSE stream completed with reported tokens; next stream explicitly resource-deferred, no second provider dispatch.
+- Independent planning request and real reviewed analyst objective stream reserved 16 each; cap-exhausted critic was deferred before inference without consuming its attempt counter and with a checked 60-second retry. Existing objective approvals remained intact.
+- UTC day rollover and backwards clock guard; new allowance available only after advancing to the next UTC date.
+
+The other 30 focused existing tests included guarded model routes/tokens/deadlines, resource pressure and release, objective cancellation/review, four signed local TLS phone-background cases (synthetic model adapter), and deterministic calculations. Physical-device acceptance, actual LLM quality, UI browser acceptance, hosted CI and external telemetry are not claimed here.

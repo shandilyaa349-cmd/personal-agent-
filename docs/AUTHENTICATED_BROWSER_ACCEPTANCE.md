@@ -1,0 +1,33 @@
+# Real loopback authenticated browser acceptance (B06 scoped)
+
+The browser lab now includes a separate owner-operated Chromium profile, opened only after owner approval. A real disposable localhost HTTP portal authenticates one fixed synthetic account and issues an expiring HttpOnly/SameSite cookie; an exact loopback-only proxy forwards the permitted paths to the socket and rejects all other destinations and methods. The browser additionally blocks non-main-frame requests, unapproved paths, cross-origin requests, WebSockets, downloads, scripts and service workers. No OS-level network sandbox or real external accounts are claimed. HTTP is used only for disposable loopback lab data; never use a real password or third-party login.
+
+The owner sees the native window and manually enters the synthetic credential, without app credential input or screenshots. Explicit handback verifies the authenticated page, followed by separate approvals to close and restart the same product-created profile. Cookie state persists across browser relaunch within the five-minute lab lease, not across backend restarts. Browser password manager is disabled in the product-created profile; sandbox account cookie is browser-managed, not exported by the app. No user's existing browser profile is used. Session status reports only scope, state and counters. One worker slot and 768 MiB minimum available memory are enforced. Global STOP, explicit revoke or lease expiry closes the owned context and removes its exact private scratch profile. Cleanup is reported as unconfirmed on failure; STOP then refuses resume until cleanup is verified.
+
+## Native test evidence
+
+Two tests passed in 18.370 seconds with the bundled Windows Python + Playwright browser add-on and actual installed Google Chrome. The test drove the actual isolated Chromium login controls in a headless native context, not a fake HTTP response or an application-side credential endpoint:
+- one rejected wrong synthetic credential;
+- one successful login to the actual loopback server;
+- three explicitly blocked Chromium navigations (unapproved route on same portal, another loopback port, external HTTPS hostname);
+- independent real proxy-denial test (CONNECT, unapproved loopback port, unapproved route, PUT);
+- owner auth, initial approval and exact scope checks, stale start token denial;
+- authenticated page read after handback; browser context closed, scoped profile retained; separately authorized new context reused the Chromium cookie and authenticated again;
+- exactly one successful login, two authenticated portal reads, 29 aggregate network denials (including browser background traffic);
+- STOP revoked scope and removed scratch profile; resume did not restore stale lease; no synthetic password stored in agent.sqlite.
+
+Physical headed manual login by an actual owner, real private third-party account navigation, durable authenticated profile across app restart, and OS-level network/proxy bypass enforcement have **not** been independently accepted. B06 stays partial rather than misrepresenting the synthetic test as a real authenticated account integration. No real account, actual user browser, payment or purchase used.
+
+
+## B10 disposable approved mock reservation
+
+The same isolated authenticated local portal now offers an exact quantity (1â€“5), fixed synthetic crate price, USD total and canonical SHA-256 digest. The approved quote is read from the actual Chromium-rendered portal, not merely returned by the API. A second independent owner approval must match that exact immutable quote within one minute. The portal only permits the exact mock reservation POST for the owned browser phase, requires the authenticated cookie and per-quote nonce, consumes approval before recording an in-memory mock receipt and then independently reads the actual receipt page. Replay and wrong digest/false confirmation are rejected.
+
+Second native run: two tests passed in 12.036 seconds. Real Chromium entered synthetic login, verified cookie persistence across relaunch, rendered three crates at 1,250 cents each (3,750 cents total), rejected wrong digest and false approval, sent one exact disposable localhost mock POST and read the actual receipt independently. Receipt ID 859c93b2e4891bf929650748cae12233, approved digest 15fbc13de33d12504ace6bc2a4c3b08c8c6f003678f6af0316580148ef9a919b. Counters: 1 mock reservation, 1 independent mock receipt read, 33 aggregate blocked network events. Replay denied. Scope revoked and scratch profile cleaned. No actual merchant, external order, real payment or account used, and no real transaction endpoint exists. B10 scoped transaction approval is demonstrated; genuine external account transaction assistance remains partial and requires separate owner authorization, provider and security acceptance.
+
+
+## Separate synthetic lab challenge
+
+The synthetic primary credential now returns a separate challenge screen, not an authenticated session. A random six-digit disposable lab code (not a real OTP or actual MFA provider) is issued only for an active owner lease and expires within one minute. The owner can reveal it in the authenticated lab controls and manually enter it in native Chromium. The app does not collect real credentials or OTPs; the local portal's challenge, cookie hash and mock quote/receipt are in-process only and erased on cleanup. Wrong code is rejected, maximum three failed attempts invalidates the challenge, successful verification consumes it before issuing the authenticated browser cookie. No direct programmatic real-account sign-in capability is exposed. The product browser never automatically enters credentials or codes; synthetic acceptance drives the actual native headless browser control surface directly.
+
+Final run: three tests passed in 15.643 seconds. Actual local Chromium rejected one wrong primary credential; accepted one synthetic primary login; returned HTTP 401 on the authenticated page before challenge completion; rejected one wrong synthetic challenge; accepted one correct code and denied reuse. Owner handed back the browser, closed and relaunched its isolated profile, and the completed cookie authenticated again. An independent policy test exercised expired challenge, three-attempt exhaustion, accepted challenge and rejected replay. Exact mock quote/transaction also remained verified (receipt fa28e376a5e6eeb325b044040afd7bd2, quote digest 9df39e89693e9f0149e4592ac644c74babc06ef00c89c4b6a2ed2d0be14172eb), one mock POST and receipt read, 49 aggregate network denials. STOP deleted profile and cleared challenge/cookie hash. No actual user accounts, real MFA/OTP, actual payment, or headed acceptance claimed. B06/B10 remain partial for real-world use.

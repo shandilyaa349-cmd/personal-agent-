@@ -109,13 +109,17 @@ class BrowserLabTests(unittest.TestCase):
         path = "/api/browser-lab/run"
         assert client.post(path, json={"text": "fixture"}).status_code == 401
         client.headers["Authorization"] = "Bearer " + app.state.engine.token
-        preview = client.post(path, json={"text": "synthetic & rendered"}).json()
+        preview_response = client.post(path, json={"text": "synthetic & rendered"})
+        self.assertEqual(preview_response.status_code, 200, preview_response.text[:250])
+        preview = preview_response.json()
         token = preview.pop("approval_token")
         assert token
         assert preview == {"rendered": True, "title": "Synthetic browser fixture", "filled": True,
                            "submitted": False, "receipt": None}
         assert client.post(path, json={"text": "changed", "approval": token}).status_code == 403
-        submitted = client.post(path, json={"text": "synthetic & rendered", "approval": token}).json()
+        submitted_response = client.post(path, json={"text": "synthetic & rendered", "approval": token})
+        self.assertEqual(submitted_response.status_code, 200, submitted_response.text[:250])
+        submitted = submitted_response.json()
         assert client.post(path, json={"text": "synthetic & rendered", "approval": token}).status_code == 403
         assert submitted["rendered"] and submitted["filled"] and submitted["submitted"]
         assert len(submitted["receipt"]) == 32

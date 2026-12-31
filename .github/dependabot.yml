@@ -1,0 +1,28 @@
+# Activation requires this file on the repository's default branch.
+# Version-update PRs are limited to the development branch; never auto-merge.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/local_agent"
+    target-branch: "development/v1.1-production-hardening"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+  - package-ecosystem: "npm"
+    directory: "/web"
+    target-branch: "development/v1.1-production-hardening"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+  - package-ecosystem: "gradle"
+    directory: "/android"
+    target-branch: "development/v1.1-production-hardening"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "development/v1.1-production-hardening"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2

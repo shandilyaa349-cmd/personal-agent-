@@ -254,7 +254,9 @@ class ProjectRetrieval:
                 check();raise HTTPException(503,"Configured local embedding provider unavailable or unsupported") from error
             finally:
                 if token is not None:self.policy.release(token)
-            label="local_minilm_embeddings" if provider.get("provider")=="local_minilm" else "local_ollama_embeddings"
+            labels={"local_minilm":"local_minilm_embeddings","local_qwen3_embeddings":"local_qwen3_embeddings",None:"local_ollama_embeddings"}
+            if provider.get("provider") not in labels:raise HTTPException(503,"Unknown local embedding provider receipt")
+            label=labels[provider.get("provider")]
         else:
             scores=bm25(query,texts);label="lexical_bm25"
         # Recheck all exact source associations, digest and scope before
@@ -264,6 +266,7 @@ class ProjectRetrieval:
             if self._snapshot(c,pid,include)!=snapshot:raise HTTPException(409,"Indexed source changed; retrieve again")
         ranked=sorted(range(len(items)),key=lambda i:(-scores[i],items[i]["citation"]["document_id"],items[i]["citation"]["start_offset"]))
         matches=[{**items[i],"score":round(scores[i],6)} for i in ranked if scores[i]>0][:limit]
+        if provider is not None and getattr(self,"model_receipt",None) is not None:self.model_receipt(provider)
         return {"method":label,"matches":matches,"stale_documents":stale,"unavailable_documents":unavailable,
                 "provider":provider,"untrusted_content":True,"executed":False}
 

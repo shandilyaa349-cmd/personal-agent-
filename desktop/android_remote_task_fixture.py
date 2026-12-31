@@ -26,7 +26,16 @@ from local_agent.app import create_app
 PACKAGE="com.aman.personalagent.candidate.v13"
 RUNNER=PACKAGE+".test/androidx.test.runner.AndroidJUnitRunner"
 CLASS="com.aman.personalagent.pairing.RemoteTaskFixtureDeviceTest"
+BACKGROUND_CLASS="com.aman.personalagent.pairing.BackgroundChatUiFixtureDeviceTest"
+FIXTURE_METHODS={CLASS:{"prepareIdentity","submitAndReadOwnStatus"},
+                 BACKGROUND_CLASS:{"prepareBackgroundIdentity","submitThroughUi","reopenAndRefreshUi"}}
 TEXT="Synthetic Android emulator remote memory"
+BACKGROUND_FAILURE_STAGES={
+    "submitThroughUi":{"enroll","submit_activity","submit_setup","submit_pairing_panel","submit_input",
+                       "submit_send","submit_receipt","submit_no_response"},
+    "reopenAndRefreshUi":{"reopen_grant","reopen_activity","reopen_setup","reopen_pairing_panel",
+                         "reopen_refresh","reopen_completed","reopen_prompt","reopen_response","reopen_forget"},
+}
 
 
 def encode(value):
@@ -34,11 +43,14 @@ def encode(value):
 
 
 
-def instrument_command(method, **args):
-    if method not in {"prepareIdentity", "submitAndReadOwnStatus"}:
+def instrument_command(method, *, fixture_class=CLASS, **args):
+    if method not in FIXTURE_METHODS.get(fixture_class,set()):
         raise ValueError("Unexpected fixture method")
     cmd=["shell","am","instrument","-w","-r","-e","personalAgentFixtureOnly","true",
-         "-e","remoteTaskFixtureOnly","true","-e","class",CLASS+"#"+method]
+         "-e","remoteTaskFixtureOnly","true"]
+    if fixture_class==BACKGROUND_CLASS:
+        cmd.extend(["-e","backgroundChatFixtureOnly","true"])
+    cmd.extend(["-e","class",fixture_class+"#"+method])
     for key,value in args.items():
         if key not in {"fixtureOffer","fixturePin"} or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
             raise ValueError("Invalid fixture argument")
@@ -48,7 +60,7 @@ def instrument_command(method, **args):
     return cmd
 
 
-def require_instrument_success(output, method):
+def require_instrument_success(output, method, *, fixture_class=CLASS):
     """Verify raw AndroidJUnitRunner protocol, not untrusted stream text alone."""
     status_codes=[]
     records=[]
@@ -65,7 +77,7 @@ def require_instrument_success(output, method):
             fields={}
     final=re.findall(r"(?m)^INSTRUMENTATION_CODE: (-?\d+)\s*$",output)
     expected=[code for code,fields in records
-              if fields.get("class")==CLASS and fields.get("test")==method]
+              if fields.get("class")==fixture_class and fields.get("test")==method]
     # Each test must actually start, emit fixture evidence (code 2), and finish
     # normally, with exactly one successful final instrumentation lifecycle result.
     # Raw mode does not guarantee the ordinary text "OK (1 test)" summary.
@@ -76,7 +88,18 @@ def require_instrument_success(output, method):
         # offer data, stack messages, or user content.
         known=[code if -4<=code<=2 else "other" for code in status_codes[:12]]
         ended=[value if value in {"-1","0","1"} else "other" for value in final[:4]]
-        raise RuntimeError("Android fixture failed: "+method+
+        stage="unknown"
+        if fixture_class==BACKGROUND_CLASS:
+            # Only the exact test-owned exception prefix and a method-specific fixed label.
+            # Never copy arbitrary device text, claims, keys, offers, transcripts or causes.
+            prefix=re.escape(BACKGROUND_CLASS+"$StageFailure: PA_BACKGROUND_STAGE=")
+            failed=[f for code,f in records if code in {-2,-1} and
+                    f.get("class")==fixture_class and f.get("test")==method]
+            if len(failed)==1:
+                marker=re.fullmatch(prefix+r"([a-z_]+)",failed[0].get("stack",""))
+                if marker and marker.group(1) in BACKGROUND_FAILURE_STAGES.get(method,set()):
+                    stage=marker.group(1)
+        raise RuntimeError("Android fixture failed: "+method+"; failure_stage="+stage+
                            "; status_codes="+str(known)+" final_codes="+str(ended)+
                            " target_lifecycle="+str(expected==[1,0])+
                            " failure_marker="+str("FAILURES!!!" in output or "INSTRUMENTATION_FAILED" in output))

@@ -63,6 +63,29 @@ class PhoneProtocolTest {
         }.isFailure)
     }
 
+    @Test fun backgroundChatRequiresExactGrantAndSignedDigest() {
+        val sid="4".repeat(32)
+        val submit="chat.submit:"+sid
+        val read="session.read:"+sid
+        val progress="chat_progress.read:"+sid
+        val allowed=listOf(submit,read,progress).sorted()
+        assertTrue(PhoneProtocol.grantScopes(allowed))
+        assertFalse(PhoneProtocol.scope(submit))
+        assertFalse(PhoneProtocol.grantScopes(listOf(submit,read).sorted()))
+        assertFalse(PhoneProtocol.grantScopes(listOf(submit,read,"chat_progress.read:"+"5".repeat(32)).sorted()))
+        assertFalse(PhoneProtocol.chatGrant("chat.submit:*"))
+        val device="1".repeat(32)
+        val challenge="2".repeat(32)
+        val request="3".repeat(32)
+        val digest=PhoneProtocol.sha256("Prepare a brief note".toByteArray(Charsets.UTF_8))
+        val raw=PhoneProtocol.chatBytes(device,challenge,submit,request,digest,fixed,nonce,cert)
+        val exact="{\"certificate_sha256\":\"$cert\",\"challenge_id\":\"$challenge\",\"content_sha256\":\"$digest\",\"device_id\":\"$device\",\"expires\":$fixed,\"kind\":\"chat-submit\",\"nonce\":\"$nonce\",\"protocol\":\"personal-agent-phone/v1\",\"request_id\":\"$request\",\"scope\":\"$submit\"}"
+        assertEquals(exact,String(raw,Charsets.US_ASCII))
+        PhoneProtocol.verifyChat(raw,device,challenge,submit,request,digest,fixed,nonce,cert,fixed-30)
+        assertTrue(runCatching { PhoneProtocol.verifyChat(raw,device,challenge,submit,"9".repeat(32),digest,fixed,nonce,cert,fixed-30) }.isFailure)
+        assertTrue(runCatching { PhoneProtocol.verifyChat(raw,device,challenge,submit,request,"9".repeat(64),fixed,nonce,cert,fixed-30) }.isFailure)
+        assertTrue(runCatching { PhoneProtocol.verifyChat(raw,device,challenge,submit,request,digest,fixed,nonce,cert,fixed) }.isFailure)
+    }
     @Test fun localQrSyntheticRoundtripAndBounds() {
         val fixture="{\"protocol\":\"personal-agent-phone/v1\",\"fixture\":\"QR only\"}"
         val matrix=QRCodeWriter().encode(fixture,BarcodeFormat.QR_CODE,300,300)

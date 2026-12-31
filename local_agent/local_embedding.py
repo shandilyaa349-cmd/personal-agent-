@@ -6,6 +6,7 @@ import os
 import re
 import time
 import httpx
+from .model_budget import embedding_usage
 
 ROOT="http://127.0.0.1:11434"
 MAX_CHUNKS=64
@@ -16,6 +17,7 @@ MODEL=re.compile(r"(?:nomic-embed-text|mxbai-embed-large|all-minilm|bge-m3|embed
 def configured_model():
     name=os.getenv("PERSONAL_AGENT_EMBED_MODEL","").strip()
     if not name:return None
+    if os.getenv("PERSONAL_AGENT_NATIVE_EMBED_PROFILE","").strip():raise RuntimeError("Choose either one native embedding profile or an Ollama model")
     if not MODEL.fullmatch(name) or "cloud" in name.casefold():
         raise RuntimeError("Only explicitly installed approved local embedding model names")
     return name if ":" in name else name+":latest"
@@ -60,8 +62,8 @@ def similarity(query,texts,check,*,transport=None,minilm_root=None):
     model=configured_model()
     if model is None:
         if transport is not None or minilm_root is None:raise RuntimeError("Local embedding model not configured")
-        from .minilm_embedding import similarity as local_similarity
-        return local_similarity(minilm_root,query,texts,check)
+        from .minilm_embedding import similarity as local_similarity, configured_profile
+        return local_similarity(minilm_root,query,texts,check,profile=configured_profile())
     if not 1<=len(texts)<=MAX_CHUNKS:raise RuntimeError("Semantic retrieval requires one to 64 indexed chunks")
     deadline=time.monotonic()+30
     with httpx.Client(trust_env=False,follow_redirects=False,transport=transport) as client:
@@ -72,12 +74,13 @@ def similarity(query,texts,check,*,transport=None,minilm_root=None):
         if len(matches)!=1 or not re.fullmatch(r"[a-f0-9]{64}",str(matches[0].get("digest",""))):
             raise RuntimeError("Configured local embedding model is not installed")
         digest=matches[0]["digest"]
-        values=[query,*texts]; vectors=[]
+        values=[query,*texts]; vectors=[];usage_packets=[]
         for start in range(0,len(values),8):
             batch=values[start:start+8]
             obj=_json(client,"POST","/api/embed",deadline,check,
                       {"model":model,"input":batch,"truncate":False,"keep_alive":0})
             vectors.extend(_vectors(obj,len(batch),model))
+            usage_packets.append({key:obj[key] for key in ("prompt_eval_count","usage") if key in obj})
         # Local model must not change during query. No cross-model comparisons.
         listing=_json(client,"GET","/api/tags",deadline,check)
         models=listing.get("models")
@@ -87,4 +90,4 @@ def similarity(query,texts,check,*,transport=None,minilm_root=None):
     if len({len(v) for v in vectors})!=1:raise RuntimeError("Embedding dimension changed")
     check()
     needle=vectors[0]
-    return [sum(a*b for a,b in zip(needle,v)) for v in vectors[1:]],{"model":model,"digest":digest,"dimensions":len(needle)}
+    return [sum(a*b for a,b in zip(needle,v)) for v in vectors[1:]],{"model":model,"digest":digest,"dimensions":len(needle),"token_usage":embedding_usage("ollama",usage_packets)}

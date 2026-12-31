@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
+import {request} from "./api-boundary";
 
 const MAX_FILE=256*1024;
 type Imported={import_id:string;project_id:string;name:string;format:string;size:number;digest:string;created_at:string;untrusted_content:boolean};
@@ -9,11 +10,6 @@ type ImportPlan={body:{name:string;content_base64:string};review:Review};
 type IndexPlan={record:Imported;approval_id:string;digest:string};
 type Hit={text:string;score:number;citation:{document_id:string;path:string;digest:string;start_offset:number;end_offset:number;page:number|null;offset_basis:string}};
 
-async function request<T>(path:string,token:string,init:RequestInit={}):Promise<T>{
-  const response=await fetch(path,{...init,cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token}});
-  if(!response.ok){let detail:unknown;try{detail=(await response.json()).detail}catch{}throw new Error(typeof detail==="string"?detail:"Request failed ("+response.status+")")}
-  return response.json() as Promise<T>;
-}
 function encode(bytes:Uint8Array){
   let raw="";for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(raw);
 }

@@ -16,6 +16,7 @@ from .credential_vault import CredentialVault, VaultError
 from .github_readonly import GitHubRepositoryReader, GitHubReadError, repository_target
 from .google_metadata import GoogleMetadataReader, GoogleMetadataError, OPERATIONS, account_identifier
 from .google_resource import GoogleResourceReader, RESOURCE, resource_target
+from .rest_local import RestScope, RestApproved, LocalRestError, bound_scope, read as read_local_rest
 
 
 class RepoScope(BaseModel):
@@ -71,6 +72,8 @@ class ConnectorAccess:
         self.generation = 0
         self.router = APIRouter()
         self.router.add_api_route("/api/connectors/health", self.health, methods=["GET"])
+        self.router.add_api_route("/api/connectors/rest/preview", self.rest_preview, methods=["POST"])
+        self.router.add_api_route("/api/connectors/rest/read", self.rest_read, methods=["POST"])
         self.router.add_api_route("/api/connectors/vault", self.metadata, methods=["GET"])
         self.router.add_api_route("/api/connectors/google/capabilities", self.google_capabilities, methods=["GET"])
         self.router.add_api_route("/api/connectors/google/preview", self.google_preview, methods=["POST"])
@@ -117,6 +120,7 @@ class ConnectorAccess:
                 "operations": ["authorized_account_metadata", "authorized_exact_resource_metadata"]})
         providers.append({"id": "mastodon", "adapter": "fixed_public_profile", "local_grants": 0,
                           "operations": ["public_account_metadata"]})
+        providers.append({"id":"rest","adapter":"pinned_loopback_tls_schema","local_grants":sum(g["connector"]=="rest" and g["scopes"]==["rest.read"] for g in grants),"operations":["authorized_exact_json_read"]})
         for provider in providers:
             provider["remote_health"] = "not_checked"
             provider["account_verified"] = False
@@ -124,6 +128,38 @@ class ConnectorAccess:
             provider["approval"] = "exact_single_use"
         return {"vault_status": vault_status, "providers": providers, "network_used": False,
                 "credentials_exposed": False, "emergency_stop": self.engine.stopped()}
+
+    def rest_preview(self, req: RestScope):
+        try:scope=bound_scope(req)
+        except LocalRestError:raise HTTPException(400,"Invalid exact local REST scope") from None
+        with self.lock:
+            self._running()
+            grants=self.metadata()["grants"]
+            if not any(g["grant_id"]==scope[0] and g["connector"]=="rest" and "rest.read" in g["scopes"] for g in grants):
+                raise HTTPException(403,"Exact local REST grant required")
+            # Scope verification at preview never decrypts or sends a credential.
+            now=self.clock();self.pending={k:v for k,v in self.pending.items() if v[1]>now}
+            if len(self.pending)>=32:raise HTTPException(429,"Too many pending approvals")
+            token=secrets.token_urlsafe(32);self.pending[token]=(("rest_local",scope),now+90,self.generation)
+        return {"grant_id":scope[0],"destination":f"https://127.0.0.1:{scope[1]}{scope[2]}","certificate_sha256":scope[3],"auth_header":scope[4],"fields":dict(scope[5]),"operation":"GET exact structured JSON","approval_token":token,"expires_seconds":90,"network_used":False,"authorization_note":"DPAPI grant must bind the exact URL, TLS certificate SHA-256 and header style. No credentials or action during review."}
+
+    def rest_read(self, req: RestApproved):
+        try:scope=bound_scope(req)
+        except LocalRestError:raise HTTPException(400,"Invalid exact local REST scope") from None
+        with self.lock:
+            self._running();value=self.pending.pop(req.approval_token,None)
+            if value is None or value[0]!=("rest_local",scope) or value[1]<=self.clock() or value[2]!=self.generation:
+                raise HTTPException(403,"Missing, expired or mismatched approval")
+            generation=self.generation
+        def aborted():
+            with self.lock:return self.generation!=generation or self.engine.stopped()
+        try:result=read_local_rest(self.vault,scope,aborted)
+        except VaultError:raise HTTPException(403,"Exact local REST grant unavailable") from None
+        except LocalRestError:
+            if aborted():raise HTTPException(409,"STOP or revocation observed; response discarded") from None
+            raise HTTPException(502,"Pinned local REST response unavailable or invalid") from None
+        if aborted():raise HTTPException(409,"STOP or revocation observed; response discarded")
+        return result
 
     @staticmethod
     def _scope(req):

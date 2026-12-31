@@ -1,0 +1,8 @@
+<isolated-test-dependencies>/fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+test_exact_launch_rejects_unreviewed_expired_stopped_or_foreign_request (local_agent.tests.test_native_notepad.NotepadPolicy.test_exact_launch_rejects_unreviewed_expired_stopped_or_foreign_request) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.002s
+
+OK

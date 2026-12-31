@@ -166,6 +166,17 @@ internal class PhonePairingClient(
                 require(data.getString("status")=="registered" && data.getLong("size")>=0)
                 require(data.getString("mime_type").length in 1..200 && data.getString("created_at").length in 1..100)
             }
+            if (operation.startsWith("chat_progress.read:") && !unavailable) {
+                require(data.keys().asSequence().toSet()==setOf("id","jobs","job_limit")&&data.getInt("job_limit")==20)
+                val jobs=data.getJSONArray("jobs");require(jobs.length()<=20)
+                for(i in 0 until jobs.length()) {
+                    val job=jobs.getJSONObject(i)
+                    require(job.keys().asSequence().toSet()==setOf("request_id","session_id","message_id","state","created_at","updated_at"))
+                    require(job.getString("session_id")==resourceId&&PhoneProtocol.id(job.getString("request_id"))&&PhoneProtocol.id(job.getString("message_id")))
+                    require(job.getString("state") in setOf("queued","running","completed","model_unavailable","resource_deferred","cancelled","interrupted","invalid_response","resource_unavailable"))
+                    require(job.getDouble("created_at").isFinite()&&job.getDouble("updated_at").isFinite())
+                }
+            }
             if (operation.startsWith("session.read:") && !unavailable) {
                 require(data.keys().asSequence().toSet() == setOf("id","title","archived","created_at","updated_at","messages","message_limit"))
                 val messages=data.getJSONArray("messages")
@@ -173,6 +184,30 @@ internal class PhonePairingClient(
                 for (i in 0 until messages.length()) require(messages.getJSONObject(i).keys().asSequence().toSet() == setOf("id","role","text","created_at","status"))
             }
         }
+    }
+
+    fun submitChat(grant:PhoneGrant,operation:String,text:String,requestId:String):String {
+        val ticket=start()
+        require(grant==this.grant()&&PhoneProtocol.chatGrant(operation)&&operation in grant.scopes&&PhoneProtocol.id(requestId))
+        require(text.length in 1..500&&text==text.trim()&&text.none { it.isISOControl() }&&!com.aman.personalagent.ai.DraftAssistant.isSensitive(text))
+        val sid=operation.substringAfter(':')
+        require("session.read:"+sid in grant.scopes&&"chat_progress.read:"+sid in grant.scopes)
+        val digest=PhoneProtocol.sha256(text.toByteArray(Charsets.UTF_8))
+        val challenge=post(PinnedLoopback.Route.CHAT_CHALLENGE,grant.certificate,JSONObject().put("device_id",grant.deviceId).put("scope",operation).put("request_id",requestId).put("text",text),ticket)
+        require(challenge.keys().asSequence().toSet()==setOf("challenge_id","scope","request_id","content_sha256","message","expires_at"))
+        require(challenge.getString("scope")==operation&&challenge.getString("request_id")==requestId&&challenge.getString("content_sha256")==digest)
+        val cid=challenge.getString("challenge_id")
+        val raw=PhoneProtocol.decode(challenge.getString("message"),4096)
+        val claims=JSONObject(String(raw,Charsets.US_ASCII))
+        PhoneProtocol.verifyChat(raw,grant.deviceId,cid,operation,requestId,digest,challenge.getLong("expires_at"),claims.getString("nonce"),grant.certificate,now())
+        checkpoint(ticket)
+        val signature=identity.sign(raw,grant.fingerprint)
+        val result=post(PinnedLoopback.Route.CHAT_EXECUTE,grant.certificate,JSONObject().put("device_id",grant.deviceId).put("challenge_id",cid).put("signature",signature).put("text",text),ticket)
+        require(result.keys().asSequence().toSet()==setOf("request_id","session_id","message_id","state","created_at","updated_at"))
+        require(result.getString("session_id")==sid&&result.getString("request_id")==requestId&&PhoneProtocol.id(result.getString("message_id")))
+        require(result.getString("state") in setOf("queued","running","completed","model_unavailable","resource_deferred","cancelled","interrupted","invalid_response","resource_unavailable"))
+        checkpoint(ticket)
+        return result.getString("state")
     }
 
     private fun encodeReads(reads: List<PhoneRead>): JSONArray = JSONArray().apply {

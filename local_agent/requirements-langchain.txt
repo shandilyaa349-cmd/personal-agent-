@@ -1,0 +1,4 @@
+# Optional local-only reviewed StructuredTool adapter. Not part of default install.
+langchain-core==1.9.8
+# Direct use of the tracing-context API is also version-pinned.
+langsmith==0.18.4

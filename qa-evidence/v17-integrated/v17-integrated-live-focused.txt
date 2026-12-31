@@ -1,0 +1,33 @@
+<local-runtime>/site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+test_actual_http_to_configured_stdio_read_only_connector (test_mcp_manifest.LiveManifestTests.test_actual_http_to_configured_stdio_read_only_connector) ... ok
+test_disabled_profile_schema_and_replay (test_mcp_manifest.ManifestBoundaryTests.test_disabled_profile_schema_and_replay) ... ok
+test_restore_disables_manifest_and_requires_retest (test_mcp_manifest.ManifestBoundaryTests.test_restore_disables_manifest_and_requires_retest) ... ok
+test_tool_allowlist_child_stop_and_source_pin (test_mcp_manifest.ManifestBoundaryTests.test_tool_allowlist_child_stop_and_source_pin) ... ok
+test_wrong_child_output_rejected (test_mcp_manifest.ManifestBoundaryTests.test_wrong_child_output_rejected) ... ok
+test_independent_routes_persist_and_no_remote_or_implicit_fallback (test_role_budget.RoleBudgetTests.test_independent_routes_persist_and_no_remote_or_implicit_fallback) ... ok
+test_late_output_and_late_artifact_are_withheld (test_role_budget.RoleBudgetTests.test_late_output_and_late_artifact_are_withheld) ... ok
+test_nested_budget_never_raises_owner_limit_and_usage_report (test_role_budget.RoleBudgetTests.test_nested_budget_never_raises_owner_limit_and_usage_report) ... ok
+test_storage_cap_zero_paid_budget_and_actual_document_bytes (test_role_budget.RoleBudgetTests.test_storage_cap_zero_paid_budget_and_actual_document_bytes) ... ok
+test_stream_requests_usage_and_records_count_not_estimate (test_role_budget.RoleBudgetTests.test_stream_requests_usage_and_records_count_not_estimate) ... ok
+test_manual_synthetic_login_profile_restart_scope_and_stop (test_browser_authenticated.AuthBrowserAcceptance.test_manual_synthetic_login_profile_restart_scope_and_stop) ... ok
+test_lab_challenge_expiry_attempt_cap_and_replay (test_browser_authenticated.AuthBrowserPolicyTests.test_lab_challenge_expiry_attempt_cap_and_replay) ... ok
+test_proxy_rejects_other_destinations_and_methods (test_browser_authenticated.AuthBrowserPolicyTests.test_proxy_rejects_other_destinations_and_methods) ... ok
+test_live_new_notepad_pointer_unicode_scroll_lease_stop (test_native_notepad.ActualNotepad.test_live_new_notepad_pointer_unicode_scroll_lease_stop) ... ok
+test_exact_launch_rejects_unreviewed_expired_stopped_or_foreign_request (test_native_notepad.NotepadPolicy.test_exact_launch_rejects_unreviewed_expired_stopped_or_foreign_request) ... ok
+Exact mock transaction receipt: {'id': '04b63c1b91db3a55d189e18bf0b40876', 'digest': '1f2e757dc83baf13953001e2ac1868644a9664447196c4a28a2335f53bbafe3a'} {'successful_logins': 1, 'failed_logins': 1, 'authenticated_reads': 2, 'blocked_network': 47, 'mock_reservations': 1, 'mock_receipt_reads': 1, 'primary_logins': 1, 'failed_mfa': 1, 'successful_mfa': 1}
+Native local authenticated browser evidence: {'scope_id': 'ae7546f7d43901ab805dc4570e14e265', 'state': 'authenticated', 'scope': 'http://127.0.0.1:55055', 'closed': False, 'profile_retained': True, 'browser_restart_verified': True, 'receipts': {'successful_logins': 1, 'failed_logins': 1, 'authenticated_reads': 2, 'blocked_network': 43, 'mock_reservations': 0, 'mock_receipt_reads': 0, 'primary_logins': 1, 'failed_mfa': 1, 'successful_mfa': 1}, 'real_account': False, 'expires_seconds': 294}
+test_actual_http_skill_scope_descriptor_disable_and_replay (test_permission_review.PermissionReviewTests.test_actual_http_skill_scope_descriptor_disable_and_replay) ... ok
+test_descriptor_cannot_extend_monotonic_expiry (test_permission_review.PermissionReviewTests.test_descriptor_cannot_extend_monotonic_expiry) ... ok
+test_actual_auth_tls_schema_pin_replay_redaction_and_revocation (test_rest_local.ActualLocalRest.test_actual_auth_tls_schema_pin_replay_redaction_and_revocation) ... ok
+test_scope_rejects_reserved_port_and_secret_or_traversal (test_rest_local.ActualLocalRest.test_scope_rejects_reserved_port_and_secret_or_traversal) ... ok
+test_expired_review (test_reviewed_codegen.ActualReviewedCodegen.test_expired_review) ... ok
+test_review_fail_fix_register_and_execute (test_reviewed_codegen.ActualReviewedCodegen.test_review_fail_fix_register_and_execute) ... ok
+test_wrong_replay_schema_and_out_of_bounds (test_reviewed_codegen.ActualReviewedCodegen.test_wrong_replay_schema_and_out_of_bounds) ... ok
+test_real_cli_process_approval (test_reviewed_codegen.ActualTerminalCodegen.test_real_cli_process_approval) ... ok
+
+----------------------------------------------------------------------
+Ran 23 tests in 34.409s
+
+OK
+ACTUAL pinned TLS API-key + bearer GET, strict schema, wrong pin no HTTP dispatch, no redirect/echo, DPAPI/replay/revoke/STOP passed

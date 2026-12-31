@@ -31,3 +31,15 @@ Actual visible premium three-panel workspace now adjustable Orbit, Leaf, Ember o
 | Authorized services and voice | Actual local MCP checksum and voice WAV excerpt; prior emulator TLS | Six account integration blockers; real physical Android/continuous voice, external account auth and broad calling remain unverified |
 
 The original visual design remains distinct. We do not claim identical proprietary features or internal system architecture. Final package is portable Python/browser UI, not a signed MSI or native Tauri installation.
+
+## Additional actual gap closure round (56/88 supported scopes)
+
+Prior exact source d2cf18f437cf794c7f829571f2336622fdf2074c hosted run 52905054532 verified 6/6 green. Independently retrieved Android debug APK exact SHA 81a42ea8deb14c60ef19b9b0f0835f523f760faf84c7168d04293964423e3efd and CI signature v2; hosted emulator 13 tests, 11 pass, 2 skipped, zero failures. No physical ADB device.
+
+New round: six additional supported capability scopes C03, C05, F01, F02, F03, I08 verified; total 56 verified/26 partial/6 blocked. Actual new classic Windows Notepad native control, MSAA, pointer caret, Unicode, scrolling, manual lease and STOP/owned close; old processes untouched. Actual reviewed configurable stdio MCP source-pinned tool server, separate disabled install/live discovery+test/enable/exact calls/revoke. Actual pinned localhost TLS API-key/bearer via Windows DPAPI and exact schema; headed Chrome review and real credential-authenticated result, no key in UI. Actual Qwen provider-reported counts, actual MiniLM retrieval, bounded draft artifact/time/tokens/zero paid cap. Actual real loopback authenticated Chromium isolated session with separately entered synthetic challenge, expired/attempt/replay policy, browser relaunch and authenticated cookie, one exact local mock transaction and verified independent receipt, no real orders/payment/authenticated external account. Actual permission inventory and browser exact device/skill review/cancel/revoke and valid audit. Actual reviewed fixed DSL codegen child failure/fix/approval and exact source CLI; actual private HMAC loopback terminal client worker restart and replay/STOP. General external applications/accounts, arbitrary execution or third-party servers, physical Android and real remote Linux host/SSH remain partial/blocked.
+
+Integrated acceptance: 23/23 focused actual and policy tests passed, separate private worker 2/2, actual two Chrome UI flows, production web build/typecheck passed. Earlier CLI test failed under portable embedded Python because it imported the previous package; corrected exact source path and all 4/4 CLI tests passed. Full new backend regression and hosted run separate, no green claim until confirmed. Both live prior Windows previews and local Qwen preserved.
+
+## 31 December mobile background integration
+
+See qa-evidence/v18-live-mobile-acceptance.md user-visible comparison. Responsive chat receipts and actual signed TLS background on laptop; hosted Android UI and mobile browser pending, no proprietary parity claim.

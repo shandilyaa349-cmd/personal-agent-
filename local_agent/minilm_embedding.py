@@ -1,10 +1,12 @@
-"""Optional pinned 25 MB MiniLM local semantic worker, no remote inference."""
+"""Optional pinned native local semantic workers; no remote inference."""
 from __future__ import annotations
 
 import hashlib,json,math,os,re,secrets,socket,stat,subprocess,tempfile,threading,time
 from pathlib import Path
+from dataclasses import dataclass
 from zipfile import ZipFile
 import httpx
+from .model_budget import embedding_usage
 
 MODEL_NAME="all-MiniLM-L6-v2-Q8_0.gguf"
 MODEL_BYTES=25282528
@@ -15,7 +17,50 @@ RUNTIME_BYTES=27823951
 RUNTIME_SHA="2c92dcb51639d40a952dacadcb2b14f92a65e2521663626fe9dc83024a391f71"
 ALIAS="paos-minilm"
 MIN_RAM=1024*1024*1024
+
+@dataclass(frozen=True)
+class NativeProfile:
+    name: str
+    filename: str
+    size: int
+    digest: str
+    url: str
+    alias: str
+    receipt_model: str
+    provider: str
+    dimensions: int
+    pooling: str
+    min_ram: int
+    memory_cap: int
+    context: int
+    batch: int
+    deadline: int
+    query_instruction: str = ""
+
+MINILM=NativeProfile("minilm",MODEL_NAME,MODEL_BYTES,MODEL_SHA,MODEL_URL,ALIAS,
+    "Mozilla/all-MiniLM-L6-v2-GGUF:Q8_0","local_minilm",384,"mean",MIN_RAM,
+    256*1024**2,512,4,40)
+QWEN3=NativeProfile("qwen3-embedding-0.6b","Qwen3-Embedding-0.6B-Q8_0.gguf",
+    639150592,"06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+    "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/d20cf9c16f82914a21dbd9c645f56895fb1d7750/Qwen3-Embedding-0.6B-Q8_0.gguf",
+    "paos-qwen3-embedding","Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0","local_qwen3_embeddings",
+    1024,"last",2560*1024**2,1536*1024**2,1024,1,90,
+    "Instruct: Retrieve relevant project document excerpts that answer the query.\nQuery: ")
+PROFILES={profile.name:profile for profile in (MINILM,QWEN3)}
 _SLOT=threading.BoundedSemaphore(1)
+
+def configured_profile():
+    value=os.getenv("PERSONAL_AGENT_NATIVE_EMBED_PROFILE","").strip()
+    if value and value not in PROFILES:raise RuntimeError("Unknown fixed native embedding profile")
+    return PROFILES[value or MINILM.name]
+
+def _input_batches(profile,query,texts):
+    values=[profile.query_instruction+query,*texts]
+    # Conservative byte-fallback token bound for the bounded Qwen context.
+    # Never quietly truncate multilingual text to fit a smaller context.
+    if profile is QWEN3 and any(len(value.encode("utf-8"))>profile.context-64 for value in values):
+        raise ValueError("Qwen embedding text exceeds bounded context; use shorter indexed chunks")
+    return [values[start:start+profile.batch] for start in range(0,len(values),profile.batch)]
 
 def _regular(path):
     info=path.lstat()
@@ -106,8 +151,8 @@ def _cleanup(proc,close_job):
             proc.kill();proc.wait(timeout=3)
     if proc is not None and proc.poll() is None:raise RuntimeError("Owned MiniLM worker exit not confirmed")
 
-def _vectors(result,count):
-    if result.get("model")!=ALIAS:raise ValueError("MiniLM model identity mismatch")
+def _vectors(result,count,profile=MINILM):
+    if result.get("model")!=profile.alias:raise ValueError("Native embedding model identity mismatch")
     data=result.get("data")
     if not isinstance(data,list) or len(data)!=count:raise ValueError("Unexpected embedding count")
     vectors={}
@@ -115,20 +160,22 @@ def _vectors(result,count):
         if not isinstance(entry,dict) or type(entry.get("index")) is not int or not 0<=entry["index"]<count or entry["index"] in vectors:
             raise ValueError("Invalid embedding index")
         v=entry.get("embedding")
-        if not isinstance(v,list) or len(v)!=384 or any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>1e9 for x in v):
+        if not isinstance(v,list) or len(v)!=profile.dimensions or any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>1e9 for x in v):
             raise ValueError("Invalid MiniLM vector")
         norm=math.sqrt(sum(x*x for x in v))
         if norm<=0 or not math.isfinite(norm):raise ValueError("Invalid MiniLM norm")
         vectors[entry["index"]]=[x/norm for x in v]
     return [vectors[i] for i in range(count)]
 
-def similarity(root,query,texts,check):
-    if os.name!="nt":raise RuntimeError("Pinned portable MiniLM worker supports Windows x64 only")
+def similarity(root,query,texts,check,*,profile=MINILM):
+    if not isinstance(profile,NativeProfile) or profile is not PROFILES.get(profile.name):raise ValueError("Unknown fixed native embedding profile")
+    if os.name!="nt":raise RuntimeError("Pinned portable native embedding worker supports Windows x64 only")
     from .resource_report import system_memory
     available=system_memory().get("available_bytes")
-    if type(available) is not int or available<MIN_RAM:raise RuntimeError("Local MiniLM deferred by physical RAM guard")
+    if type(available) is not int or available<profile.min_ram:raise RuntimeError("Local native embedding deferred by physical RAM guard")
     if not 1<=len(texts)<=64 or not isinstance(query,str) or len(query)>200 or any(not isinstance(t,str) or not 1<=len(t)<=600 for t in texts):
-        raise ValueError("MiniLM query/chunk scope invalid")
+        raise ValueError("Native embedding query/chunk scope invalid")
+    batches=_input_batches(profile,query,texts)
     root=Path(root).absolute()
     if not root.is_dir() or root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&0x400:
         raise RuntimeError("Pinned MiniLM model not installed in local app scope")
@@ -137,28 +184,29 @@ def similarity(root,query,texts,check):
     try:
         with tempfile.TemporaryDirectory(prefix="minilm-worker-") as temp:
             folder=Path(temp)
-            model=folder/MODEL_NAME;archive=folder/RUNTIME_NAME
-            _copy_verified(root/MODEL_NAME,model,MODEL_BYTES,MODEL_SHA,check)
+            model=folder/profile.filename;archive=folder/RUNTIME_NAME
+            _copy_verified(root/profile.filename,model,profile.size,profile.digest,check)
             _copy_verified(root/RUNTIME_NAME,archive,RUNTIME_BYTES,RUNTIME_SHA,check)
             exe=_runtime(archive,folder/"bin",check)
             check()
             measured=system_memory().get("available_bytes")
-            if type(measured) is not int or measured<MIN_RAM:raise RuntimeError("Local MiniLM deferred by physical RAM guard")
+            if type(measured) is not int or measured<profile.min_ram:raise RuntimeError("Local native embedding deferred by physical RAM guard")
             port=_port();base=f"http://127.0.0.1:{port}"
             key=secrets.token_urlsafe(32);key_file=folder/"model.access"
             fd=os.open(key_file,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
             with os.fdopen(fd,"w",encoding="ascii") as f:f.write(key+"\n")
             env={k:v for k,v in os.environ.items() if k.upper() in {"SYSTEMROOT","WINDIR","TEMP","TMP","LANG","LC_ALL"}}
-            arguments=[str(exe),"--host","127.0.0.1","--port",str(port),"--model",str(model),"--alias",ALIAS,
-                       "--embedding","--pooling","mean","--ctx-size","512","--batch-size","512","--ubatch-size","512",
+            arguments=[str(exe),"--host","127.0.0.1","--port",str(port),"--model",str(model),"--alias",profile.alias,
+                       "--embedding","--pooling",profile.pooling,"--ctx-size",str(profile.context),
+                       "--batch-size",str(profile.context),"--ubatch-size",str(profile.context),
                        "--threads","1","--parallel","1","--n-gpu-layers","0","--api-key-file",str(key_file)]
             proc=None;close_job=None
             try:
                 proc=subprocess.Popen(arguments,cwd=exe.parent,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
                 from .windows_ocr import _limit_child
-                close_job=_limit_child(proc)
-                deadline=time.monotonic()+40
+                close_job=_limit_child(proc,memory_limit=profile.memory_cap)
+                deadline=time.monotonic()+profile.deadline
                 with httpx.Client(trust_env=False,follow_redirects=False,headers={"Authorization":"Bearer "+key,"Accept-Encoding":"identity"}) as client:
                     while True:
                         _owned(proc,check,deadline)
@@ -167,23 +215,23 @@ def similarity(root,query,texts,check):
                         except httpx.HTTPError:pass
                         time.sleep(.15)
                     catalog=_json(client,"GET",base+"/v1/models",proc,check,deadline)
-                    if not any(isinstance(m,dict) and m.get("id")==ALIAS for m in catalog.get("data",[])):
+                    if not any(isinstance(m,dict) and m.get("id")==profile.alias for m in catalog.get("data",[])):
                         raise ValueError("Owned MiniLM model alias unavailable")
                     # The per-query worker receives only the selected project's verified
                     # chunks, via private authenticated loopback. No document text is
                     # placed in command arguments, file logs, or persisted model state.
-                    values=[query,*texts];vectors=[]
-                    for start in range(0,len(values),4):
-                        batch=values[start:start+4]
-                        result=_json(client,"POST",base+"/v1/embeddings",proc,check,deadline,{"model":ALIAS,"input":batch,"encoding_format":"float"})
-                        vectors.extend(_vectors(result,len(batch)))
+                    vectors=[];usage_packets=[]
+                    for batch in batches:
+                        result=_json(client,"POST",base+"/v1/embeddings",proc,check,deadline,{"model":profile.alias,"input":batch,"encoding_format":"float"})
+                        vectors.extend(_vectors(result,len(batch),profile))
+                        usage_packets.append({"usage":result.get("usage")})
                     check()
                 with model.open("rb") as f:
-                    if hashlib.file_digest(f,"sha256").hexdigest()!=MODEL_SHA:raise ValueError("Local MiniLM asset changed")
+                    if hashlib.file_digest(f,"sha256").hexdigest()!=profile.digest:raise ValueError("Local native embedding asset changed")
                 needle=vectors[0];scores=[sum(a*b for a,b in zip(needle,v)) for v in vectors[1:]]
-                receipt={"model":"Mozilla/all-MiniLM-L6-v2-GGUF:Q8_0","digest":MODEL_SHA,"runtime_digest":RUNTIME_SHA,
-                         "dimensions":384,"provider":"local_minilm","source_chunks":len(texts),"worker_pid":proc.pid,
-                         "offline_inference":True}
+                receipt={"model":profile.receipt_model,"profile":profile.name,"digest":profile.digest,"runtime_digest":RUNTIME_SHA,
+                         "dimensions":profile.dimensions,"provider":profile.provider,"source_chunks":len(texts),"worker_pid":proc.pid,
+                         "offline_inference":True,"token_usage":embedding_usage("llama.cpp",usage_packets)}
             finally:
                 try:_cleanup(proc,close_job)
                 except Exception:

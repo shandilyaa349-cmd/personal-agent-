@@ -19,3 +19,7 @@ Actual same-provider analyst and critic work sequentially (single shared model s
 ## Completed twenty-minute live diagnostic and native package
 
 Actual previously installed 3ec83f7 preview: 1200.03 seconds, 21/21 actual HTTP health and resource samples (4–26ms health), Qwen llama.cpp 5/5 exact synthetic 42 answers, none dispatched, observed latency 0.152–0.944 seconds; available RAM 1,245,966,336–2,231,549,952 bytes. Existing model and server were not restarted. Separately the exact new Windows portable source 5ed59921324d50f9b97bb289d6eb3f640260a609 ZIP SHA256 266d9557e52ff346a4d54ac7c5b67b4a54ba8b3a843e7000db890dc3d2e45709 (21,539,573 bytes), 988 archive entries verified, native disposable launcher/auth/approved task/DOCX/emergency stop/resume/dependency workflow PASS; startup 6.398s, autonomous completion 0.797s. This is portable native Windows Python runtime, not Tauri/MSI and not full vendor parity. See qa-evidence/v15-live/summary.json.
+
+## Further scoped live gap closure
+
+Actual local Qwen provider-reported token accounting 104+10=114, 1033-byte stored DOCX under 8192 limit, 7.0s, paid ceiling zero. Actual role-select stream/planning and MiniLM input counts. Bounded task only; no global OS quotas or externally billed usage.

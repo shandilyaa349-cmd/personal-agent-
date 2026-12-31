@@ -224,7 +224,7 @@ def install_autonomous(app,store,auth,call,choose_model):
         except ValueError:
             if text.lower().startswith(('workflow:','note:','checklist:')):raise HTTPException(400,'Invalid explicit plan')
             try:
-                choice=choose_model()
+                choice=choose_model("planning")
                 if not choice:raise HTTPException(503,'Use explicit local commands or configure a local model')
                 provider,model,draft=choice
                 answer=draft('Return a JSON array of local commands. Allowed: note: TEXT; checklist: ITEM|ITEM. Example: ["note: Prepare report","checklist: Read|Review"]. No external action. Request: '+text,model,planning=True)

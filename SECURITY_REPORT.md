@@ -23,3 +23,16 @@ No credentials, raw user tokens, private files or real outreach shared. Exact SH
 ## Next live closure
 
 Authenticated API/event journal HMAC, detached checkpoint detects rollback, tamper, backup verification, metadata-only request logging; STOP available during fault. Model system boundary rejects structured tool outputs and split credential echo protocol fixtures; actual local Qwen hostile synthetic instruction could not create task/file (draft is explicitly untrusted). Actual Defender scanned exact bytes of approved file and owned scoped transfer, no malware-free guarantee. Portable reviewed encrypted export/import and disposable-only retention; no live user data erased. Native MiniLM readiness HTTP body caps and fail-closed cleanup, one-use exact gates, no arbitrary execution/network/credential scope widened. Physical and external service blockers retained.
+
+## Further scoped live gap closure
+
+Exact per-action reviewed local TLS certificate pin before credential dispatch, schemas, no redirect, credential echo denial; actual owner permissions UI revocation; native scoped app lease; synthetic challenge expiry/replay/attempt cap. No unrestricted execution, no real external account credential access.
+
+## 31 December mobile background integration
+
+Model key hardlink/encoded/split echo tests and secondary-choice denial passed in scoped native/HTTP tests; actual local Qwen retest after security passed. Ordinary offline retention exact encrypted backup and atomic receipt on synthetic roots; no owner data erased.
+
+
+## 31 December objective project isolation regression
+
+Before the fix, an actual approved unassigned objective completed verification of a private-project artifact and included its identifier/digest in the receipt. Fix ddc0ba5 requires current artifact provenance before verifying actual bytes, denies unassigned/cross-project reads, retains legitimate same-project and registered unassigned reads, and rechecks provenance before deferred chat delivery. Direct owner-authorized downloads are unchanged. Exact integrated objective/delivery/parallel regression: 9/9 passed, no owner data accessed (disposable synthetic workspaces). This is narrower than an OS sandbox; I03 and I06 remain partial. Hosted CI pending.

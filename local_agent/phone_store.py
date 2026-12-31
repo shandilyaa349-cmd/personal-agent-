@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import HTTPException
 from .text_policy import safe_text
 from .engine import now
+from .mobile_chat import MobileChatJobs,SUBMIT,PROGRESS,text_digest
 
 PROTOCOL = "personal-agent-phone/v1"
 ENDPOINT = "https://127.0.0.1:18787"
@@ -26,10 +27,11 @@ MAX_SYNC_BYTES = 512 * 1024
 SYNC_OPERATION = "__sync_v1__"
 TASK_SUBMIT = "__memory_submit_v1__"
 TASK_STATUS = "__memory_status_v1__"
+CHAT_SUBMIT = "__chat_submit_v1__"
 MEMORY_SCOPE = re.compile(r"^memory\.submit:[0-9a-f]{64}$")
 MAX_PHONE_SUBMISSIONS = 500
 ID = re.compile(r"^[0-9a-f]{32}$")
-SCOPE = re.compile(r"^(?:session|job|notification|objective|artifact)\.read:[0-9a-f]{32}$")
+SCOPE = re.compile(r"^(?:session|job|notification|objective|artifact|chat_progress)\.read:[0-9a-f]{32}$")
 
 
 def encode(raw):
@@ -77,7 +79,7 @@ def valid_scope(value):
 
 
 def valid_grant(value):
-    return valid_scope(value) or isinstance(value,str) and bool(MEMORY_SCOPE.fullmatch(value))
+    return valid_scope(value) or isinstance(value,str) and bool(MEMORY_SCOPE.fullmatch(value) or SUBMIT.fullmatch(value))
 
 
 def memory_scope(text):
@@ -122,6 +124,7 @@ class PhoneStore:
             c.execute("DELETE FROM phone_challenges")
             # A new ephemeral TLS identity always requires fresh owner enrollment.
             c.execute("UPDATE phone_devices SET revoked=1 WHERE certificate_sha256!=?", (pin,))
+        self.chat=MobileChatJobs(self)
 
     def _check_stop(self, c):
         if self.engine._stopped(c):
@@ -149,16 +152,17 @@ class PhoneStore:
         if scope=="status.read" or MEMORY_SCOPE.fullmatch(scope):
             return True
         kind,identifier=scope.split(":",1)
-        table={"session.read":"chat_sessions","job.read":"tasks","notification.read":"events","objective.read":"objective_runs","artifact.read":"artifacts"}[kind]
+        table={"chat.submit":"chat_sessions","chat_progress.read":"chat_sessions","session.read":"chat_sessions","job.read":"tasks","notification.read":"events","objective.read":"objective_runs","artifact.read":"artifacts"}[kind]
         return c.execute(f"SELECT 1 FROM {table} WHERE id=?",(identifier,)).fetchone() is not None
 
     def _resource(self,c,scope):
         if scope == "status.read":
             return {"status":"ok","transport":"private-loopback-tls"}
         kind, identifier = scope.split(":",1)
+        if kind=="chat_progress.read":return self.chat.progress(c,identifier)
         if kind == "session.read":
             try:
-                session = self.sessions._session(c,identifier)
+                session = {k:v for k,v in self.sessions._session(c,identifier).items() if k in ("id","title","archived","created_at","updated_at")}
             except KeyError:
                 return None
             messages = c.execute("SELECT * FROM chat_messages WHERE session_id=? ORDER BY rowid DESC LIMIT 20",
@@ -206,10 +210,13 @@ class PhoneStore:
         if not label or len(label)>80 or any(ord(ch)<32 for ch in label):
             raise HTTPException(400,"Invalid phone label")
         if not 1<=len(scopes)<=5 or len(set(scopes))!=len(scopes) or not all(valid_grant(x) for x in scopes):
-            raise HTTPException(400,"Only explicit phone reads and one exact encrypted memory grant supported")
+            raise HTTPException(400,"Only exact phone reads, reviewed session chat and one exact memory grant supported")
         writes=[scope for scope in scopes if MEMORY_SCOPE.fullmatch(scope)]
         if len(writes)>1 or (writes and memory_scope(memory_text)!=writes[0]) or (not writes and memory_text is not None):
             raise HTTPException(400,"Owner must approve the exact memory text matching the one-use scope")
+        chats=[scope for scope in scopes if SUBMIT.fullmatch(scope)]
+        if len(chats)>1 or any(not all(prefix+scope.split(":",1)[1] in scopes for prefix in ("session.read:","chat_progress.read:")) for scope in chats):
+            raise HTTPException(400,"Phone chat requires one exact session submit/read/progress grant")
         scopes = sorted(scopes)
         with self.engine.tx() as c:
             self._check_stop(c)
@@ -270,6 +277,8 @@ class PhoneStore:
             if not result.rowcount:
                 raise HTTPException(404,"Phone unavailable")
             c.execute("DELETE FROM phone_challenges WHERE device_id=?",(did,))
+            for row in c.execute("SELECT * FROM phone_chat_jobs WHERE device_id=? AND state IN ('queued','running')",(did,)).fetchall():
+                self.chat._terminal(c,row,"interrupted")
         return {"revoked":True}
 
     def cancel_offer(self,offer_id):
@@ -408,6 +417,38 @@ class PhoneStore:
         if too_large:
             raise HTTPException(413,"Sync result too large; select fewer exact scopes")
         return response
+
+    def chat_challenge(self,did,scope,rid,text):
+        if not SUBMIT.fullmatch(scope) or not ID.fullmatch(rid):raise HTTPException(403,"Exact phone session chat grant required")
+        digest=text_digest(text)
+        with self.engine.tx() as c:
+            self._check_stop(c);self._prune(c)
+            device=self._active(c,did);sid=scope.split(":",1)[1];grants=json.loads(device["scopes"])
+            if not all(prefix+sid in grants for prefix in ("chat.submit:","session.read:","chat_progress.read:")):
+                raise HTTPException(403,"Phone chat scope not permitted")
+            if c.execute("SELECT COUNT(*) FROM phone_challenges WHERE device_id=?",(did,)).fetchone()[0]>=8:raise HTTPException(429,"Pending phone proof limit")
+            cid=secrets.token_hex(16);expires=int(self.clock())+REQUEST_TTL
+            msg=message("chat-submit",device_id=did,challenge_id=cid,scope=scope,request_id=rid,content_sha256=digest,
+                        expires=expires,nonce=encode(secrets.token_bytes(32)),certificate_sha256=self.pin)
+            c.execute("INSERT INTO phone_challenges VALUES(?,?,?,?,?,?)",(cid,did,CHAT_SUBMIT,self.engine.enc(msg.decode("ascii")),expires,self.monotonic()+REQUEST_TTL))
+            return {"challenge_id":cid,"scope":scope,"request_id":rid,"content_sha256":digest,"message":encode(msg),"expires_at":expires}
+
+    def chat_execute(self,did,cid,signature,text):
+        digest=text_digest(text)
+        with self.engine.tx() as c:
+            self._check_stop(c);self._prune(c);device=self._active(c,did)
+            row=c.execute("SELECT * FROM phone_challenges WHERE id=? AND device_id=? AND operation=?",(cid,did,CHAT_SUBMIT)).fetchone()
+            if row is None:raise HTTPException(401,"Phone chat challenge unavailable")
+            signed=self.engine.dec(row["message"]);verify(device["public_key"],signed.encode("ascii"),signature);claims=json.loads(signed)
+            scope=claims.get("scope","");rid=claims.get("request_id","")
+            if (claims.get("kind")!="chat-submit" or claims.get("protocol")!=PROTOCOL or claims.get("device_id")!=did
+                    or claims.get("challenge_id")!=cid or claims.get("certificate_sha256")!=self.pin or claims.get("expires")!=row["expires"]
+                    or not SUBMIT.fullmatch(scope) or not ID.fullmatch(rid) or not secrets.compare_digest(digest,claims.get("content_sha256",""))):
+                raise HTTPException(403,"Phone chat proof invalid")
+            sid=scope.split(":",1)[1];grants=json.loads(device["scopes"])
+            if not all(prefix+sid in grants for prefix in ("chat.submit:","session.read:","chat_progress.read:")):raise HTTPException(403,"Phone chat scope not permitted")
+            c.execute("DELETE FROM phone_challenges WHERE id=?",(cid,))
+            return self.chat.record(c,did,rid,sid,text,digest)
 
     def _submission(self,c,did,scope):
         return c.execute("SELECT * FROM phone_submissions WHERE device_id=? AND scope=?",(did,scope)).fetchone()
