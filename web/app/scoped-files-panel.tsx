@@ -1,0 +1,33 @@
+"use client";
+import {useEffect,useRef,useState} from "react";
+import type {RequestFn} from "./workbench";
+const rights=["read","write","search","organize"] as const;
+type Right=typeof rights[number];
+type Grant={root:string;rights:Right[];expires_seconds:number};
+type Review={operation:Right;path:string;destination?:string;query?:string;bytes?:number;sha256?:string;approval_token:string;expires_seconds:number;executed:false};
+type Receipt={operation:Right;path?:string;destination?:string;sha256?:string;bytes?:number;entries?:{name:string;directory:boolean}[];content_base64?:string};
+const post=(x:unknown):RequestInit=>({method:"POST",body:JSON.stringify(x)});
+const b64=(s:string)=>{const bytes=new TextEncoder().encode(s);let raw="";for(let i=0;i<bytes.length;i+=4096)raw+=String.fromCharCode(...bytes.subarray(i,i+4096));return btoa(raw)};
+export function ScopedFilesPanel({token,request,stopped}:{token:string;request:RequestFn;stopped:boolean}){
+ const [root,setRoot]=useState(""),[selected,setSelected]=useState<Right[]>(["read","search"]),[grant,setGrant]=useState<Grant|null>(null),[op,setOp]=useState<Right>("read"),[path,setPath]=useState(""),[destination,setDestination]=useState(""),[query,setQuery]=useState(""),[body,setBody]=useState(""),[review,setReview]=useState<Review|null>(null),[result,setResult]=useState<Receipt|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const epoch=useRef(0),alive=useRef(true);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;epoch.current++;void request("/api/scoped-files/revoke",token,post({})).catch(()=>{})}},[token,request]);
+ useEffect(()=>{if(stopped){epoch.current++;setGrant(null);setReview(null);setResult(null);setBody("");setPath("");setDestination("");setQuery("")}},[stopped]);
+ const run=async(fn:(n:number)=>Promise<void>)=>{if(busy||stopped)return;const n=++epoch.current;setBusy(true);setError("");try{await fn(n)}catch(e){if(n===epoch.current&&alive.current)setError(e instanceof Error?e.message:"Scoped file operation refused")}finally{if(alive.current)setBusy(false)}};
+ const edit=()=>{setReview(null);setResult(null)};
+ const preview=()=>void run(async n=>{const payload={operation:op,path,...(op==="write"?{content_base64:b64(body)}:op==="organize"?{destination}:op==="search"?{query}:{})};const r=await request<Review>("/api/scoped-files/preview",token,post(payload));if(n===epoch.current)setReview(r)});
+ const execute=()=>void run(async n=>{if(!review)return;const r=await request<Receipt>("/api/scoped-files/execute",token,post({token:review.approval_token,confirm:true}));if(n===epoch.current){setReview(null);setResult(r)}});
+ const revoke=()=>void run(async n=>{await request("/api/scoped-files/revoke",token,post({}));if(n===epoch.current){setGrant(null);setReview(null);setResult(null);setBody("")}});
+ const download=()=>{if(!result?.content_base64)return;const bytes=Uint8Array.from(atob(result.content_base64),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes]));const a=document.createElement("a");a.href=url;a.download=result.path?.split("/").pop()||"scoped-file";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+ return <section className="panel"><div className="panel-title"><h2>Owner-scoped local folder</h2><span className="tag">Windows only</span></div><p>Choose an exact local directory and rights for a 15-minute private session. Only non-sensitive UTF-8 TXT, MD, CSV and JSON files. No recursive search, external network, hidden access, overwrite, or model disclosure. Every file operation requires a separate review.</p>
+ {!grant?<><label>Exact absolute local directory<input value={root} onChange={e=>setRoot(e.target.value)} disabled={busy||stopped} placeholder="C:\Users\you\Documents\chosen-folder"/></label>{rights.map(r=><label className="check-row" key={r}><input type="checkbox" checked={selected.includes(r)} disabled={busy||stopped} onChange={e=>setSelected(e.target.checked?[...selected,r]:selected.filter(x=>x!==r))}/>{r}</label>)}<button className="btn primary" disabled={busy||stopped||!root||!selected.length} onClick={()=>void run(async n=>{const g=await request<Grant>("/api/scoped-files/grant",token,post({root,rights:selected,confirm:true}));if(n===epoch.current){setGrant(g);setOp(g.rights[0])}})}>Grant this folder and these rights</button></>:<><p className="fine">Exact grant: {grant.root} · {grant.rights.join(", ")} · expires after {grant.expires_seconds/60} minutes.</p><button className="btn danger small" disabled={busy||stopped} onClick={revoke}>Revoke folder access</button>
+ <label>Operation<select value={op} disabled={busy||stopped} onChange={e=>{setOp(e.target.value as Right);edit()}}>{grant.rights.map(r=><option key={r} value={r}>{r}</option>)}</select></label>
+ <label>Exact relative path (slash-separated; empty for root search)<input value={path} disabled={busy||stopped} onChange={e=>{setPath(e.target.value);edit()}}/></label>
+ {op==="write"&&<label>UTF-8 text to create (no overwrite)<textarea value={body} maxLength={20000} disabled={busy||stopped} onChange={e=>{setBody(e.target.value);edit()}}/></label>}
+ {op==="search"&&<label>Filename contains (one directory only)<input value={query} maxLength={80} disabled={busy||stopped} onChange={e=>{setQuery(e.target.value);edit()}}/></label>}
+ {op==="organize"&&<label>Exact new relative destination (must not exist)<input value={destination} disabled={busy||stopped} onChange={e=>{setDestination(e.target.value);edit()}}/></label>}
+ <button className="btn secondary" disabled={busy||stopped||(op!=="search"&&!path)||(op==="organize"&&!destination)} onClick={preview}>Review exact folder operation</button>
+ {review&&<article className="record"><h3>Separate approval required</h3><p>{review.operation} {review.path||"(root)"}{review.destination?" → "+review.destination:""}</p>{review.sha256&&<p className="fine">SHA-256 {review.sha256} · {review.bytes} bytes</p>}<p>Expires in {review.expires_seconds} seconds. No operation has executed.</p><button className="btn primary" disabled={busy||stopped} onClick={execute}>Approve exact operation</button><button className="btn secondary" onClick={edit}>Discard review</button></article>}
+ {result&&<article className="record"><h3>Actual operation receipt</h3><p>{result.operation} {result.path}{result.destination?" → "+result.destination:""}</p>{result.sha256&&<p className="fine">SHA-256 {result.sha256} · {result.bytes} bytes</p>}{result.entries?.map(e=><p key={e.name}>{e.directory?"Folder: ":"File: "}{e.name}</p>)}{result.content_base64!==undefined&&<button className="btn secondary" onClick={download}>Download exact read bytes</button>}</article>}</>}
+ {error&&<p role="alert" className="notice error">{error}</p>}</section>
+}
