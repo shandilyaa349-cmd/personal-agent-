@@ -115,7 +115,7 @@ def _assert_exact(path: Path, expected: bytes, linked: Path | None = None) -> No
             raise ValueError('artifact exists with different content')
 
 
-def create_artifact(root: Path, artifact_id: str, kind: str, title: str, body: str) -> dict:
+def create_artifact(root: Path, artifact_id: str, kind: str, title: str, body: str, *, max_bytes: int | None = None) -> dict:
     """Return a verified, local-only artifact; identical retries never overwrite.
 
     The caller owns and restricts access to root. Names derive only from IDs,
@@ -142,6 +142,8 @@ def create_artifact(root: Path, artifact_id: str, kind: str, title: str, body: s
     else:
         from .office_formats import create
         payload = create(kind, title, body)
+    if max_bytes is not None and (type(max_bytes) is not int or max_bytes<0 or len(payload)>max_bytes):
+        raise ValueError("Generated artifact exceeds explicit storage budget")
     if target.is_symlink():
         raise ValueError('artifact symlink rejected')
     if target.exists():

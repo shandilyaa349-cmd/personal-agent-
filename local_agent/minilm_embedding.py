@@ -5,6 +5,7 @@ import hashlib,json,math,os,re,secrets,socket,stat,subprocess,tempfile,threading
 from pathlib import Path
 from zipfile import ZipFile
 import httpx
+from .model_budget import embedding_usage
 
 MODEL_NAME="all-MiniLM-L6-v2-Q8_0.gguf"
 MODEL_BYTES=25282528
@@ -172,18 +173,19 @@ def similarity(root,query,texts,check):
                     # The per-query worker receives only the selected project's verified
                     # chunks, via private authenticated loopback. No document text is
                     # placed in command arguments, file logs, or persisted model state.
-                    values=[query,*texts];vectors=[]
+                    values=[query,*texts];vectors=[];usage_packets=[]
                     for start in range(0,len(values),4):
                         batch=values[start:start+4]
                         result=_json(client,"POST",base+"/v1/embeddings",proc,check,deadline,{"model":ALIAS,"input":batch,"encoding_format":"float"})
                         vectors.extend(_vectors(result,len(batch)))
+                        usage_packets.append({"usage":result.get("usage")})
                     check()
                 with model.open("rb") as f:
                     if hashlib.file_digest(f,"sha256").hexdigest()!=MODEL_SHA:raise ValueError("Local MiniLM asset changed")
                 needle=vectors[0];scores=[sum(a*b for a,b in zip(needle,v)) for v in vectors[1:]]
                 receipt={"model":"Mozilla/all-MiniLM-L6-v2-GGUF:Q8_0","digest":MODEL_SHA,"runtime_digest":RUNTIME_SHA,
                          "dimensions":384,"provider":"local_minilm","source_chunks":len(texts),"worker_pid":proc.pid,
-                         "offline_inference":True}
+                         "offline_inference":True,"token_usage":embedding_usage("llama.cpp",usage_packets)}
             finally:
                 try:_cleanup(proc,close_job)
                 except Exception:

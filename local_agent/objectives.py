@@ -178,7 +178,7 @@ def parse_commands(commands,project_id=None,*,allow_public=False):
 
 class ObjectiveStore:
     def __init__(self,engine,app,policy=None):
-        self.engine=engine;self.app=app;self.policy=policy;self.tick_lock=threading.Lock();self.model_choice=None
+        self.engine=engine;self.app=app;self.policy=policy;self.tick_lock=threading.Lock();self.model_choice=None;self.role_model_choice=None;self.model_receipt=None
         from .goal_insights import GoalInsights
         self.insights=GoalInsights(engine)
         from .isolated_worker import ObjectiveIsolatedWorker
@@ -442,7 +442,7 @@ class ObjectiveStore:
         if not active():return
         model_token=None
         try:
-            choice=self.model_choice() if self.model_choice is not None else None
+            choice=self.role_model_choice(role) if self.role_model_choice is not None else self.model_choice() if self.model_choice is not None else None
             if not choice or self.policy is None:
                 result={"status":"model_unavailable","error":"Configure one supported local model before executing this reviewed stage"}
                 state="failed"
@@ -450,9 +450,11 @@ class ObjectiveStore:
                 provider,model,_=choice
                 model_token=self.policy.try_model()
                 if not active():return
-                from .model_budget import budget_scope
-                with budget_scope(self.policy.model_limits(),cancelled=lambda:not active()):
+                from .model_budget import budget_scope,usage_scope
+                with budget_scope(self.policy.model_limits(),cancelled=lambda:not active()),usage_scope() as usage:
                     result=draft(role,args["question"],provider,model,active,self.policy.context_budget())
+                    result["usage"]=dict(usage)
+                if self.model_receipt is not None:self.model_receipt(role,provider,model,result["usage"])
                 state="completed"
         except ResourceDeferred:
             # Admission pressure is not a failed inference and does not consume attempts.
@@ -568,7 +570,7 @@ class ObjectiveApproval(BaseModel):
     plan_hash:str=Field(pattern='^[a-f0-9]{64}$')
 
 def install_objectives(app,store,auth,call,choose_model):
-    store.model_choice=choose_model
+    store.model_choice=choose_model;store.role_model_choice=choose_model
     guard=[Depends(auth)]
     @app.get('/api/objectives/roles',dependencies=guard)
     def roles():return {'roles':[{'id':k,'status':v[0],'description':v[1]} for k,v in ROLES.items()]}
@@ -587,7 +589,7 @@ def install_objectives(app,store,auth,call,choose_model):
         except ValueError:
             if explicit or translated is not None or len(commands)>1:raise HTTPException(400,'Unsupported explicit objective commands')
         try:
-            choice=choose_model()
+            choice=choose_model("planning")
             if not choice:raise HTTPException(503,'Use explicit local commands or configure local model')
             provider,model,draft=choice
             answer=draft('Return JSON array of safe local commands: note: TEXT; checklist: ITEM|ITEM; research: QUERY; memory: QUERY; report: TITLE. No external actions. Example ["note: Draft","checklist: Review|Finish"]. Request: '+prompt,model,planning=True)

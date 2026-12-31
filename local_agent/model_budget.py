@@ -9,6 +9,7 @@ import httpx
 DEFAULTS = {"max_output_tokens": 256, "max_seconds": 45, "max_context_chars": 2000}
 MINIMUMS = {"max_output_tokens": 16, "max_seconds": 1, "max_context_chars": 256}
 _current = ContextVar("model_budget", default=None)
+_usage = ContextVar("model_usage", default=None)
 
 def validate_limits(values):
     if set(values) != set(DEFAULTS):
@@ -53,6 +54,12 @@ class Budget:
 @contextmanager
 def budget_scope(values, cancelled=None):
     values = validate_limits(values)
+    previous = _current.get()
+    if previous is not None:
+        parent, prior_cancelled = previous
+        values = {key:min(value,parent[key]) for key,value in values.items()}
+        current_cancelled = cancelled
+        cancelled = lambda: bool((prior_cancelled and prior_cancelled()) or (current_cancelled and current_cancelled()))
     mark = _current.set((values, cancelled))
     try:
         yield
@@ -119,9 +126,43 @@ def read_response(url, payload, headers, budget, transport=None):
             budget.check(deadline)
             return bytes(data)
 
+@contextmanager
+def usage_scope():
+    existing = _usage.get()
+    if existing is not None:
+        yield existing
+        return
+    receipt={"source":"not_reported","prompt_tokens":None,"output_tokens":None,"total_tokens":None}
+    mark=_usage.set(receipt)
+    try:yield receipt
+    finally:_usage.reset(mark)
+
 def reject_excess_tokens(packet, provider, budget):
     """Reject an explicitly over-budget response, independently of request options."""
     usage = packet.get("usage")
     count = packet.get("eval_count") if provider == "ollama" else usage.get("completion_tokens") if isinstance(usage, dict) else None
     if count is not None and (type(count) is not int or not 0 <= count <= budget.tokens):
         raise RuntimeError("Local model reported an invalid or excessive output token count")
+    prompt_count=packet.get("prompt_eval_count") if provider=="ollama" else usage.get("prompt_tokens") if isinstance(usage,dict) else None
+    total=usage.get("total_tokens") if provider=="llama.cpp" and isinstance(usage,dict) else None
+    for value in (prompt_count,total):
+        if value is not None and (type(value) is not int or not 0<=value<=1000000):
+            raise RuntimeError("Invalid provider token accounting")
+    if total is not None and prompt_count is not None and count is not None and total!=prompt_count+count:
+        raise RuntimeError("Inconsistent provider token accounting")
+    receipt=_usage.get()
+    if receipt is not None and count is not None:
+        receipt.update(source="provider_reported",prompt_tokens=prompt_count,output_tokens=count,total_tokens=total if total is not None else prompt_count+count if prompt_count is not None else None)
+
+def embedding_usage(provider, packets):
+    """Only sum counts when every embedding batch supplies a valid count."""
+    counts=[]
+    for packet in packets:
+        usage=packet.get("usage")
+        count=packet.get("prompt_eval_count") if provider=="ollama" else usage.get("prompt_tokens") if isinstance(usage,dict) else None
+        total=usage.get("total_tokens") if isinstance(usage,dict) else None
+        if count is not None and (type(count) is not int or not 0<=count<=1000000):raise RuntimeError("Invalid embedding token count")
+        if provider!="ollama" and total is not None and (type(total) is not int or not 0<=total<=1000000 or count is not None and total!=count):raise RuntimeError("Invalid embedding total tokens")
+        counts.append(count)
+    count=sum(counts) if counts and all(value is not None for value in counts) else None
+    return {"source":"provider_reported" if count is not None else "not_reported","input_tokens":count,"batches":len(counts)}

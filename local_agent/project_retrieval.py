@@ -264,6 +264,7 @@ class ProjectRetrieval:
             if self._snapshot(c,pid,include)!=snapshot:raise HTTPException(409,"Indexed source changed; retrieve again")
         ranked=sorted(range(len(items)),key=lambda i:(-scores[i],items[i]["citation"]["document_id"],items[i]["citation"]["start_offset"]))
         matches=[{**items[i],"score":round(scores[i],6)} for i in ranked if scores[i]>0][:limit]
+        if provider is not None and getattr(self,"model_receipt",None) is not None:self.model_receipt(provider)
         return {"method":label,"matches":matches,"stale_documents":stale,"unavailable_documents":unavailable,
                 "provider":provider,"untrusted_content":True,"executed":False}
 

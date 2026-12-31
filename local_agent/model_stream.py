@@ -17,7 +17,7 @@ async def model_stream(provider, model, prompt, transport=None):
         url=f'http://127.0.0.1:{configured_port()}/v1/chat/completions'
         key=configured_key();reject_secret(prompt,key);guard=SecretStreamGuard(key)
         headers={'Authorization':'Bearer '+key}
-        payload={'model':model,'messages':[{'role':'system','content':policy},{'role':'user','content':prompt}],'stream':True,'max_tokens':budget.tokens,'temperature':0.2}
+        payload={'model':model,'messages':[{'role':'system','content':policy},{'role':'user','content':prompt}],'stream':True,'stream_options':{'include_usage':True},'max_tokens':budget.tokens,'temperature':0.2}
     elif provider=='ollama':
         url='http://127.0.0.1:11434/api/generate';headers={}
         payload={'model':model,'system':policy,'prompt':prompt,'stream':True,'options':{'num_predict':budget.tokens}}

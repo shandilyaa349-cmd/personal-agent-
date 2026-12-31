@@ -98,6 +98,11 @@ class ProfilePreferences(BaseModel):
     tone: Literal["neutral","friendly","professional"]
     working_hours: WorkingHours | None = None
 
+class ModelRouteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: Literal["auto","ollama","llama.cpp","disabled"]
+    confirm: bool = Field(strict=True)
+
 class ModelBudgetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     max_output_tokens: int = Field(strict=True,ge=16,le=256)
@@ -222,25 +227,25 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         except ValueError as e: raise HTTPException(400,str(e))
         except KeyError: raise HTTPException(404,"Task not found")
         except RuntimeError as e: raise HTTPException(409,str(e))
-    model_state={}
-    def configured_model_choice():
-        ollama_model=ollama.configured_model()
-        llama_model=llama.configured_model()
-        if ollama_model and llama_model:
-            raise ValueError("Enable only one local model provider")
-        if ollama_model: return ("ollama",ollama_model,ollama.draft)
-        if llama_model: return ("llama.cpp",llama_model,llama.draft)
-        return None
-    def choose_model():
-        choice=configured_model_choice()
+    from .model_routes import ModelRoutes
+    from .model_budget import usage_scope
+    model_state={};role_usage={}
+    routes=ModelRoutes(engine)
+    def record_role_usage(role,provider,model,usage):
+        model_state[(provider,model)]="responded"
+        role_usage[role]=dict(usage,provider=provider,model=model)
+    def configured_model_choice(role="draft"):
+        return routes.choice(role)
+    def choose_model(role="draft"):
+        choice=configured_model_choice(role)
         if choice is None:return None
         provider,model,draft=choice
         def guarded_draft(*args,**kwargs):
             token=policy.try_model()
             try:
-                with budget_scope(policy.model_limits(),engine.stopped):
+                with budget_scope(policy.model_limits(),engine.stopped),usage_scope() as usage:
                     result=draft(*args,**kwargs)
-                    model_state[(provider,model)]="responded"
+                    record_role_usage(role,provider,model,usage)
                     return result
             except (httpx.HTTPError,RuntimeError,TimeoutError):
                 model_state[(provider,model)]="unreachable_or_invalid"
@@ -303,11 +308,11 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             stream=None;pending=None;finished=False;answer="";status="model_unavailable";model_token=None;deadline=time.monotonic()+45
             try:
                 yield event("start",{"session_id":sid,"user_id":mid})
-                choice=choose_model()
+                choice=choose_model("stream")
                 if choice:
                     provider,model,_=choice
                     model_token=policy.try_model()
-                    with budget_scope(policy.model_limits()):
+                    with budget_scope(policy.model_limits()),usage_scope() as stream_usage:
                         deadline=time.monotonic()+effective_budget(provider,streaming=True).seconds
                         stream=model_stream(provider,model,prompt)
                         stream_context=contextvars.copy_context()
@@ -319,7 +324,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                         done,_=await asyncio.wait({pending},timeout=.2)
                         if not done:continue
                         try:part=pending.result()
-                        except StopAsyncIteration:status="completed";model_state[(provider,model)]="responded";break
+                        except StopAsyncIteration:
+                            status="completed";record_role_usage("stream",provider,model,stream_usage);break
                         finally:pending=None
                         if not await asyncio.to_thread(sessions.active,sid,mid):status="cancelled";break
                         answer+=part
@@ -397,7 +403,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         except ValueError as error:
             if text.lower().startswith("workflow:") or len(explicit)>1: raise HTTPException(400,str(error))
             try:
-                choice=choose_model()
+                choice=choose_model("planning")
                 if not choice: raise HTTPException(503,"Use explicit workflow commands or configure local model")
                 provider,model,draft_fn=choice
                 from .engine import safe_text
@@ -452,11 +458,26 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 with budget_scope(policy.model_limits()):
                     route={"provider":provider,"model":model,"status":model_state.get((provider,model),"not_checked"),"fallback":"none","roles":{role:{"max_output_tokens":b.tokens,"max_seconds":b.seconds,"max_context_chars":b.context_chars} for role,b in (("draft",effective_budget(provider)),("planning",effective_budget(provider)),("stream",effective_budget(provider,streaming=True)))}}
         except ValueError:route["status"]="invalid_configuration"
-        return {"limits":policy.model_limits(),"route":route,"admission":policy.snapshot()["model_admission_reason"]}
+        role_routes=routes.report(model_state)
+        with budget_scope(policy.model_limits()):
+            for name,row in role_routes.items():
+                if name in ("draft","planning","stream","model_analyst","model_critic") and row["provider"]:
+                    b=effective_budget(row["provider"],streaming=name in ("stream","model_analyst","model_critic"))
+                    row["limits"]={"max_output_tokens":b.tokens,"max_seconds":b.seconds,"max_context_chars":b.context_chars}
+                    usage=role_usage.get(name)
+                    if usage and (usage["provider"],usage["model"])==(row["provider"],row["model"]):
+                        row["last_usage"]=usage;row["status"]="responded"
+        route["roles"]={name:row["limits"] for name,row in role_routes.items() if "limits" in row}
+        return {"limits":policy.model_limits(),"route":route,"role_routes":role_routes,"paid_ceiling_minor_units":0,"admission":policy.snapshot()["model_admission_reason"]}
     @app.put("/api/resources/model-budget",dependencies=[Depends(auth)])
     def update_model_budget(req:ModelBudgetRequest):
         if req.confirm is not True:raise HTTPException(400,"Explicit owner confirmation required")
         with control_lock:call(save_owner_limits,engine,policy,req.model_dump(exclude={"confirm"}))
+        return resource_model_budget()
+    @app.put("/api/resources/model-route/{role}",dependencies=[Depends(auth)])
+    def set_model_route(role:str,req:ModelRouteRequest):
+        if req.confirm is not True:raise HTTPException(400,"Explicit owner confirmation required")
+        with control_lock:call(routes.save,role,req.provider)
         return resource_model_budget()
     @app.get("/api/resources/profile",dependencies=[Depends(auth)])
     def resource_profile(): return policy.snapshot()
@@ -595,6 +616,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     local_review=install_mcp(app,engine,auth)
     from .mcp_manifest import install_mcp_manifests
     install_mcp_manifests(app,engine,auth,local_review)
+    from .bounded_model_task import install_bounded_model_task
+    install_bounded_model_task(app,engine,policy,auth,local_review,choose_model)
     install_custom_skills(app,engine,auth,local_review)
     from .connector_builder import install_connector_builder
     install_connector_builder(app,engine,auth,local_review)
@@ -605,12 +628,14 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .project_retrieval import install_retrieval
     from .project_facts import install_facts
     retrieval=install_retrieval(app,engine,auth,local_review,policy)
+    retrieval.model_receipt=routes.record_semantic
     install_facts(app,engine,auth,retrieval)
     from .personal_facts import install_personal_facts
     install_personal_facts(app,engine,auth)
     from .objectives import ObjectiveStore, install_objectives
     objectives=ObjectiveStore(engine,app,policy)
     install_objectives(app,objectives,auth,call,choose_model)
+    objectives.model_receipt=record_role_usage
     from .project_research_reports import install_research_reports
     install_research_reports(app,engine,auth,local_review)
     install_phone_owner(app,phone_bridge,auth)
