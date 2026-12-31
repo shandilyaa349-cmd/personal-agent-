@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Workbench,ProfilePanel,BrowserLab,RegistryPanel,NavigationReader, type ChatActivity } from "./workbench";
 import {MemoryPanel} from "./memory-panel";
+import {request,stoppedFromReceipts} from "./api-boundary";
 import { SecureControls } from "./secure-controls";
 import { ResourcePanel } from "./resource-panel";
 import { BrowserLivePanel, SpecialistPanel, McpSkillPanel } from "./advanced-local";
@@ -79,11 +80,6 @@ const approvalTarget=(v:string,target?:string|null)=>target?v+"\nTarget: "+targe
 const statusLabel=(s:string)=>s.replaceAll("_"," ");
 const toolActions=[{icon:"✦",name:"Plan a workflow",detail:"Review each step before running",command:"workflow: note: Outline today; remind me in 10 minutes: Review notes"},{icon:"▤",name:"Create a document",detail:"Save a downloadable local file",command:"Document: Weekly plan\nWrite objectives and next steps"}, {icon:"PDF",name:"Create PDF report",detail:"Approved local report",command:"pdf: Weekly plan\nWrite objectives and next steps"},{icon:"XLS",name:"Create spreadsheet",detail:"Exact literal CSV, reviewed",command:"xlsx: Expense tracker\nItem,Amount\nSample,120"},{icon:"PPT",name:"Create presentation",detail:"Exact slide outline, reviewed",command:"pptx: Weekly plan\n## Objectives\n- Add your first objective"},{icon:"↗︎",name:"Research a source",detail:"Public URL · Approval required",command:"Research: https://example.org"},{icon:"◷",name:"Daily briefing",detail:"Recurring local summary · UTC",command:"Daily briefing at 09:00 UTC"},{icon:"◇",name:"Workspace files",detail:"App-owned only · Approval required",command:"workspace list"},{icon:"✉",name:"Local email inbox",detail:"Imported EML only · Read-only review",command:"mail inbox"}];
 const examples=["Note: Review my weekly goals","Remember: I prefer morning reminders","List memories","Remind me in 10 minutes to review tasks","Document: Weekly plan\nReview tasks and prepare notes","Email draft: Quick check-in\nHello, could you share an update?","Research: https://example.org","Open app: calculator","Daily briefing at 09:00 UTC","workspace list","mail inbox"];
-async function request<T>(path:string,token:string,init:RequestInit={}):Promise<T> {
-  const response=await fetch(path,{...init,cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json", ...(token?{Authorization:`Bearer ${token}`}:{})}});
-  if(!response.ok){let detail:unknown;try {detail=(await response.json()).detail}catch{};throw new Error(typeof detail==="string"?detail:`Request failed (${response.status})`)}
-  return response.json() as Promise<T>;
-}
 export default function App() {
   const [token,setToken]=useState(""); const [tokenInput,setTokenInput]=useState("");
   const [health,setHealth]=useState<Health|null>(null);const [data,setData]=useState<Dashboard|null>(null);
@@ -211,7 +207,7 @@ export default function App() {
   const tasks=data?.tasks??[];const memory=data?.memory??[];const events=data?.events??[];const artifacts=data?.artifacts??[];
   const awaiting=tasks.filter(t=>t.status==="awaiting_approval").length;
   const scheduled=tasks.filter(t=>t.status==="scheduled").length;
-  const stopped=data?.stopped??health?.stopped??false;
+  const stopped=stoppedFromReceipts(data,health);
   const inProject=view==="projects";
   const projectTasks=objectiveTasks.filter(t=>!!projectScope&&t.projectId===projectScope);
   const railTasks=inProject?projectTasks:[...objectiveTasks,...tasks];

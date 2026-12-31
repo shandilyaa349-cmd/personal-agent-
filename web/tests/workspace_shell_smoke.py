@@ -72,6 +72,24 @@ with tempfile.TemporaryDirectory(prefix="workspace-shell-test-") as data:
             page.get_by_role("button",name="Inbox",exact=True).click()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert page.get_by_role("button",name="Stop agent",exact=True).is_visible()
+            # A malformed authenticated dashboard must never crash/unlock the
+            # workspace, and a fresh actual STOP cannot be masked by stale data.
+            def malformed_dashboard(route):
+                route.fulfill(status=200,content_type="application/json",body='{"stopped":false,"tasks":{"bad":true},"memory":[],"events":[]}')
+            page.route(url+"/api/dashboard",malformed_dashboard)
+            try:
+                assert page.request.post(url+"/api/stop",headers=headers).ok
+                expect(page.get_by_role("button",name="Resume",exact=True)).to_be_visible(timeout=15000)
+                expect(page.get_by_text("Local API returned an invalid dashboard response",exact=True)).to_be_visible(timeout=15000)
+                page.reload()
+                page.get_by_label("Local access token").fill(token)
+                page.get_by_role("button",name="Connect securely").click()
+                expect(page.get_by_text("Local API returned an invalid dashboard response",exact=True)).to_be_visible()
+                expect(page.get_by_label("Local access token")).to_be_visible()
+            finally:
+                page.unroute(url+"/api/dashboard",malformed_dashboard)
+            assert page.request.post(url+"/api/resume",headers=headers).ok
+            connect()
             browser.close()
         print("PASS: Chromium workspace navigation, session, search, real artifact preview, preference persistence, mobile viewport")
     finally:
