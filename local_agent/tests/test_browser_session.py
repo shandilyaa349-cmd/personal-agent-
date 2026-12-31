@@ -113,6 +113,41 @@ class RenderedSessionTests(unittest.TestCase):
                 self.assertTrue(client.get(prefix+"/status").json()["closed"])
             finally:bs.invalidate_sessions(app)
 
+    def test_actual_slow_cold_start_waits_for_real_snapshot_and_closes(self):
+        # The hosted runner once needed nearly ten seconds just to print the
+        # Chrome version. Inject a 16 s startup delay before real Chromium,
+        # exceeding the former 15 s readiness budget without changing its
+        # navigation/approval/cleanup assertions.
+        import time
+        from playwright.sync_api import BrowserType
+        launch=BrowserType.launch
+        observed=[]
+        def delayed_launch(browser_type,*args,**kwargs):
+            observed.append(kwargs["timeout"])
+            time.sleep(16)
+            return launch(browser_type,*args,**kwargs)
+        with TemporaryDirectory() as folder:
+            app=create_app(Path(folder));client=TestClient(app)
+            client.headers["Authorization"]="Bearer "+app.state.engine.token
+            prefix="/api/browser-lab/session"
+            try:
+                begun=time.monotonic()
+                with patch.object(BrowserType,"launch",delayed_launch):
+                    result=client.post(prefix+"/start",json={})
+                self.assertEqual(result.status_code,200,result.text[:250])
+                self.assertGreaterEqual(time.monotonic()-begun,16)
+                self.assertEqual(observed,[bs._LAUNCH_TIMEOUT_MS])
+                info=result.json()
+                self.assertTrue(base64.b64decode(info["screenshot_png_base64"]).startswith(b"\x89PNG\r\n\x1a\n"))
+                path=prefix+"/"+info["session_id"]
+                status=client.delete(path).json()
+                deadline=time.monotonic()+30
+                while status["closing"] and time.monotonic()<deadline:
+                    status=client.delete(path).json()
+                self.assertTrue(status["closed"],status)
+                self.assertEqual(client.post(path+"/action",json={"action":"inspect"}).status_code,423)
+            finally:bs.invalidate_sessions(app)
+
     def test_explicit_close_lifecycle(self):
         with TemporaryDirectory() as folder:
             app = create_app(Path(folder))

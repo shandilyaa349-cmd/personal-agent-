@@ -23,6 +23,9 @@ router = APIRouter(prefix="/api/browser-lab")
 _SLOT = BoundedSemaphore(1)
 _PENDING_LOCK = Lock()
 _PENDING: dict[str, tuple[str, float, object]] = {}
+# Cold Chromium launch and protocol attachment are distinct from short,
+# bounded fixture interaction. Keep a finite startup budget.
+_LAUNCH_TIMEOUT_MS = 25000
 
 
 def _issue(text: str, scope: object) -> str:
@@ -181,13 +184,20 @@ def run_browser(payload: BrowserLabRequest, request: Request):
             from playwright.sync_api import Error, sync_playwright
         except ImportError:
             raise HTTPException(503, "Optional Playwright and system Chromium are required.") from None
+        phase = "driver_start"
         try:
             with _fixture(payload.text, approved, stopped) as (origin, receipts, auth_token), sync_playwright() as pw:
+                if stopped():
+                    raise HTTPException(423, "Emergency stop is active.")
+                phase = "browser_launch"
                 browser = pw.chromium.launch(
-                    executable_path=_browser_path(), timeout=8000,
+                    executable_path=_browser_path(), timeout=_LAUNCH_TIMEOUT_MS,
                     proxy={"server": "http://127.0.0.1:1", "bypass": "127.0.0.1"},
                 )
                 try:
+                    if stopped():
+                        raise HTTPException(423, "Emergency stop is active.")
+                    phase = "context_setup"
                     ctx = browser.new_context(service_workers="block", accept_downloads=False,
                                               extra_http_headers={"X-Fixture-Auth": auth_token})
                     ctx.set_default_timeout(2500)
@@ -197,10 +207,14 @@ def run_browser(payload: BrowserLabRequest, request: Request):
                     ctx.route("**/*", lambda route: route.continue_() if (
                         route.request.method, route.request.url
                     ) in allowed else route.abort())
+                    phase = "fixture_navigation"
                     page = ctx.new_page()
                     response = page.goto(origin + "/", wait_until="domcontentloaded")
                     if not response or response.status != 200:
                         raise HTTPException(502, "The fixture did not render.")
+                    phase = "fixture_interaction"
+                    if stopped():
+                        raise HTTPException(423, "Emergency stop is active.")
                     title = page.title()
                     field = page.get_by_label("Fixture text")
                     field.fill(payload.text)
@@ -220,9 +234,14 @@ def run_browser(payload: BrowserLabRequest, request: Request):
                             "submitted": bool(receipt), "receipt": receipt,
                             "approval_token": None if approved else _issue(payload.text, request.app)}
                 finally:
-                    browser.close()
+                    try:
+                        browser.close()
+                    except Error:
+                        phase = "browser_cleanup"
+                        raise
         except Error:
-            raise HTTPException(502, "Chromium could not complete the synthetic fixture.") from None
+            # Report only bounded stage names, not raw driver logs or paths.
+            raise HTTPException(502, f"Chromium could not complete the synthetic fixture ({phase}).") from None
     finally:
         _SLOT.release()
 

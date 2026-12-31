@@ -25,6 +25,9 @@ from .browser_fixture_policy import (ORIGIN as _ORIGIN,FORBIDDEN as _FORBIDDEN,H
     ApprovalGate,receipt_html,exact_form_body)
 _LOCK = Lock()
 _LIVE: dict[object, "_Session"] = {}
+_LAUNCH_TIMEOUT_MS = 25000
+# Includes driver startup, launch, context creation and first real snapshot.
+_STARTUP_TIMEOUT_SECONDS = 45
 
 
 def _chrome_path() -> str | None:
@@ -104,6 +107,7 @@ class _Session:
         self.lease_until = 0.0
         self.initial = None
         self.failed = False
+        self.startup_phase = "driver_start"
         self.shutdown_verified = False
         self.thread = Thread(target=self._worker, daemon=True)
 
@@ -149,11 +153,15 @@ class _Session:
         try:
             from playwright.sync_api import Error, sync_playwright
             with _deny_proxy() as (proxy, proxy_denials), sync_playwright() as pw:
+                self.usable()
+                self.startup_phase = "browser_launch"
                 browser = pw.chromium.launch(executable_path=_chrome_path(),
-                    timeout=10000, proxy={"server": proxy}, headless=True,
+                    timeout=_LAUNCH_TIMEOUT_MS, proxy={"server": proxy}, headless=True,
                     args=["--proxy-bypass-list=<-loopback>", "--disable-quic",
                           "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
                 try:
+                    self.usable()
+                    self.startup_phase = "context_setup"
                     ctx = browser.new_context(java_script_enabled=False,service_workers="block",
                                               accept_downloads=True,viewport={"width":800,"height":450})
                     ctx.set_default_timeout(5000)
@@ -211,8 +219,14 @@ class _Session:
                                 "redirect_blocked":blocked,"owner_leased":self.lease is not None,
                                 "arbitrary_browser_takeover":False,**extra}
 
+                    self.usable()
+                    self.startup_phase = "fixture_navigation"
                     active_id=new_page()
-                    self.initial=snapshot();self.ready.set()
+                    self.startup_phase = "initial_snapshot"
+                    self.initial=snapshot()
+                    self.usable()
+                    self.startup_phase = "ready"
+                    self.ready.set()
                     while not self.stop.is_set() and time.monotonic()<self.until:
                         if self.lease and time.monotonic()>=self.lease_until:break
                         try:action,text,tab_id,approval_token,output=self.jobs.get(timeout=.25)
@@ -357,9 +371,20 @@ def start(payload: Start, request: Request):
         session = _Session(request.app)
         _LIVE[request.app] = session
         session.thread.start()
-    if not session.ready.wait(15) or session.failed or session.initial is None:
+    deadline=time.monotonic()+_STARTUP_TIMEOUT_SECONDS
+    while not session.ready.wait(.1):
+        if session.stop.is_set() or _stopped(request.app):
+            session.stop.set()
+            raise HTTPException(423, "Browser startup stopped; cleanup requested.")
+        if time.monotonic()>=deadline:
+            session.stop.set()
+            raise HTTPException(502, f"Unable to render the owned fixture ({session.startup_phase} timeout); cleanup requested.")
+    if session.failed or session.initial is None:
         session.stop.set()
-        raise HTTPException(502, "Unable to render the owned fixture.")
+        # Do not release ownership unless the worker has a real disconnect
+        # receipt. Allow a short bounded join for teardown after failed render.
+        session.thread.join(timeout=2)
+        raise HTTPException(502, f"Unable to render the owned fixture ({session.startup_phase}).")
     session.usable()
     return session.initial
 

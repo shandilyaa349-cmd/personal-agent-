@@ -120,18 +120,18 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r local_agent/requirements.txt -r local_agent/requirements-browser.txt
-      - name: Select real hosted Chromium browser
+      - name: Install exact Playwright-matched hosted Chromium
         shell: bash
+        env:
+          PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: "120000"
         run: |
           set -euo pipefail
-          if command -v google-chrome >/dev/null && test -x "$(command -v google-chrome)"; then
-            chromium="$(command -v google-chrome)"
-            "$chromium" --version
-          else
-            python -m playwright install --with-deps chromium
-            chromium="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
-          fi
+          # requirements-browser.txt pins the Playwright browser revision.
+          # Do not silently substitute mutable preinstalled runner Chrome.
+          python -m playwright install --with-deps chromium
+          chromium="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           test -x "$chromium"
+          timeout 45s "$chromium" --version
           printf 'PERSONAL_AGENT_CHROMIUM_PATH=%s\n' "$chromium" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
