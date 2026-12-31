@@ -30,6 +30,29 @@ from local_agent.app import create_app
 
 TEXT="Write a short synthetic orchard note"
 RESPONSE="Synthetic background response from hosted UI fixture."
+PHONE_PORT=18787
+
+
+def configure_fixture_reverse(bridge):
+    """Bind a fresh host socket but preserve the exact fixed Android Host header.
+
+    adb reverse changes only the TCP destination, not TLS identity or HTTP Host.
+    The production bridge and its fixed port are never changed.
+    """
+    if bridge.thread is not None or bridge.socket is not None or bridge.port!=PHONE_PORT:
+        raise RuntimeError("Require fresh isolated fixture bridge")
+    bridge.port=0
+    production_api=bridge._api
+    bridge._api=lambda _bound_port: production_api(PHONE_PORT)
+
+
+def verified_host_port(bridge):
+    if not bridge.active() or bridge.socket is None:
+        raise RuntimeError("Fixture TLS bridge not active")
+    address,port=bridge.socket.getsockname()
+    if address!="127.0.0.1" or not 1<=port<=65535 or port==PHONE_PORT or port!=bridge.port:
+        raise RuntimeError("Fixture did not bind a distinct ephemeral loopback port")
+    return port
 
 
 def main():
@@ -100,11 +123,12 @@ def main():
                    return_value={"available_bytes":2*1024**3,"source":"synthetic admission fixture"}), \
              patch("local_agent.llama.draft",side_effect=fixture_draft):
             app=create_app(root/"data",enable_phone_bridge=True)
+            bridge=app.state.phone_bridge
+            configure_fixture_reverse(bridge)
             with TestClient(app,base_url="http://127.0.0.1",client=("127.0.0.1",20000)) as owner:
                 engine=app.state.engine
-                bridge=app.state.phone_bridge
                 headers={"Authorization":"Bearer "+engine.token}
-                assert bridge.active() and bridge.socket.getsockname()==("127.0.0.1",18787)
+                host_port=verified_host_port(bridge)
                 try:
                     # Candidate-only preparation; never clear any device data or other app.
                     prepared=instrument("prepareBackgroundIdentity")
@@ -121,7 +145,7 @@ def main():
                     assert offer.status_code==200
                     offer=offer.json()
                     assert offer["scopes"]==scopes and offer["certificate_sha256"]==bridge.pin
-                    call("reverse","--no-rebind","tcp:18787","tcp:18787")
+                    call("reverse","--no-rebind","tcp:18787",f"tcp:{host_port}")
                     reverse=True
                     submitted=instrument("submitThroughUi",fixtureOffer=encode(json.dumps(offer,separators=(",",":")).encode()),
                                          fixturePin=bridge.pin)
@@ -170,7 +194,8 @@ def main():
                            "host_durable_completed":True,"reopened_actual_ui_refresh":True,
                            "same_device_grant":True,"one_background_turn":True,
                            "model":"synthetic deterministic adapter; no actual model quality claim",
-                           "owner_token_sent":False,"fixtures_only":True}
+                           "owner_token_sent":False,"fixtures_only":True,
+                           "host_loopback_ephemeral_port":True,"device_fixed_port":PHONE_PORT}
                     args.evidence.parent.mkdir(parents=True,exist_ok=True)
                     args.evidence.write_text(json.dumps(proof,indent=2),encoding="utf-8")
                     print(json.dumps(proof))
