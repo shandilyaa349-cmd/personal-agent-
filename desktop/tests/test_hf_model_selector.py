@@ -1,4 +1,8 @@
 """Pinned model selection; no cloud request or inference process in unit tests."""
+import ctypes
+import hashlib
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -92,6 +96,102 @@ class ModelSelectorTests(unittest.TestCase):
             self.assertEqual(ai.main(),0)
             install.assert_not_called()
             process.assert_not_called()
+
+
+    @staticmethod
+    def _spec(value):
+        return ("https://example.invalid/fixture", hashlib.sha256(value).hexdigest(), len(value))
+
+    def _synthetic_assets(self, cache):
+        cache.mkdir(parents=True)
+        archive = cache / "llama-b13815-bin-win-cpu-x64.zip"
+        model = cache / ai.model_choice("qwen3-0.6b")["filename"]
+        archive.write_bytes(b"synthetic archive bytes")
+        model.write_bytes(b"synthetic model bytes")
+        choices = dict(ai.MODEL_CHOICES)
+        choices["qwen3-0.6b"] = dict(choices["qwen3-0.6b"], spec=self._spec(model.read_bytes()))
+        return archive, model, self._spec(archive.read_bytes()), choices
+
+    @unittest.skipUnless(os.name == "nt", "Windows short-name aliases only")
+    def test_native_short_alias_parent_and_model_file_accepted(self):
+        with tempfile.TemporaryDirectory(prefix="model-cache-alias-regression-") as folder:
+            parent = Path(folder).resolve() / "long-model-cache-storage"
+            archive, model, spec, choices = self._synthetic_assets(parent / "models")
+            get_short = ctypes.WinDLL("kernel32").GetShortPathNameW
+            get_short.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
+            get_short.restype = ctypes.c_uint32
+            def short(path):
+                buffer = ctypes.create_unicode_buffer(32768)
+                length = get_short(str(path), buffer, len(buffer))
+                if not length or length >= len(buffer) or Path(buffer.value) == path:
+                    self.skipTest("Host filesystem does not provide native 8.3 aliases")
+                return Path(buffer.value)
+            parent_alias = short(parent)
+            file_alias = short(model)
+            self.assertNotEqual(parent_alias, parent_alias.resolve())
+            self.assertNotEqual(file_alias, file_alias.resolve())
+            self.assertTrue(parent_alias.samefile(parent))
+            self.assertTrue(file_alias.samefile(model))
+            with patch.object(ai, "RUNTIME", spec), patch.object(ai, "MODEL_CHOICES", choices), patch.object(ai, "download") as download, patch("builtins.input") as input_:
+                self.assertEqual(ai.install_assets(parent_alias / "models", "qwen3-0.6b"), (archive, model))
+                self.assertTrue(ai.verified(file_alias, choices["qwen3-0.6b"]["spec"]))
+                self.assertEqual(ai.digest(file_alias), choices["qwen3-0.6b"]["spec"][1])
+                download.assert_not_called()
+                input_.assert_not_called()
+
+    def test_real_hardlinked_cache_asset_rejected_before_read_or_download(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            cache = root / "models"
+            cache.mkdir()
+            original = root / "ordinary-model"
+            original.write_bytes(b"synthetic model bytes")
+            linked = cache / ai.model_choice("qwen3-0.6b")["filename"]
+            os.link(original, linked)
+            self.assertEqual(original.stat().st_nlink, 2)
+            with patch.object(ai, "download") as download, patch("builtins.input") as input_:
+                with self.assertRaisesRegex(RuntimeError, "linked"):
+                    ai.install_assets(cache, "qwen3-0.6b")
+                download.assert_not_called()
+                input_.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "linked"):
+                ai.verified(linked, self._spec(original.read_bytes()))
+            with patch.object(ai.urllib.request, "urlopen") as network:
+                with self.assertRaisesRegex(RuntimeError, "linked"):
+                    ai.download(linked, self._spec(original.read_bytes()))
+                network.assert_not_called()
+            self.assertEqual(original.read_bytes(), b"synthetic model bytes")
+            self.assertTrue(linked.samefile(original))
+
+    def test_real_directory_junction_or_symlink_cache_parent_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            target = root / "target"
+            archive, model, spec, choices = self._synthetic_assets(target / "models")
+            linked = root / "linked"
+            if os.name == "nt":
+                result = subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(linked), str(target)],
+                                        capture_output=True, timeout=10)
+                if result.returncode != 0:
+                    self.skipTest("Host does not permit creation of test directory junction")
+            else:
+                linked.symlink_to(target, target_is_directory=True)
+            try:
+                self.assertTrue((linked / "models" / model.name).samefile(model))
+                with patch.object(ai, "RUNTIME", spec), patch.object(ai, "MODEL_CHOICES", choices), patch.object(ai, "download") as download, patch("builtins.input") as input_:
+                    self.assertEqual(ai.install_assets(target / "models", "qwen3-0.6b"), (archive, model))
+                    with self.assertRaisesRegex(RuntimeError, "redirected"):
+                        ai.install_assets(linked / "models", "qwen3-0.6b")
+                    download.assert_not_called()
+                    input_.assert_not_called()
+                with self.assertRaisesRegex(RuntimeError, "redirected"):
+                    ai.verified(linked / "models" / model.name, choices["qwen3-0.6b"]["spec"])
+                self.assertEqual(model.read_bytes(), b"synthetic model bytes")
+            finally:
+                if os.name == "nt":
+                    os.rmdir(linked)
+                else:
+                    linked.unlink()
 
 
 if __name__ == "__main__":

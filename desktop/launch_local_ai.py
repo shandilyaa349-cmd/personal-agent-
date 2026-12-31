@@ -94,16 +94,85 @@ def model_server_args(exe, model, key_file, model_port, budget, model_id=DEFAULT
             "--api-key-file", str(key_file), *choice["extra_args"]]
 
 
+def _reparse(info):
+    return bool(getattr(info, "st_file_attributes", 0)
+                & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
+def _identity(info):
+    return (info.st_dev, info.st_ino)
+
+
+def _ordinary_file(info):
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not _reparse(info)
+
+
+def _directory_identities(path, *, create=False):
+    path = Path(path).absolute()
+    if ".." in path.parts:
+        raise RuntimeError("Unsafe model cache directory.")
+    identities = []
+    for directory in (*reversed(path.parents), path):
+        try:
+            info = directory.lstat()
+        except FileNotFoundError:
+            if not create:
+                raise
+            directory.mkdir()
+            info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or _reparse(info):
+            raise RuntimeError("Model cache directory is redirected; installation refused.")
+        identities.append(_identity(info))
+    return tuple(identities)
+
+
+def _directory_snapshot(path, *, create=False):
+    path = Path(path).absolute()
+    original = _directory_identities(path, create=create)
+    canonical = path.resolve(strict=True)
+    if _directory_identities(canonical) != original:
+        raise RuntimeError("Model cache directory is redirected; installation refused.")
+    return canonical, original
+
+
+def _asset_snapshot(path):
+    """Canonicalize ordinary aliases; reject links before reading/replacing assets."""
+    path = Path(path).absolute()
+    if not path.name or ":" in path.name or ".." in path.parts:
+        raise RuntimeError("Unsafe model asset path.")
+    parent, identities = _directory_snapshot(path.parent)
+    try:
+        original = path.lstat()
+    except FileNotFoundError:
+        candidate = parent / path.name
+        # Do not silently accept a different, freshly appearing destination.
+        try:
+            candidate.lstat()
+        except FileNotFoundError:
+            return candidate, identities, None
+        raise RuntimeError("Model asset changed during verification.")
+    if not _ordinary_file(original):
+        raise RuntimeError("Model file is redirected or linked; installation refused.")
+    canonical = path.resolve(strict=True)
+    canonical_parent, canonical_identities = _directory_snapshot(canonical.parent)
+    resolved = canonical.lstat()
+    if (canonical_parent != parent or canonical_identities != identities
+            or not _ordinary_file(resolved) or _identity(original) != _identity(resolved)):
+        raise RuntimeError("Model file is redirected or linked; installation refused.")
+    fingerprint = (*_identity(resolved), resolved.st_size, resolved.st_mtime_ns)
+    return canonical, identities, fingerprint
+
+
 def install_assets(cache, model_id=DEFAULT_MODEL):
     choice = model_choice(model_id)
-    base = cache.parent.resolve()
-    if cache.resolve() != base / "models":
-        raise RuntimeError("Model cache directory is redirected; installation refused.")
-    cache.mkdir(parents=True, exist_ok=True)
-    archive = cache / "llama-b13815-bin-win-cpu-x64.zip"
-    model = cache / choice["filename"]
-    if any(path.resolve() != path.absolute() for path in (archive, model)):
-        raise RuntimeError("Model file is redirected; installation refused.")
+    cache = Path(cache).absolute()
+    if cache.name.casefold() != "models":
+        raise RuntimeError("Unsafe model cache directory.")
+    # Validate both path spellings by file/directory identity, rather than
+    # rejecting an ordinary expanded 8.3 short-name alias on Windows.
+    cache, _ = _directory_snapshot(cache, create=True)
+    archive = _asset_snapshot(cache / "llama-b13815-bin-win-cpu-x64.zip")[0]
+    model = _asset_snapshot(cache / choice["filename"])[0]
     pending = [(path, spec) for path, spec in ((archive, RUNTIME), (model, choice["spec"])) if not verified(path, spec)]
     if pending:
         required = sum(spec[2] if spec[2] is not None else 100_000_000 for _, spec in pending)
@@ -122,18 +191,37 @@ def install_assets(cache, model_id=DEFAULT_MODEL):
 
 
 def digest(path):
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+    before = _asset_snapshot(path)
+    if before[2] is None:
+        raise FileNotFoundError("Model asset missing.")
+    with os.fdopen(os.open(before[0], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                          | getattr(os, "O_BINARY", 0)), "rb") as handle:
+        def check_open():
+            info = os.fstat(handle.fileno())
+            if (not _ordinary_file(info)
+                    or (*_identity(info), info.st_size, info.st_mtime_ns) != before[2]
+                    or _asset_snapshot(path) != before):
+                raise RuntimeError("Model asset changed during verification.")
+        check_open()
+        value = hashlib.file_digest(handle, "sha256").hexdigest()
+        check_open()
+        return value
 
 
 def verified(path, spec):
     _, expected, size = spec
-    return path.is_file() and (size is None or path.stat().st_size == size) and digest(path) == expected
+    before = _asset_snapshot(path)
+    if before[2] is None:
+        return False
+    return ((size is None or before[2][2] == size) and digest(path) == expected
+            and _asset_snapshot(path) == before)
 
 
 def download(path, spec):
     """Verify before promoting a uniquely named temporary download."""
     url, expected, size = spec
+    before = _asset_snapshot(path)
+    path = before[0]
     if verified(path, spec):
         return
     fd, temp_name = tempfile.mkstemp(suffix=".part", dir=path.parent)
@@ -155,6 +243,8 @@ def download(path, spec):
                         print(f"Downloaded {count // (1024 * 1024)} MiB: {path.name}", flush=True)
         if hasher.hexdigest() != expected or (size is not None and size != count):
             raise RuntimeError("Download checksum/size mismatch. No binary has been executed.")
+        if _asset_snapshot(path) != before:
+            raise RuntimeError("Model asset changed during download; promotion refused.")
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
