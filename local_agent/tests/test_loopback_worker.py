@@ -23,7 +23,8 @@ class ActualWorkerProcess(unittest.TestCase):
         self.addCleanup(self.close)
 
     def start(self):
-        code="import sys;from pathlib import Path;from local_agent.loopback_worker import serve;serve(Path(sys.argv[1]),bytes.fromhex(sys.stdin.readline().strip()),0)"
+        source=str(Path(__file__).resolve().parents[2])
+        code="import sys;sys.path.insert(0,"+repr(source)+");from pathlib import Path;from local_agent.loopback_worker import serve;serve(Path(sys.argv[1]),bytes.fromhex(sys.stdin.readline().strip()),0)"
         self.process=subprocess.Popen([sys.executable,"-c",code,str(self.root)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         self.process.stdin.write(self.key.hex()+"\n");self.process.stdin.flush()
         line=self.process.stdout.readline()
@@ -39,7 +40,8 @@ class ActualWorkerProcess(unittest.TestCase):
 
     def request(self,path,payload):
         # Real second terminal process; scoped key never passed in process args.
-        code="import sys,json;from local_agent.loopback_worker import Client;x=json.load(sys.stdin);print(json.dumps(Client(bytes.fromhex(x['key']),x['port']).request(x['path'],x['body'])))"
+        source=str(Path(__file__).resolve().parents[2])
+        code="import sys,json;sys.path.insert(0,"+repr(source)+");from local_agent.loopback_worker import Client;x=json.load(sys.stdin);print(json.dumps(Client(bytes.fromhex(x['key']),x['port']).request(x['path'],x['body'])))"
         result=subprocess.run([sys.executable,"-c",code],input=json.dumps({"key":self.key.hex(),"port":self.port,"path":path,"body":payload}),text=True,capture_output=True,timeout=6)
         self.assertEqual(result.returncode,0,result.stderr)
         return json.loads(result.stdout)
