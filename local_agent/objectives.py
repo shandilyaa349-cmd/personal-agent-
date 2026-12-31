@@ -8,10 +8,18 @@ from . import objective_delivery as delivery
 from . import workflow_bindings as binding
 from .workspace_files import create_file,read_file
 from .objective_reasoning import ROLES as MODEL_ROLES, MAX_QUESTION
+from . import requirements_review as requirements
 MAX_ATTEMPTS=2
 TERMINAL={'completed','failed','cancelled','skipped'}
 ISOLATED_ROLES={'software_development','testing','security'}
-GATE_PREDICATES={'findings_present','findings_absent'}
+GATE_PREDICATES={'findings_present','findings_absent'} | requirements.PREDICATES
+
+def _gate_observation(prior,predicate):
+    if predicate in requirements.PREDICATES:
+        return requirements.observe(prior,predicate)
+    findings=prior.get('findings')
+    if not isinstance(findings,list):raise ValueError('Invalid static findings receipt')
+    return bool(findings)==(predicate=='findings_present'),{'observed_findings_count':len(findings)}
 PARALLEL_READ_ROLES={'research','memory','software_development','testing','security','verification','resource_optimization','recovery'}
 def _parallel_safe(role,args):
     return role in PARALLEL_READ_ROLES or (role=='reporting' and args.get('kind')=='checklist')
@@ -29,7 +37,7 @@ ROLES={
  'memory':('local','Explicit project-scoped memory search'),
  'communication':('local','Local EML draft only; no send'),
  'automation':('local','Durable local reminder scheduling'),
- 'verification':('local','Exact registered artifact integrity or prior stage receipt'),
+ 'verification':('local','Exact registered artifact integrity, prior stage receipt or owner-supplied prerequisite decision'),
  'resource_optimization':('local','Actual OS memory counters and bounded recommendation'),
  'recovery':('local','Revalidate prior generated note/artifact receipt without overwrite'),
  'reporting':('local','Checklist or generated report from actual dependency receipts'),
@@ -64,6 +72,7 @@ def validate_objective(steps,project_id=None):
         elif role=='document' and keys=={'kind','title','body'} and args['kind'] in ('document','pdf','spreadsheet','presentation'):clean={'kind':args['kind'],'title':text('title',120),'body':text('body')}
         elif role=='communication' and keys=={'subject','body'}:clean={'subject':text('subject',120),'body':text('body')}
         elif role=='automation' and keys=={'seconds','text'} and type(args['seconds']) is int and 1<=args['seconds']<=999:clean={'seconds':args['seconds'],'text':text('text',1000)}
+        elif role=='verification' and args.get('kind')=='requirements':clean=requirements.clean(args)
         elif role=='verification' and keys=={'artifact_id'} and isinstance(args['artifact_id'],str) and re.fullmatch('[a-f0-9]{32}',args['artifact_id']):clean={'artifact_id':args['artifact_id']}
         elif role in ('verification','recovery') and keys=={'stage_id'} and isinstance(args['stage_id'],str) and args['stage_id'] in deps:clean={'stage_id':args['stage_id']}
         elif role=='resource_optimization' and not keys:clean={}
@@ -88,8 +97,19 @@ def validate_objective(steps,project_id=None):
         result.append(step)
     if any(dep not in ids for step in result for dep in step['depends_on']):raise ValueError('Unknown dependency')
     binding.validate_sources(result)
-    roles={step['id']:step['role'] for step in result}
-    if any(roles[step['when']['stage_id']]!='security' for step in result if 'when' in step):raise ValueError('Condition requires a reviewed static security dependency')
+    by_id={step['id']:step for step in result}
+    for step in result:
+        if 'when' not in step:continue
+        gate=step['when'];src=by_id[gate['stage_id']]
+        if gate['predicate'] in requirements.PREDICATES:
+            if src['role']!='verification' or src['args'].get('kind')!='requirements':
+                raise ValueError('Prerequisite condition requires a reviewed prerequisite dependency')
+            # Owner assertions must never become authorization to run tools,
+            # send communications, perform research, or mutate other systems.
+            if not (step['role']=='document' and step['args'].get('kind')=='note' or step['role']=='reporting'):
+                raise ValueError('Prerequisite conditions can select local notes or reports only')
+        elif src['role']!='security':
+            raise ValueError('Condition requires a reviewed static security dependency')
     done=set()
     while len(done)<len(ids):
         more={s['id'] for s in result if set(s['depends_on'])<=done}
@@ -211,9 +231,12 @@ def parse_commands(commands,project_id=None,*,allow_public=False):
         deps=[f'stage_{i}'] if i else []
         gate=None;mode=None;parallel=False
         if allow_public:
-            conditional=re.match(r'(?is)^if (stage_[1-9][0-9]*) findings (present|absent):\s*(.+)$',raw)
+            conditional=re.match(r'(?is)^if (stage_[1-9][0-9]*) (findings|requirements) (present|absent|met|not_met|unknown):\s*(.+)$',raw)
             if conditional:
-                ref,which,raw=conditional.groups();gate={'stage_id':ref,'predicate':'findings_'+which};deps=[ref]
+                ref,kind,which,raw=conditional.groups()
+                predicate=kind.lower()+'_'+which.lower()
+                if predicate not in GATE_PREDICATES:raise ValueError('Unsupported exact predicate')
+                gate={'stage_id':ref,'predicate':predicate};deps=[ref]
             if raw.lower().startswith('parallel:'):
                 if gate:raise ValueError('Parallel stage cannot override a conditional dependency')
                 parallel=True;deps=[];raw=raw[9:].strip()
@@ -227,6 +250,8 @@ def parse_commands(commands,project_id=None,*,allow_public=False):
             parts=raw.split('|',1);role='research';args={'url':parts[0].strip(),'query':parts[1].strip() if len(parts)==2 else 'Retrieve public source evidence'}
         elif allow_public and raw.lower().startswith('analyst:'):role='model_analyst';args={'question':raw[8:].strip()}
         elif allow_public and raw.lower().startswith('critic:'):role='model_critic';args={'question':raw[7:].strip()}
+        elif allow_public and re.match(r'(?i)^review (?:requirements|prerequisites):',raw):
+            role='verification';args=requirements.parse_command(raw.split(':',1)[1])
         elif allow_public and raw.lower().startswith('inspect code:'):role='software_development';args={'source':raw[13:].strip()}
         elif allow_public and raw.lower().startswith('check syntax:'):role='testing';args={'source':raw[13:].strip()}
         elif allow_public and raw.lower().startswith('security scan:'):role='security';args={'source':raw[14:].strip()}
@@ -404,12 +429,11 @@ class ObjectiveStore:
                         skip_result={'skipped':True,'reason':'dependency_not_executed','dependencies':skipped,'executed':False}
                     elif gate:
                         prior=self._dependency(c,rid,r['step_id'],gate['stage_id'])
-                        findings=prior.get('findings')
-                        if not isinstance(findings,list):
+                        try:matches,observed=_gate_observation(prior,gate['predicate'])
+                        except ValueError:
                             c.execute("UPDATE objective_steps SET state='failed',result=?,finished_at=?,lease_token=NULL,lease_until=NULL WHERE run_id=? AND step_id=?",(self.engine.enc(json.dumps({'error':'Conditional dependency has no eligible receipt'})),now,rid,r['step_id']))
                             self._refresh(c,rid);break
-                        matches=bool(findings)==(gate['predicate']=='findings_present')
-                        if not matches:skip_result={'skipped':True,'reason':'predicate_false','when':gate,'observed_findings_count':len(findings),'executed':False}
+                        if not matches:skip_result={'skipped':True,'reason':'predicate_false','when':gate,**observed,'executed':False}
                     if skip_result is not None:
                         c.execute("UPDATE objective_steps SET state='skipped',result=?,finished_at=?,lease_token=NULL,lease_until=NULL WHERE run_id=? AND step_id=?",(self.engine.enc(json.dumps(skip_result)),now,rid,r['step_id']))
                         states[r['step_id']]='skipped';self._refresh(c,rid);continue
@@ -492,6 +516,8 @@ class ObjectiveStore:
             if available is None:return {'passed':False,'note':'OS memory counters unavailable'}
             return {'memory':counters,'recommendation':'Keep one local model and bounded workers' if available<2*1024**3 else 'Measure memory before increasing concurrency','note':'Observed counters; no resource setting changed'}
         if role in ('verification','recovery'):
+            if role=='verification' and args.get('kind')=='requirements':
+                return requirements.evaluate(args)
             if 'artifact_id' in args:
                 artifact_id=args['artifact_id']
                 return self._verify_scoped_artifact(artifact_id,pid,require_index=True)
@@ -525,6 +551,10 @@ class ObjectiveStore:
                         for item in prior['checklist'][:20]:
                             if isinstance(item,dict) and isinstance(item.get('item'),str):
                                 lines.append('  Checklist item (not executed): '+item['item'])
+                    if prior.get('status')=='reviewed_requirements':
+                        lines.append('  Prerequisite decision (owner-supplied, not independently verified): '+prior['decision']+' ('+prior['mode']+')')
+                        for item in prior['checks']:
+                            lines.append('  Requirement: '+item['name']+' = '+item['state']+(' | Owner evidence: '+item['evidence'] if 'evidence' in item else ''))
                     if prior.get('status')=='local_model_draft' and isinstance(prior.get('draft'),str):
                         lines.append('  Advisory model draft (not fact verified or executed): '+prior['draft'][:1600])
                     if prior.get('source_url') and prior.get('evidence'):
@@ -619,11 +649,12 @@ class ObjectiveStore:
                     binding_stamp=approved[1]
                 if gate:
                     prior=self._dependency(c,rid,sid,gate['stage_id'])
-                    findings=prior.get('findings')
-                    if not isinstance(findings,list) or bool(findings)!=(gate['predicate']=='findings_present'):
+                    try:matches,observed=_gate_observation(prior,gate['predicate'])
+                    except ValueError:matches=False;observed={}
+                    if not matches:
                         c.execute("UPDATE objective_steps SET state='failed',result=?,finished_at=?,lease_token=NULL,lease_until=NULL WHERE run_id=? AND step_id=?",(self.engine.enc(json.dumps({'error':'Conditional receipt no longer eligible'})),time.time(),rid,sid))
                         self._refresh(c,rid);return
-                    decision={'when':gate,'observed_findings_count':len(findings),'predicate_matched':True}
+                    decision={'when':gate,**observed,'predicate_matched':True}
             from .isolated_worker import IsolationDeferred
             try:
                 if args.get('_execution_mode')=='isolated_process':
