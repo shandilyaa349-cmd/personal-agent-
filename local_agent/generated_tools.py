@@ -1,7 +1,8 @@
 """Owner-reviewed declarative local tool generation, test, registration and exact execution.
 
-The registry never stores or runs arbitrary source code; the only interpreter is a
-bounded set of pure text operations. Input/output are not retained; receipts record
+The registry never stores or runs arbitrary source code. Text tools use a
+bounded set of pure operations; arithmetic tools use a fixed reviewed grammar.
+Execution input/output are not retained; receipts record
 counts and SHA-256 digests, never secrets, files, network access or process context.
 """
 from __future__ import annotations
@@ -12,10 +13,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from .engine import now
 from .text_policy import safe_text
+from . import reviewed_codegen as codegen
 
 DRAFT_SCOPE="local:generated_tool.test_and_register"
 ENABLE_SCOPE="local:generated_tool.enable"
 RUN_SCOPE="local:generated_tool.run"
+ARITHMETIC_DRAFT_SCOPE="local:generated_tool.arithmetic_test_and_register"
+ARITHMETIC_RUN_SCOPE="local:generated_tool.arithmetic_run"
 Operation=Literal["unique_lines","sort_lines","word_count","checklist"]
 FIXTURES={
     "unique_lines":("pear\napple\npear", "pear\napple"),
@@ -36,6 +40,14 @@ class TestAndRegister(Approve):
 class RunInput(Strict):
     text:str=Field(min_length=1,max_length=1600)
 class RunConfirm(Approve,RunInput):
+    pass
+class ArithmeticDraft(Strict):
+    program:dict
+class ArithmeticRegister(Approve,ArithmeticDraft):
+    pass
+class ArithmeticInput(Strict):
+    value:int=Field(ge=-codegen.MAX_INT,le=codegen.MAX_INT)
+class ArithmeticRun(Approve,ArithmeticInput):
     pass
 class Confirm(Strict):
     confirm:StrictBool
@@ -70,6 +82,29 @@ def manifest(draft):
             "permissions":{"filesystem":False,"network":False,"shell":False,"credentials":False,"arbitrary_code":False},
             "test":{"input":fixture,"expected":expected},"output_type":"string","output_max_chars":2200}
 
+def arithmetic_manifest(program):
+    try:
+        program=codegen.validate(program)
+        src=codegen.source(program)
+        # This grammar is affine: the domain extrema bound every result. Keep
+        # JSON integers exact in JavaScript review and result displays.
+        if any(abs(codegen.evaluate(program,n))>2**53-1 for n in (-codegen.MAX_INT,codegen.MAX_INT)) or any(abs(t["expected"])>2**53-1 for t in program["tests"]):
+            raise ValueError()
+    except (TypeError,ValueError,KeyError):
+        raise HTTPException(400,"Use the bounded integer grammar and test fixtures only") from None
+    return {"schema_version":1,"id":program["id"],"kind":"bounded_reviewed_arithmetic",
+            "operation":"arithmetic","program":program,"source":src,"source_sha256":text_digest(src),
+            "input_schema":{"type":"object","properties":{"value":{"type":"integer","minimum":-codegen.MAX_INT,"maximum":codegen.MAX_INT}},
+                            "required":["value"],"additionalProperties":False},
+            "permissions":{"filesystem":False,"network":False,"shell":False,"credentials":False,"arbitrary_code":False},
+            "output_type":"integer","max_absolute_output":2**53-1}
+def arithmetic_child(m,value=None):
+    try:
+        result=codegen.Quarantine()._run(m["program"],value)
+    except (ValueError,RuntimeError,OSError):
+        raise HTTPException(409,"Independent arithmetic worker failed; operation refused") from None
+    return result
+
 def install_generated_tools(app,engine,auth,review):
     router=APIRouter(prefix="/api/generated-tools",dependencies=[Depends(auth)])
     with engine.tx() as c:
@@ -82,10 +117,17 @@ def install_generated_tools(app,engine,auth,review):
         if not row:raise HTTPException(404,"Unknown generated tool")
         try:
             m=json.loads(engine.dec(row["manifest"]))
-            td=Draft(tool_id=tool_id,operation=m["operation"])
-            if m!=manifest(td) or digest(m)!=row["digest"]:raise ValueError()
+            if m["id"]!=tool_id or digest(m)!=row["digest"]:raise ValueError()
             t=json.loads(engine.dec(row["test_receipt"]))
-            if t["status"]!="actual_fixture_pass" or t["manifest_digest"]!=row["digest"] or t["actual_sha256"]!=text_digest(m["test"]["expected"]):raise ValueError()
+            if t["manifest_digest"]!=row["digest"]:raise ValueError()
+            if m["kind"]=="bounded_reviewed_arithmetic":
+                if m!=arithmetic_manifest(m["program"]):raise ValueError()
+                expected=[{"input":v["input"],"expected":v["expected"],"actual":codegen.evaluate(m["program"],v["input"])} for v in m["program"]["tests"]]
+                if not all(v["actual"]==v["expected"] for v in expected):raise ValueError()
+                if t["status"]!="actual_independent_build_pass" or t["fixture_sha256"]!=digest(expected) or t["source_sha256"]!=m["source_sha256"] or t["exit_code"]!=0 or t["independent_process"] is not True or t["scratch_removed"] is not True:raise ValueError()
+            else:
+                td=Draft(tool_id=tool_id,operation=m["operation"])
+                if m!=manifest(td) or t["status"]!="actual_fixture_pass" or t["actual_sha256"]!=text_digest(m["test"]["expected"]):raise ValueError()
             last=json.loads(engine.dec(row["last_receipt"])) if row["last_receipt"] else None
         except Exception:raise HTTPException(409,"Generated tool record integrity failed") from None
         return {"id":tool_id,"manifest":m,"digest":row["digest"],"enabled":bool(row["enabled"]),"state_revision":row["state_revision"],"test_receipt":t,"run_count":row["run_count"],"last_receipt":last}
@@ -93,6 +135,27 @@ def install_generated_tools(app,engine,auth,review):
         row=get(c,tool_id)
         if enabled and not row["enabled"]:raise HTTPException(403,"Generated tool disabled")
         return {"id":tool_id,"digest":row["digest"],"state_revision":row["state_revision"],"operation":row["manifest"]["operation"]}
+    @router.post("/arithmetic/review")
+    def arithmetic_preview(draft:ArithmeticDraft):
+        m=arithmetic_manifest(draft.program)
+        return {"manifest":m,"digest":digest(m),"executed":False,"registered":False,**review.issue(ARITHMETIC_DRAFT_SCOPE,m)}
+    @router.post("/arithmetic/test-and-register")
+    def arithmetic_register(body:ArithmeticRegister):
+        m=arithmetic_manifest(body.program)
+        epoch=review.consume(body.approval_id,ARITHMETIC_DRAFT_SCOPE,m,body.confirm)
+        actual=arithmetic_child(m)
+        if not actual["passed"] or actual["exit_code"]!=0 or not actual["independent_process"] or not actual["scratch_removed"]:
+            raise HTTPException(409,"Actual independent fixture build failed; registration refused")
+        receipt={"status":"actual_independent_build_pass","manifest_digest":digest(m),"source_sha256":actual["source_sha256"],
+                 "fixture_sha256":digest(actual["fixtures"]),"fixture_count":len(actual["fixtures"]),"exit_code":actual["exit_code"],
+                 "independent_process":True,"scratch_removed":True,"tested_at":now()}
+        with engine.tx() as c:
+            check_epoch(c,epoch)
+            if c.execute("SELECT count(*) FROM generated_tools").fetchone()[0]>=30 or c.execute("SELECT 1 FROM generated_tools WHERE id=?",(m["id"],)).fetchone():
+                raise HTTPException(409,"Tool limit or duplicate tool ID")
+            c.execute("INSERT INTO generated_tools VALUES(?,?,?,0,0,?,?,0,NULL)",(m["id"],engine.enc(json.dumps(m)),digest(m),now(),engine.enc(json.dumps(receipt))))
+            engine._event(c,"tool_tested","Reviewed arithmetic code tested in isolated child; disabled pending owner review")
+            return get(c,m["id"])
     @router.post("/review")
     def preview(draft:Draft):
         m=manifest(draft)
@@ -129,15 +192,46 @@ def install_generated_tools(app,engine,auth,review):
             c.execute("UPDATE generated_tools SET enabled=1,state_revision=state_revision+1 WHERE id=?",(tool_id,))
             engine._event(c,"tool_enabled","Owner enabled reviewed declarative local tool")
             return get(c,tool_id)
+    def arithmetic_target(c,tool_id,value):
+        target=exact(c,tool_id,enabled=True)
+        if target["operation"]!="arithmetic":raise HTTPException(400,"Choose the reviewed arithmetic tool")
+        return {**target,"input_sha256":digest({"value":value})}
+    @router.post("/{tool_id}/arithmetic/run/preview")
+    def arithmetic_run_preview(tool_id:str,body:ArithmeticInput):
+        with engine.tx() as c:target=arithmetic_target(c,tool_id,body.value)
+        return {"exact":target,"value":body.value,"executed":False,**review.issue(ARITHMETIC_RUN_SCOPE,target)}
+    @router.post("/{tool_id}/arithmetic/run")
+    def arithmetic_run(tool_id:str,body:ArithmeticRun):
+        with engine.tx() as c:
+            target=arithmetic_target(c,tool_id,body.value)
+            m=get(c,tool_id)["manifest"]
+        epoch=review.consume(body.approval_id,ARITHMETIC_RUN_SCOPE,target,body.confirm)
+        actual=arithmetic_child(m,body.value)
+        if not actual["passed"] or actual["exit_code"]!=0 or not actual["independent_process"] or not actual["scratch_removed"]:
+            raise HTTPException(409,"Actual independent execution failed")
+        output=actual["actual"]
+        receipt={"status":"actual_independent_execution_verified","manifest_digest":target["digest"],
+                 "source_sha256":actual["source_sha256"],"input_sha256":target["input_sha256"],"output_sha256":digest(output),
+                 "exit_code":0,"fixture_count":len(actual["fixtures"]),"independent_process":True,"scratch_removed":True,"executed_at":now()}
+        with engine.tx() as c:
+            check_epoch(c,epoch)
+            if arithmetic_target(c,tool_id,body.value)!=target:raise HTTPException(409,"Tool state changed")
+            c.execute("UPDATE generated_tools SET run_count=run_count+1,last_receipt=? WHERE id=?",(engine.enc(json.dumps(receipt)),tool_id))
+            engine._event(c,"tool_executed","Reviewed arithmetic child actual result")
+        return {"output":output,"receipt":receipt}
     @router.post("/{tool_id}/run/preview")
     def run_preview(tool_id:str,body:RunInput):
         txt=validated_input(body.text)
-        with engine.tx() as c:target={**exact(c,tool_id,enabled=True),"input_sha256":text_digest(txt)}
+        with engine.tx() as c:
+            target={**exact(c,tool_id,enabled=True),"input_sha256":text_digest(txt)}
+            if target["operation"]=="arithmetic":raise HTTPException(400,"Use the typed arithmetic execution route")
         return {"exact":target,"input":txt,"executed":False,**review.issue(RUN_SCOPE,target)}
     @router.post("/{tool_id}/run")
     def run(tool_id:str,body:RunConfirm):
         txt=validated_input(body.text)
-        with engine.tx() as c:target={**exact(c,tool_id,enabled=True),"input_sha256":text_digest(txt)}
+        with engine.tx() as c:
+            target={**exact(c,tool_id,enabled=True),"input_sha256":text_digest(txt)}
+            if target["operation"]=="arithmetic":raise HTTPException(400,"Use the typed arithmetic execution route")
         epoch=review.consume(body.approval_id,RUN_SCOPE,target,body.confirm)
         output=execute(target["operation"],txt)
         receipt={"status":"actual_execution_verified","manifest_digest":target["digest"],"input_sha256":target["input_sha256"],"output_sha256":text_digest(output),"output_chars":len(output),"executed_at":now()}
