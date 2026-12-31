@@ -55,7 +55,9 @@ class CompanionActionsUiDeviceTest {
         return compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
     }
     private fun enterReview(command:String) {
-        scroll("companion-command").performTextReplacement(command).assertTextContains(command)
+        val field=scroll("companion-command")
+        field.performTextReplacement(command)
+        field.assertTextContains(command)
         // Execute the actual Compose button semantic action, not a coordinate on its text child.
         scroll("companion-run-command").assertIsEnabled().performClick()
         compose.onNodeWithTag("companion-review-title").assertIsDisplayed().assertTextEquals("Approve this action?")
