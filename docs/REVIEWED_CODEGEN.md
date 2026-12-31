@@ -10,7 +10,7 @@ Paste an exact declarative program, for example:
 
 The terminal displays generated Python, exact unified source diff, SHA-256 and
 the fixed command scope. Paste the displayed review SHA-256 to approve the
-build. A separate approval of that exact digest enables the passing candidate
+build within three minutes. A separate approval of that exact digest enables the passing candidate
 within this terminal session only. Enter a bounded integer to test it on a
 fresh dedicated child. Type stop to discard all pending and active registration.
 
