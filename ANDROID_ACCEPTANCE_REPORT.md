@@ -31,3 +31,7 @@ GitHub Actions 52905054532 all six jobs green. Android debug artifact ID 1830462
 ## 31 December mobile background integration
 
 New signed background-chat UI hosted fixture prepared; actual local signed TLS real Qwen synthetic-device test passed 4.19s and 3.09s. Prior exact hosted APK/emulator 11 pass/2 skip. Pending hosted UI actual acceptance and physical hardware.
+
+## 31 December hosted CI repair
+
+Exact run 52927756250 for 14dde83d72d5fe5a54cc717b5c28672276a51ca6: Android build and emulator failed at Kotlin compileDebugAndroidTestKotlin, CompanionActionsUiDeviceTest.kt:58, because performTextReplacement returns Unit with the pinned Compose API. Repair daa73fe separates replacement from its exact semantic assertion; no test removed or weakened. Android instrumentation rerun required; physical device still unverified.

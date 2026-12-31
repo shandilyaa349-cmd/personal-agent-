@@ -47,3 +47,7 @@ Integrated acceptance: 23/23 focused actual and policy tests passed, separate pr
 ## 31 December mobile background integration
 
 58 scoped verified / 24 partial / 6 blocked. New integrated tests and source evidence in qa-evidence/v18-live-mobile-acceptance.md; hosted CI for new commits and exact native package still pending.
+
+## 31 December Windows/Android CI corrective pass
+
+Ledger remains 61 verified scoped / 21 partial / 6 blocked. Exact hosted run 52927756250 (14dde83d72d5fe5a54cc717b5c28672276a51ca6) passed core, web and browser; Windows 578 tests failed (8 failures, 9 errors, 37 skips) because ordinary short-name credential paths were rejected. Actual Windows GetShortPathNameW reproduced the defect. Fix 16dfbff checks original and canonical ancestor/file identity before/open/after while still denying hardlinks/reparse/junctions. Android compile test API mismatch repaired in daa73fe. Integrated Windows focused suite: 37 tests, 36 pass, 1 documented symlink privilege skip, zero failures, includes all prior failing test names and actual TLS mobile fixture. Full exact hosted CI and new native packages pending. Existing preview at 8785 remained running; stable unchanged.
