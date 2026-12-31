@@ -1,0 +1,15 @@
+test_actual_loopback_process_restart_preserves_exact_markdown (local_agent.tests.test_skill_markdown.PortableSkillTest.test_actual_loopback_process_restart_preserves_exact_markdown) ... ok
+test_exact_file_roundtrip_disabled_restart_and_real_workflow (local_agent.tests.test_skill_markdown.PortableSkillTest.test_exact_file_roundtrip_disabled_restart_and_real_workflow) ... ok
+test_import_is_exact_versioned_stop_aware_and_owner_only (local_agent.tests.test_skill_markdown.PortableSkillTest.test_import_is_exact_versioned_stop_aware_and_owner_only) ... ok
+test_encrypted_backup_restores_versions_and_skill_status (local_agent.tests.test_skills_pages.SkillsPagesTests.test_encrypted_backup_restores_versions_and_skill_status) ... ok
+test_native_loopback_http_restart_persists_skill_and_page (local_agent.tests.test_skills_pages.SkillsPagesTests.test_native_loopback_http_restart_persists_skill_and_page) ... ok
+test_page_rejects_untyped_content_external_refs_and_stop (local_agent.tests.test_skills_pages.SkillsPagesTests.test_page_rejects_untyped_content_external_refs_and_stop) ... ok
+test_page_revision_attachment_comment_and_fresh_restart (local_agent.tests.test_skills_pages.SkillsPagesTests.test_page_revision_attachment_comment_and_fresh_restart) ... ok
+test_selective_reset_fact_lineages_exact_scope (local_agent.tests.test_skills_pages.SkillsPagesTests.test_selective_reset_fact_lineages_exact_scope) ... ok
+test_skill_state_aba_and_stop_invalidation (local_agent.tests.test_skills_pages.SkillsPagesTests.test_skill_state_aba_and_stop_invalidation) ... ok
+test_skill_upgrade_disable_dry_run_approval_and_restart (local_agent.tests.test_skills_pages.SkillsPagesTests.test_skill_upgrade_disable_dry_run_approval_and_restart) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 46.899s
+
+OK

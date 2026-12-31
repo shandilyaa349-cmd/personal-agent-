@@ -1,0 +1,9 @@
+test_actual_loopback_process_restart_preserves_exact_markdown (local_agent.tests.test_skill_markdown.PortableSkillTest.test_actual_loopback_process_restart_preserves_exact_markdown) ... ok
+test_exact_file_roundtrip_disabled_restart_and_real_workflow (local_agent.tests.test_skill_markdown.PortableSkillTest.test_exact_file_roundtrip_disabled_restart_and_real_workflow) ... ok
+test_export_escapes_markup_and_parser_rejects_nested_input (local_agent.tests.test_skill_markdown.PortableSkillTest.test_export_escapes_markup_and_parser_rejects_nested_input) ... ok
+test_import_is_exact_versioned_stop_aware_and_owner_only (local_agent.tests.test_skill_markdown.PortableSkillTest.test_import_is_exact_versioned_stop_aware_and_owner_only) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 18.133s
+
+OK
