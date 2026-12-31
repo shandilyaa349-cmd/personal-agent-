@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { consumeSSE } from "./chat-stream";
+import {canDispatchFollowup,type Followup,type TaskProgressSource} from "./chat-followup";
+import {ChatTaskProgress} from "./chat-task-progress";
 export type RequestFn = <T>(path:string,token:string,init?:RequestInit)=>Promise<T>;
 type Message = {id:string;role:string;text:string;created_at:string;status:string;attachment_id?:string|null};
 type Attachment={id:string;path:string;name?:string;format?:string;project_id?:string|null;content:string;sha256:string;size:number;created_at:string;content_trust:string};
@@ -10,11 +12,11 @@ type Session = {id:string;title:string;archived:boolean;created_at:string;update
 type Profile = {name:string;language:string;timezone:string};
 type Preferences={reply_style:string;tone:string;working_hours:{start:string;end:string;days:string[]}|null};
 export type ChatActivity={phase:string;title:string}|null;
-type Props = {onSessionSelected?:(id:string|null)=>void;onChatActivity?:(activity:ChatActivity)=>void;token:string;request:RequestFn;stopped:boolean;onPrepare:(text:string)=>void;requestedSession?:{id:string;nonce:number}|null};
+type Props = {taskProgress?:{tasks:TaskProgressSource[];connected:boolean;lastSync:string|null};onOpenTask?:(id:string)=>void;onSessionSelected?:(id:string|null)=>void;onChatActivity?:(activity:ChatActivity)=>void;token:string;request:RequestFn;stopped:boolean;onPrepare:(text:string)=>void;requestedSession?:{id:string;nonce:number}|null};
 const stamp=(v:string)=>new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 const err=(e:unknown)=>e instanceof Error?e.message:"Request failed";
 
-export function Workbench({token,request,stopped,onPrepare,requestedSession,onSessionSelected,onChatActivity}:Props) {
+export function Workbench({token,request,stopped,onPrepare,requestedSession,onSessionSelected,onChatActivity,taskProgress,onOpenTask}:Props) {
   const [sessions,setSessions]=useState<Session[]>([]);
   const [selected,setSelected]=useState<Session|null>(null);
   const [search,setSearch]=useState("");const [archived,setArchived]=useState(false);
@@ -24,6 +26,10 @@ export function Workbench({token,request,stopped,onPrepare,requestedSession,onSe
   const [fileOptions,setFileOptions]=useState<{path:string;size:number;name?:string;format?:string}[]>([]),[filePath,setFilePath]=useState(""),[attachmentPreview,setAttachmentPreview]=useState<AttachmentPreview|null>(null),[attachmentId,setAttachmentId]=useState("");
   const [title,setTitle]=useState("");const [newTitle,setNewTitle]=useState("");
   const [text,setText]=useState("");const [busy,setBusy]=useState(false);
+  const [mobileSessions,setMobileSessions]=useState(false),[mobileDetails,setMobileDetails]=useState(false),[mobileAttachments,setMobileAttachments]=useState(false);
+  const [queued,setQueued]=useState<Followup|null>(null);const queuedRef=useRef<Followup|null>(null);
+  const drafts=useRef(new Map<string,string>());const stoppedRef=useRef(stopped);stoppedRef.current=stopped;
+  const clearQueue=useCallback((restore:boolean)=>{const q=queuedRef.current;queuedRef.current=null;setQueued(null);if(q&&restore)setText(q.text);return q},[]);
   const [notice,setNotice]=useState("");const [error,setError]=useState("");const [deleteId,setDeleteId]=useState<string|null>(null);
   const [stream,setStream]=useState<{sid:string;prompt:string;draft:string;phase:string}|null>(null);
   const active=useRef<{sid:string;controller:AbortController;started:boolean;cancelled:boolean}|null>(null);
@@ -37,22 +43,26 @@ export function Workbench({token,request,stopped,onPrepare,requestedSession,onSe
   const cancelStream=useCallback(async()=>{
     const run=active.current;if(!run||run.cancelled)return;
     run.cancelled=true;
+    if(mounted.current)clearQueue(selectedId.current===run.sid);
     if(mounted.current)setStream(current=>current?.sid===run.sid?{...current,phase:"Cancelling"}:current);
     try {
       if(run.started)await fetch(`/api/sessions/${encodeURIComponent(run.sid)}/cancel`,{method:"POST",headers:{Authorization:`Bearer ${token}`},credentials:"same-origin",cache:"no-store",signal:AbortSignal.timeout(2000)});
     }finally {run.controller.abort()}
-  },[token]);
-  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;const run=active.current;if(run){run.cancelled=true;run.controller.abort()}active.current=null}},[token]);
-  useEffect(()=>{if(stopped){void cancelStream().catch(()=>{});setAttachmentPreview(null);setBranch(null)}},[stopped,cancelStream]);
+  },[token,clearQueue]);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;const run=active.current;if(run){run.cancelled=true;run.controller.abort()}active.current=null;queuedRef.current=null;drafts.current.clear()}},[token]);
+  useEffect(()=>{if(stopped){clearQueue(true);void cancelStream().catch(()=>{});setAttachmentPreview(null);setBranch(null)}},[stopped,cancelStream,clearQueue]);
   const list=useCallback(async()=>{
     const version=++listVersion.current;
     const result=await request<{sessions:Session[]}>(`/api/sessions?q=${encodeURIComponent(search)}&include_archived=${archived}&label=${encodeURIComponent(filterLabel)}&inbox_status=${encodeURIComponent(filterStatus)}&pinned_only=${pinnedOnly}`,token);
     if(mounted.current&&version===listVersion.current)setSessions(result.sessions);
   },[request,token,search,archived,filterLabel,filterStatus,pinnedOnly]);
   useEffect(()=>{void list().catch(e=>{if(mounted.current)setError(err(e))})},[list]);
-  const load=async(id:string,initial=false)=>{if(selectedId.current!==id)return;const version=++loadVersion.current;const s=await request<Session>(`/api/sessions/${encodeURIComponent(id)}`,token);if(mounted.current&&selectedId.current===id&&version===loadVersion.current){setSelected(s);setTitle(s.title);setPinned(s.pinned);setLabels(s.labels.join(", "));setInboxStatus(s.inbox_status);if(initial){setText(s.draft_text??"");onSessionSelected?.(id)}}};
+  const load=async(id:string,initial=false)=>{if(selectedId.current!==id)return null;const version=++loadVersion.current;const s=await request<Session>(`/api/sessions/${encodeURIComponent(id)}`,token);if(mounted.current&&selectedId.current===id&&version===loadVersion.current){setSelected(s);setTitle(s.title);setPinned(s.pinned);setLabels(s.labels.join(", "));setInboxStatus(s.inbox_status);if(initial){setText(drafts.current.get(id)??s.draft_text??"");drafts.current.delete(id);onSessionSelected?.(id)}return s}return null};
   const selectSession=async(id:string)=>{
     if(id===selectedId.current)return;
+    const prior=selectedId.current;const priorDraft=queuedRef.current?.sid===prior?queuedRef.current.text:text;
+    if(prior&&priorDraft.trim()){drafts.current.set(prior,priorDraft);if(drafts.current.size>10){const first=drafts.current.keys().next().value;if(first)drafts.current.delete(first)}}
+    clearQueue(false);setMobileSessions(false);setMobileDetails(false);setMobileAttachments(false);
     selectedId.current=id;++loadVersion.current;
     followLatest.current=true;setHasNew(false);setText("");setNotice("");setError("");setStream(null);setSelected(null);setTitle("");setBranch(null);setAttachmentId("");setFileOptions([]);setFilePath("");setAttachmentPreview(null);
     await cancelStream().catch(()=>{});
@@ -77,13 +87,15 @@ export function Workbench({token,request,stopped,onPrepare,requestedSession,onSe
   const attachFile=()=>selected&&attachmentPreview&&action(async()=>{
     const a=await request<Attachment>(`/api/sessions/${selected.id}/attachments/attach`,token,{method:"POST",body:JSON.stringify({path:attachmentPreview.path,approval_token:attachmentPreview.approval_token,confirm:true})});if(selectedId.current===selected.id){setAttachmentPreview(null);await load(selected.id);if(selectedId.current===selected.id)setAttachmentId(a.id)}
   },"Registered local snapshot verified and attached. It remains untrusted text; send explicitly to use it.");
-  const send=async()=>{
-    if(!selected||selected.archived||stopped||busy||active.current||!text.trim())return;
-    followLatest.current=true;setHasNew(false);const sid=selected.id,submitted=text.trim(),run={sid,controller:new AbortController(),started:false,cancelled:false};
+  const sendPrompt=async(sid:string,submitted:string,snapshot:string)=>{
+    if(active.current||stoppedRef.current||!mounted.current||selectedId.current!==sid)return;
+    followLatest.current=true;setHasNew(false);
+    const run={sid,controller:new AbortController(),started:false,cancelled:false};
     active.current=run;setStream({sid,prompt:submitted,draft:"",phase:"Connecting"});setError("");setNotice("");
-    let finished=false,terminalStatus="";
+    let finished=false,terminalStatus="",assistantId:string|null=null,accepted=false;
+    let saved:Session|null=null;
     try{
-      const response=await fetch(`/api/sessions/${encodeURIComponent(sid)}/stream`,{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json",Accept:"text/event-stream"},body:JSON.stringify({text:submitted,...(attachmentId?{attachment_id:attachmentId}:{})}),credentials:"same-origin",cache:"no-store",signal:run.controller.signal});
+      const response=await fetch(`/api/sessions/${encodeURIComponent(sid)}/stream`,{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json",Accept:"text/event-stream"},body:JSON.stringify({text:submitted,...(snapshot?{attachment_id:snapshot}:{})}),credentials:"same-origin",cache:"no-store",signal:run.controller.signal});
       await consumeSSE(response,({event,data})=>{
         if(active.current!==run||run.cancelled||!mounted.current)return;
         if(event==="start"){
@@ -96,43 +108,67 @@ export function Workbench({token,request,stopped,onPrepare,requestedSession,onSe
         }else if(event==="done"){
           if(data.session_id!==sid)throw new Error("Chat session mismatch");
           finished=true;terminalStatus=typeof data.model_status==="string"?data.model_status:"unknown";
-          if(selectedId.current===sid)setNotice(data.assistant?"Reply saved. No task executed.":`Message saved - model: ${terminalStatus}`);
+          const assistant=data.assistant;if(assistant&&typeof assistant==="object"&&"id" in assistant&&typeof assistant.id==="string")assistantId=assistant.id;
+          setStream(current=>current?.sid===sid?{...current,phase:"Verifying saved reply"}:current);
+          if(selectedId.current===sid)setNotice(data.assistant?"Checking saved reply. No task executed.":`Message saved - model: ${terminalStatus}`);
         }else if(event==="error"){throw new Error(typeof data.detail==="string"?data.detail:"Chat stream failed")}
       });
+      accepted=true;
     }catch(e){if(!run.cancelled&&mounted.current&&selectedId.current===sid)setError(err(e))}
     finally{
       if(mounted.current&&selectedId.current===sid){
+        if(!run.started)setText(current=>current.trim()?current:submitted);
         if(run.cancelled)setNotice("Cancellation requested. Saved history below is authoritative.");
         else if(!finished&&run.started)setNotice("Connection interrupted. Refreshing saved history.");
-        // The authoritative session is fetched after completion or disconnect.
-        await load(sid).catch(e=>{if(mounted.current&&selectedId.current===sid)setError(err(e))});
+        saved=await load(sid).catch(e=>{if(mounted.current&&selectedId.current===sid)setError(err(e));return null});
         if(mounted.current&&selectedId.current===sid)setStream(null);
       }
       if(active.current===run)active.current=null;
+      const q=queuedRef.current;
+      if(q?.sid===sid){
+        const dispatch=accepted&&canDispatchFollowup(q,{sid,selectedId:selectedId.current,mounted:mounted.current,stopped:stoppedRef.current,cancelled:run.cancelled,terminalStatus,assistantId,savedMessages:saved?.messages??null})&&saved?.archived===false;
+        clearQueue(!dispatch&&mounted.current&&selectedId.current===sid);
+        if(dispatch){setNotice("Verified previous reply. Sending queued follow-up.");void sendPrompt(sid,q.text,"");return;}
+        if(mounted.current&&selectedId.current===sid)setNotice("Follow-up returned to your draft; preceding reply was not verified.");
+      }else if(accepted&&assistantId&&saved?.messages?.some(m=>m.id===assistantId&&m.role==="assistant"&&m.status==="completed")&&mounted.current&&selectedId.current===sid)setNotice("Reply saved. No task executed.");
       if(mounted.current)await list().catch(()=>{});
     }
   };
+  const send=()=>{
+    if(!selected||selected.archived||stopped||busy||!text.trim())return;
+    const run=active.current;
+    if(run){
+      if(run.sid!==selected.id||!run.started||run.cancelled||queuedRef.current)return;
+      const q={sid:selected.id,text:text.trim()};queuedRef.current=q;setQueued(q);setText("");
+      setNotice("One follow-up held in this open chat; not sent yet. It will send only after the exact prior reply is verified.");return;
+    }
+    void sendPrompt(selected.id,text.trim(),attachmentId);
+  };
   return <section className="panel inbox-panel"><div className="panel-title"><div><span className="eyebrow">MULTI-SESSION WORKBENCH</span><h2>Inbox &amp; Chat</h2></div><span className="tag">Local conversations</span></div>
     {error&&<div className="notice error" role="alert">{error}</div>}{notice&&<div className="notice" role="status">{notice}</div>}
-    <div className="inbox-grid"><aside className="session-pane">
+    {selected&&<div className="chat-mobile-controls"><div><strong>{selected.title}</strong><small>Local conversation</small></div><button type="button" className="btn secondary small" aria-expanded={mobileSessions} onClick={()=>setMobileSessions(v=>!v)}>{mobileSessions?"Hide conversations":"Conversations"}</button></div>}
+    <div className="inbox-grid"><aside className="session-pane" data-mobile-open={!selected||mobileSessions}>
       <form onSubmit={e=>{e.preventDefault();void create()}}><label htmlFor="session-new">New session title</label><input id="session-new" placeholder="Optional title" maxLength={120} value={newTitle} onChange={e=>setNewTitle(e.target.value)}/><button className="btn primary" disabled={busy||stopped||!!stream}>+ New session</button></form>
       <label htmlFor="session-search">Find conversations</label><input id="session-search" placeholder="Search titles and messages" value={search} onChange={e=>setSearch(e.target.value)}/><label className="check-row"><input type="checkbox" checked={archived} onChange={e=>setArchived(e.target.checked)}/> Include archived</label>
       <label className="check-row"><input type="checkbox" checked={pinnedOnly} onChange={e=>setPinnedOnly(e.target.checked)}/> Pinned only</label><label htmlFor="inbox-filter-status">Filter status</label><select id="inbox-filter-status" value={filterStatus} onChange={e=>setFilterStatus(e.target.value)}><option value="">All statuses</option><option value="open">Open</option><option value="follow_up">Follow up</option><option value="done">Done</option></select><label htmlFor="inbox-filter-label">Exact label</label><input id="inbox-filter-label" value={filterLabel} maxLength={30} onChange={e=>setFilterLabel(e.target.value)}/>
       <div className="session-list">{sessions.map(s=><button key={s.id} disabled={busy} type="button" aria-current={selected?.id===s.id?"true":undefined} className={selected?.id===s.id?"session active":"session"} onClick={()=>void selectSession(s.id)}><strong>{s.pinned?"Pinned · ":""}{s.title}</strong><small>{s.inbox_status.replaceAll("_"," ")}{s.labels.length?" · "+s.labels.join(", "):""}</small><small>{stamp(s.updated_at)} {s.archived?" · Archived":""}</small></button>)}
       {!sessions.length&&<p className="fine">No matching sessions.</p>}</div>
-    </aside><div className="session-chat">{selected?<><div className="chat-header"><label htmlFor="session-title">Session title</label><div className="chat-title-row"><input id="session-title" value={title} maxLength={120} onChange={e=>setTitle(e.target.value)}/><button className="btn secondary small" disabled={busy||!!stream||!title.trim()||title===selected.title} onClick={()=>void rename()}>Rename</button></div><div className="settings-actions"><button className="btn secondary small" disabled={busy||!!stream} onClick={()=>void archive()}>{selected.archived?"Unarchive":"Archive"}</button><button className="btn subtle-danger small" disabled={busy||!!stream} onClick={()=>setDeleteId(selected.id)}>Delete session</button></div>
+    </aside><div className="session-chat">{selected?<><button type="button" className="btn secondary small chat-mobile-toggle" aria-expanded={mobileDetails} onClick={()=>setMobileDetails(v=>!v)}>{mobileDetails?"Hide session settings":"Session settings"}</button><div className="chat-header" data-mobile-open={mobileDetails}><label htmlFor="session-title">Session title</label><div className="chat-title-row"><input id="session-title" value={title} maxLength={120} onChange={e=>setTitle(e.target.value)}/><button className="btn secondary small" disabled={busy||!!stream||!title.trim()||title===selected.title} onClick={()=>void rename()}>Rename</button></div><div className="settings-actions"><button className="btn secondary small" disabled={busy||!!stream} onClick={()=>void archive()}>{selected.archived?"Unarchive":"Archive"}</button><button className="btn subtle-danger small" disabled={busy||!!stream} onClick={()=>setDeleteId(selected.id)}>Delete session</button></div>
       <div className="settings-actions"><label className="check-row"><input type="checkbox" checked={pinned} onChange={e=>setPinned(e.target.checked)} disabled={busy||stopped||!!stream}/> Pin session</label><label htmlFor="inbox-status">Inbox status</label><select id="inbox-status" value={inboxStatus} onChange={e=>setInboxStatus(e.target.value)} disabled={busy||stopped||!!stream}><option value="open">Open</option><option value="follow_up">Follow up</option><option value="done">Done</option></select><label htmlFor="inbox-labels">Labels (comma separated)</label><input id="inbox-labels" maxLength={155} value={labels} onChange={e=>setLabels(e.target.value)} disabled={busy||stopped||!!stream}/><button className="btn secondary small" disabled={busy||stopped||!!stream} onClick={()=>void saveInbox()}>Save inbox details</button></div>
       {selected.branch_source_session_id&&<p className="fine">Private branch from a saved user message. {selected.branch_copied_messages??0} preceding messages copied (maximum 40). Parent history preserved; attachments not copied.</p>}</div>
+      {taskProgress&&<ChatTaskProgress {...taskProgress} stopped={stopped} onOpenTask={onOpenTask}/>}
       <div ref={chatMessages} className="chat-messages" aria-label="Conversation messages" role="region" tabIndex={0} onScroll={()=>{const node=chatMessages.current;if(node){followLatest.current=node.scrollHeight-node.scrollTop-node.clientHeight<48;if(followLatest.current)setHasNew(false)}}}>{(selected.messages??[]).map(m=><article key={m.id} className={"chat-message "+(m.role==="user"?"user":"assistant")}><div className="record-head"><span className="task-speaker"><span className="speaker-icon">{m.role==="user"?"Y":"✦"}</span>{m.role==="user"?"YOU":"ASSISTANT"}</span><span className="chip">{m.status}</span></div><p className="prewrap">{m.text}</p><small>{stamp(m.created_at)}</small>{m.attachment_id&&<small>Selected local snapshot: {selected.attachments?.find(a=>a.id===m.attachment_id)?.path??"Recorded attachment"}</small>}{m.role==="user"&&<><button className="btn secondary small" disabled={stopped||!!stream} onClick={()=>onPrepare(m.text)}>Prepare as task</button><button className="btn secondary small" disabled={stopped||busy||!!stream} onClick={()=>setBranch({messageId:m.id,title:("Branch: "+selected.title).slice(0,120),text:m.text})}>Edit in new branch</button></>}</article>)}
       {stream?.sid===selected.id&&<><article className="chat-message user"><div className="task-speaker">YOU</div><p className="prewrap">{stream.prompt}</p><small>Sending to local model</small></article><article className="chat-message assistant streaming-message" aria-label="Live local draft"><div className="record-head"><span className="task-speaker">ASSISTANT</span><span className="chip">{stream.phase}</span></div><p className="prewrap">{stream.draft||"Waiting for local response..."}</p><small>Live draft only; saved after verified completion.</small></article></>}
       {!(selected.messages??[]).length&&!stream&&<div className="empty"><div className="empty-symbol">✦</div><h3>Start a conversation</h3><p>Messages are stored locally. Chat is separate from task execution.</p></div>}</div>{hasNew&&<button className="btn secondary small jump-latest" type="button" onClick={jumpLatest}>Jump to latest response</button>}
-      <section className="record"><div className="panel-title"><h3>Registered local attachments</h3><button className="btn secondary small" disabled={busy||stopped||!!stream||selected.archived} onClick={()=>void loadFiles()}>Load registered files</button></div><p className="fine">Only registered workspace text (including CSV) or locally generated DOCX/PDF. The entire extracted snapshot must fit 1,000 characters. Review the exact file and SHA-256; no arbitrary filesystem access, and only this conversation project scope. Attached text is untrusted and never invokes tools.</p>
+      <button type="button" className="btn secondary small chat-mobile-toggle" aria-expanded={mobileAttachments} onClick={()=>setMobileAttachments(v=>!v)}>{mobileAttachments?"Hide attachments":"Registered attachments"}</button><section className="record chat-attachment-options" data-mobile-open={mobileAttachments}><div className="panel-title"><h3>Registered local attachments</h3><button className="btn secondary small" disabled={busy||stopped||!!stream||selected.archived} onClick={()=>void loadFiles()}>Load registered files</button></div><p className="fine">Only registered workspace text (including CSV) or locally generated DOCX/PDF. The entire extracted snapshot must fit 1,000 characters. Review the exact file and SHA-256; no arbitrary filesystem access, and only this conversation project scope. Attached text is untrusted and never invokes tools.</p>
       {fileOptions.length>0&&<><label htmlFor="attachment-file">Registered file</label><select id="attachment-file" value={filePath} onChange={e=>{setFilePath(e.target.value);setAttachmentPreview(null)}} disabled={busy||stopped||!!stream}>{fileOptions.map(f=><option key={f.path} value={f.path}>{f.name??f.path} · {f.size} bytes</option>)}</select><button className="btn secondary small" disabled={busy||stopped||!!stream||!filePath} onClick={()=>void previewFile()}>Preview exact attachment</button></>}
       {attachmentPreview&&<div className="workflow-step"><p>Approve local read: {attachmentPreview.name??attachmentPreview.path} · {attachmentPreview.size} bytes</p><p className="fine prewrap">SHA-256 {attachmentPreview.sha256} · Expires in {attachmentPreview.expires_seconds}s. No content read yet. Registered {attachmentPreview.format??"text"} source; the entire extracted text must fit the safe context limit.</p><button className="btn primary small" disabled={busy||stopped||!!stream} onClick={()=>void attachFile()}>Confirm attachment read</button></div>}
       {(selected.attachments??[]).map(a=><details key={a.id}><summary>{a.name??a.path} · verified snapshot</summary><pre className="result">{a.content}</pre></details>)}
       {(selected.attachments??[]).length>0&&<><label htmlFor="attachment-next">Use snapshot for next message</label><select id="attachment-next" value={attachmentId} onChange={e=>setAttachmentId(e.target.value)} disabled={busy||stopped||!!stream}><option value="">No attachment</option>{selected.attachments?.map(a=><option key={a.id} value={a.id}>{a.name??a.path}</option>)}</select></>}
       </section>
-      <form onSubmit={e=>{e.preventDefault();void send()}}><label htmlFor="session-message">Message</label><textarea id="session-message" placeholder={selected.archived?"Unarchive to continue":"Ask the local assistant…"} value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing&&(e.ctrlKey||e.metaKey)){e.preventDefault();void send()}}} maxLength={2000} disabled={selected.archived||stopped||!!stream}/><div className="composer-row"><span>Optional model · no tool execution · Ctrl+Enter sends</span><button className="btn primary" disabled={busy||!!stream||stopped||selected.archived||!text.trim()}>{busy?"Working…":"Send message"}</button>{stream&&<button type="button" className="btn danger" disabled={stream.phase==="Cancelling"} onClick={()=>void cancelStream().catch(()=>{})}>Cancel response</button>}</div></form>
+      <form className="chat-composer" onSubmit={e=>{e.preventDefault();send()}}>
+      {queued&&<div className="chat-queued" role="status"><strong>Follow-up waiting locally (not sent)</strong><p className="prewrap">{queued.text}</p><button type="button" className="btn secondary small" onClick={()=>clearQueue(true)}>Return to draft</button><small>Leaving this chat disarms the queue; switching sessions keeps the draft only while this Inbox is open.</small></div>}
+      <label htmlFor="session-message">{stream?"Next message draft":"Message"}</label><textarea id="session-message" placeholder={selected.archived?"Unarchive to continue":"Ask the local assistant…"} value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing&&(e.ctrlKey||e.metaKey)){e.preventDefault();void send()}}} maxLength={2000} disabled={selected.archived||stopped||!!queued||stream?.phase==="Connecting"||stream?.phase==="Cancelling"}/><div className="composer-row"><span>Optional model · no tool execution · Ctrl+Enter sends</span><button className="btn primary" disabled={busy||stopped||selected.archived||!!queued||!text.trim()||stream?.phase==="Connecting"||stream?.phase==="Cancelling"}>{busy?"Working…":stream?"Send after verified reply":"Send message"}</button>{stream&&<button type="button" className="btn danger" disabled={stream.phase==="Cancelling"||stream.phase==="Verifying saved reply"} onClick={()=>void cancelStream().catch(()=>{})}>Cancel response</button>}</div></form>
     </>:<div className="empty chat-empty"><div className="empty-symbol">✦</div><h3>Select or create a session</h3><p>Keep different conversations separate. Start a task from a message only when you choose.</p></div>}</div></div>
     {branch&&<div className="modal-wrap"><section role="dialog" aria-modal="true" aria-labelledby="branch-title" className="modal"><h2 id="branch-title">Create private conversation branch</h2><p>Keep the original conversation untouched. Copy up to 40 preceding messages, save this edited prompt as a draft, then send only if you choose. Prior attachment snapshots are not copied.</p><label htmlFor="branch-session-title">Branch title</label><input id="branch-session-title" maxLength={120} value={branch.title} onChange={e=>setBranch({...branch,title:e.target.value})}/><label htmlFor="branch-message">Edited branch prompt</label><textarea id="branch-message" maxLength={2000} value={branch.text} onChange={e=>setBranch({...branch,text:e.target.value})}/><div className="settings-actions"><button className="btn secondary" disabled={busy} onClick={()=>setBranch(null)}>Cancel</button><button className="btn primary" disabled={busy||stopped||!branch.text.trim()} onClick={()=>void makeBranch()}>Confirm private branch</button></div></section></div>}
     {deleteId&&<div className="modal-wrap"><section role="dialog" aria-modal="true" aria-labelledby="session-delete-title" className="modal"><h2 id="session-delete-title">Delete this session?</h2><p>Remove this conversation and its saved messages. Separate tasks and artifacts are unaffected.</p><div className="settings-actions"><button className="btn secondary" onClick={()=>setDeleteId(null)}>Cancel</button><button className="btn danger" disabled={busy} onClick={()=>void remove()}>Confirm session delete</button></div></section></div>}
