@@ -29,7 +29,7 @@ class IsolatedWorker:
                 if resource.get('isolated_worker_allowed',default_allowed) is not True:
                     raise IsolationDeferred('Isolated worker temporarily deferred')
             script=Path(__file__).with_name('isolated_worker_child.py').resolve(strict=True)
-            proc=subprocess.Popen([sys.executable,'-I','-B',str(script)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,cwd=script.parent,env=self._environment(),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
+            proc=subprocess.Popen([(sys._base_executable if os.name=='nt' and sys.prefix!=sys.base_prefix else sys.executable),'-I','-B',str(script)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,cwd=script.parent,env=self._environment(),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
             self.children[rid]=(jid,proc)
             return proc
     @staticmethod
