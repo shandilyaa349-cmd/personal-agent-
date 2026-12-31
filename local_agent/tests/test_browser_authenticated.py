@@ -3,6 +3,7 @@ import http.client
 import importlib.util
 from pathlib import Path
 import tempfile
+import time
 import unittest
 
 from fastapi.testclient import TestClient
@@ -13,6 +14,25 @@ from local_agent.browser_session import _chrome_path
 
 
 class AuthBrowserPolicyTests(unittest.TestCase):
+    def test_lab_challenge_expiry_attempt_cap_and_replay(self):
+        portal = Portal(lambda: False)
+        token = portal.begin_challenge()
+        portal.challenge["until"] = time.monotonic() - 1
+        self.assertIsNone(portal.verify_challenge(token, "000000"))
+        with self.assertRaises(RuntimeError):
+            portal.owner_code()
+        token = portal.begin_challenge()
+        code = portal.owner_code()["lab_code"]
+        for _ in range(3):
+            self.assertIsNone(portal.verify_challenge(token, "000000"))
+        self.assertIsNone(portal.verify_challenge(token, code))
+        token = portal.begin_challenge()
+        code = portal.owner_code()["lab_code"]
+        self.assertIsNotNone(portal.verify_challenge(token, code))
+        self.assertIsNone(portal.verify_challenge(token, code))
+        self.assertEqual(portal.snapshot()["successful_mfa"], 1)
+        self.assertEqual(portal.snapshot()["failed_mfa"], 3)
+
     def test_proxy_rejects_other_destinations_and_methods(self):
         portal = Portal(lambda: False)
         with serve(portal.handler()) as site, serve(portal.proxy_handler(site.server_port)) as proxy:
@@ -53,6 +73,22 @@ class AuthBrowserAcceptance(unittest.TestCase):
                 page.locator("#secret").fill("local-demo-only")
                 with page.expect_navigation(wait_until="domcontentloaded"):
                     page.get_by_role("button", name="Sign in to disposable lab").click()
+                self.assertEqual(page.locator("h1").inner_text(), "Separate synthetic lab verification")
+                scope_id = service.current.id
+                lab = client.post(base + "/mfa-code", json={"scope_id": scope_id, "confirm": True})
+                self.assertEqual(lab.status_code, 200, lab.text[:100])
+                code = lab.json()["lab_code"]
+                self.assertTrue(lab.json()["synthetic_only"])
+                self.assertEqual(page.goto(origin + "/account").status, 401)
+                page.goto(origin + "/mfa")
+                page.locator("#code").fill("000000")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.get_by_role("button", name="Verify synthetic lab code").click()
+                self.assertEqual(page.locator("h1").inner_text(), "Synthetic lab challenge rejected")
+                page.goto(origin + "/mfa")
+                page.locator("#code").fill(code)
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.get_by_role("button", name="Verify synthetic lab code").click()
                 self.assertEqual(page.locator("#verified").inner_text(), "Synthetic account session verified")
                 for url in (origin + "/forbidden", "http://127.0.0.1:1/login", "https://forbidden.personal-agent.invalid/"):
                     with self.assertRaises(Error):
@@ -75,6 +111,10 @@ class AuthBrowserAcceptance(unittest.TestCase):
                 self.assertEqual(start.json()["state"], "owner_takeover")
                 self.assertEqual(start.json()["receipts"]["successful_logins"], 1)
                 self.assertEqual(start.json()["receipts"]["failed_logins"], 1)
+                self.assertEqual(start.json()["receipts"]["primary_logins"], 1)
+                self.assertEqual(start.json()["receipts"]["failed_mfa"], 1)
+                self.assertEqual(start.json()["receipts"]["successful_mfa"], 1)
+                self.assertEqual(client.post(base + "/mfa-code", json={"scope_id": scope, "confirm": True}).status_code, 409)
                 self.assertEqual(client.post(base + "/start", json={"confirm": True, "token": token}).status_code, 400)
                 self.assertEqual(client.post(base + "/return", json={"scope_id": "0"*32, "confirm": True}).status_code, 400)
                 req = {"scope_id": scope, "confirm": True}
@@ -114,6 +154,8 @@ class AuthBrowserAcceptance(unittest.TestCase):
                 stop = client.post("/api/stop")
                 self.assertEqual(stop.status_code, 200, stop.text[:200])
                 self.assertTrue(client.get(base + "/status").json()["closed"])
+                self.assertIsNone(service.current.portal.challenge)
+                self.assertIsNone(service.current.portal.cookie_hash)
                 self.assertFalse(list(root.glob("auth-browser-*")))
                 self.assertEqual(client.post("/api/resume").status_code, 200)
                 self.assertEqual(client.post(base + "/restart", json=req).status_code, 409)

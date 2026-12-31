@@ -18,6 +18,7 @@ import threading
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -34,6 +35,10 @@ Never enter a real account or password.</p><form action="/signin" method="post" 
 <button type="submit">Sign in to disposable lab</button></form></body></html>"""
 ACCOUNT = b"""<!doctype html><html><head><title>Authenticated local lab</title></head>
 <body><h1>Authenticated local lab</h1><p id="verified">Synthetic account session verified</p></body></html>"""
+MFA_PAGE = b"""<!doctype html><html><head><title>Disposable lab verification</title></head>
+<body><h1>Separate synthetic lab verification</h1><p>Get the synthetic challenge from the owner controls. Never enter a real OTP.</p>
+<form action="/mfa-verify" method="post" autocomplete="off"><label>Lab code <input name="code" id="code" maxlength="6" type="password" autocomplete="off" required></label>
+<button>Verify synthetic lab code</button></form><a href="/login">Restart lab sign-in</a></body></html>"""
 LAB_ACCOUNT = "lab-owner"
 LAB_PASSWORD = "local-demo-only"
 CSP = "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
@@ -60,12 +65,14 @@ class Portal:
         self.cookie_hash = None
         self.lock = threading.Lock()
         self.counts = {"successful_logins": 0, "failed_logins": 0, "authenticated_reads": 0,
-                       "blocked_network": 0, "mock_reservations": 0, "mock_receipt_reads": 0}
+                       "blocked_network": 0, "mock_reservations": 0, "mock_receipt_reads": 0,
+                       "primary_logins": 0, "failed_mfa": 0, "successful_mfa": 0}
         self.lease = True
         self.origin = None
         self.permit = None
         self.quote = None
         self.receipt = None
+        self.challenge = None
 
     def _record(self, key):
         with self.lock:
@@ -79,8 +86,46 @@ class Portal:
         return not self.stopped() and (
             (method == "GET" and target == "/account") or
             (not self.lease and self.permit == (method, target)) or
-            (self.lease and (method, target) in {("GET", "/login"), ("POST", "/signin")})
+            (self.lease and (method, target) in {("GET", "/login"), ("POST", "/signin"), ("GET", "/mfa"), ("POST", "/mfa-verify")})
         )
+
+    def owner_code(self):
+        with self.lock:
+            challenge = self.challenge
+            if (self.stopped() or not self.lease or not challenge or challenge["until"] <= time.monotonic()
+                    or challenge["attempts"] >= 3):
+                raise RuntimeError("No active synthetic challenge; sign in with the lab credential first")
+            return {"lab_code": challenge["code"], "synthetic_only": True,
+                    "expires_seconds": max(0, int(challenge["until"] - time.monotonic()))}
+
+    def begin_challenge(self):
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            self.cookie_hash = None
+            self.challenge = {"cookie": hashlib.sha256(token.encode()).digest(),
+                              "code": str(secrets.randbelow(900000) + 100000),
+                              "until": time.monotonic() + 60, "attempts": 0}
+            self.counts["primary_logins"] += 1
+        return token
+
+    def verify_challenge(self, token, code):
+        with self.lock:
+            ch = self.challenge
+            if (not ch or ch["until"] <= time.monotonic() or ch["attempts"] >= 3
+                    or not token or not hmac.compare_digest(hashlib.sha256(token.encode()).digest(), ch["cookie"])):
+                return None
+            ch["attempts"] += 1
+            if not (len(code) == 6 and code.isascii() and code.isdigit() and hmac.compare_digest(code, ch["code"])):
+                self.counts["failed_mfa"] += 1
+                if ch["attempts"] >= 3:
+                    self.challenge = None
+                return None
+            self.challenge = None
+            raw = secrets.token_urlsafe(32)
+            self.cookie_hash = hashlib.sha256(raw.encode()).digest()
+            self.counts["successful_mfa"] += 1
+            self.counts["successful_logins"] += 1
+            return raw
 
     def make_quote(self, quantity, scope):
         quote = {"item": "Synthetic lab crate", "quantity": quantity, "currency": "USD",
@@ -126,10 +171,16 @@ class Portal:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def cookie(self, name):
+                try:
+                    value = SimpleCookie(self.headers.get("Cookie", "")).get(name)
+                    return value.value if value else ""
+                except CookieError:
+                    return ""
+
             def authenticated(self):
-                cookie = self.headers.get("Cookie", "")
-                raw = cookie.removeprefix("lab_session=")
-                return (cookie.startswith("lab_session=") and len(raw) == 43 and portal.cookie_hash
+                raw = self.cookie("lab_session")
+                return (len(raw) == 43 and portal.cookie_hash
                         and hmac.compare_digest(hashlib.sha256(raw.encode()).digest(), portal.cookie_hash))
 
             def do_GET(self):
@@ -137,6 +188,8 @@ class Portal:
                     return self.answer(403, b"Not allowed")
                 if self.path == "/login":
                     return self.answer(200, LOGIN)
+                if self.path == "/mfa":
+                    return self.answer(200, MFA_PAGE)
                 if not self.authenticated():
                     return self.answer(401, b"<h1>Authentication required</h1>")
                 if self.path.startswith("/quote?"):
@@ -162,6 +215,13 @@ class Portal:
                         raise ValueError()
                     fields = parse_qs(self.rfile.read(size).decode("ascii"), strict_parsing=True,
                                       max_num_fields=2)
+                    if self.path == "/mfa-verify":
+                        code = fields.get("code", [""])[0]
+                        raw = portal.verify_challenge(self.cookie("lab_challenge"), code) if set(fields) == {"code"} and len(fields["code"]) == 1 else None
+                        if not raw:
+                            return self.answer(403, b"<h1>Synthetic lab challenge rejected</h1><a href='/mfa'>Try lab verification again</a>")
+                        return self.answer(200, ACCOUNT,
+                                           "lab_session=" + raw + "; Path=/; Max-Age=300; HttpOnly; SameSite=Strict")
                     if self.path == "/mock-reserve":
                         if not self.authenticated():
                             return self.answer(401, b"Authentication required")
@@ -179,15 +239,13 @@ class Portal:
                     if fields != {"account": [LAB_ACCOUNT], "secret": [LAB_PASSWORD]}:
                         raise ValueError()
                 except (ValueError, UnicodeError):
-                    if self.path == "/mock-reserve":
-                        return self.answer(403, b"Mock request rejected")
+                    if self.path in ("/mock-reserve", "/mfa-verify"):
+                        return self.answer(403, b"Lab request rejected")
                     portal._record("failed_logins")
                     return self.answer(403, b"<h1>Synthetic credential rejected</h1><a href='/login'>Try again</a>")
-                raw = secrets.token_urlsafe(32)
-                portal.cookie_hash = hashlib.sha256(raw.encode()).digest()
-                portal._record("successful_logins")
-                return self.answer(200, ACCOUNT,
-                                   "lab_session=" + raw + "; Path=/; Max-Age=300; HttpOnly; SameSite=Strict")
+                raw = portal.begin_challenge()
+                return self.answer(200, MFA_PAGE,
+                                   "lab_challenge=" + raw + "; Path=/; Max-Age=60; HttpOnly; SameSite=Strict")
 
         return Site
 
@@ -325,6 +383,15 @@ class AuthBrowser:
             if not session or not hmac.compare_digest(req.scope_id, session.id):
                 raise ValueError("Browser scope mismatch")
         return session.call(action, req)
+
+    def mfa_code(self, req):
+        if not req.confirm:
+            raise ValueError("Confirm showing synthetic lab code only")
+        with self.lock:
+            session = self.current
+            if not session or req.scope_id != session.id:
+                raise ValueError("Browser scope mismatch")
+            return session.portal.owner_code()
 
     def stop(self):
         with self.lock:
@@ -525,6 +592,12 @@ class BrowserRun:
         except Exception:
             self.state = "failed"
         finally:
+            with self.portal.lock:
+                self.portal.challenge = None
+                self.portal.cookie_hash = None
+                self.portal.quote = None
+                self.portal.receipt = None
+                self.portal.permit = None
             self.closed = bool((profile is None or not profile.exists()) and ctx is None and
                                (context_closed or profile is None))
             self.state = "closed" if self.closed else "cleanup_unconfirmed"
@@ -563,6 +636,10 @@ def install_auth_browser(app, engine, policy, auth, call):
     @app.post(base + "/restart", dependencies=[Depends(auth)])
     def restart(req: Session):
         return call(service.action, req, "restart")
+
+    @app.post(base + "/mfa-code", dependencies=[Depends(auth)])
+    def mfa_code(req: Session):
+        return call(service.mfa_code, req)
 
     @app.post(base + "/quote", dependencies=[Depends(auth)])
     def quote(req: QuoteRequest):
