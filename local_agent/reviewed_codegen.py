@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 
 OPERATORS = {"add": "+", "subtract": "-", "multiply": "*"}
@@ -129,7 +130,7 @@ class Quarantine:
         import secrets
         review["challenge"] = secrets.token_hex(16)
         review["review_sha256"] = digest(exact_json(review).encode())
-        self.pending = review
+        self.pending = (review, time.monotonic() + 180)
         return json.loads(exact_json(review))
 
     def _run(self, program, input_value=None):
@@ -156,6 +157,10 @@ class Quarantine:
                 process.kill()
                 process.communicate(timeout=2)
                 raise RuntimeError("Build worker timed out") from None
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate(timeout=2)
             if process.returncode not in (0,3) or len(output)>4096:
                 raise RuntimeError("Worker exit unverified")
             receipt = json.loads(output)
@@ -171,8 +176,11 @@ class Quarantine:
                 "scratch_removed":not root.exists(), "independent_process":process.pid!=os.getpid()}
 
     def build(self, exact_review):
-        reviewed, self.pending = self.pending, None
-        if not reviewed or exact_review != reviewed["review_sha256"]:
+        pending, self.pending = self.pending, None
+        if not pending or time.monotonic() >= pending[1]:
+            raise ValueError("Exact review expired or unavailable")
+        reviewed = pending[0]
+        if exact_review != reviewed["review_sha256"]:
             raise ValueError("Exact review required")
         self.registered = None
         receipt = self._run(reviewed["program"])
@@ -223,7 +231,7 @@ def main():
                     q.enable(approval)
                     print("Enter one reviewed integer input:",flush=True)
                     print(json.dumps(q.run(approval,int(sys.stdin.readline(16))),indent=2),flush=True)
-    except (ValueError,RuntimeError,OSError):
+    except (ValueError,RuntimeError,OSError,KeyboardInterrupt):
         q.stop()
         print("Request refused or build failed; no active tool retained.",file=sys.stderr)
         return 1

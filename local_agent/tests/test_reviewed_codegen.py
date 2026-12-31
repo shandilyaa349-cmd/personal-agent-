@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest.mock import patch
 from local_agent.reviewed_codegen import Quarantine
 
 def program(value=3):
@@ -31,6 +32,13 @@ class ActualReviewedCodegen(unittest.TestCase):
         self.assertTrue(x["scratch_removed"])
         q.stop()
         with self.assertRaises(ValueError):q.run(fix["review_sha256"],5)
+
+    def test_expired_review(self):
+        q=Quarantine()
+        draft=q.preview(program())
+        with patch("local_agent.reviewed_codegen.time.monotonic",return_value=10**20):
+            with self.assertRaises(ValueError):q.build(draft["review_sha256"])
+        with self.assertRaises(ValueError):q.build(draft["review_sha256"])
 
     def test_wrong_replay_schema_and_out_of_bounds(self):
         q=Quarantine()
