@@ -16,8 +16,11 @@ from local_agent import document_extract
 class ArtifactAttachmentTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-        self.root=Path(self.tmp.name)
+        # Windows hosted TEMP may use an alias/short-name path. Direct fixture
+        # artifact creation must use the same canonical owner root as Engine.
+        self.root=Path(self.tmp.name).resolve(strict=True)
         self.app=create_app(self.root);self.c=TestClient(self.app)
+        self.assertEqual(self.root,self.app.state.engine.root)
         self.h={"Authorization":"Bearer "+self.app.state.engine.token}
     def post(self,path,body):return self.c.post(path,headers=self.h,json=body)
     def get(self,path):return self.c.get(path,headers=self.h)
