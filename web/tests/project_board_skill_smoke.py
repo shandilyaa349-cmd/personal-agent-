@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix="project-board-skill-ui-") as temp:
             skills.get_by_label("Run title").fill("Browser reviewed note")
             skills.get_by_label("Run content").fill("Portable UI exact preview")
             skills.get_by_role("button",name="Test exact skill (dry run)").click()
-            expect(skills.get_by_role("heading",name="Exact steps - not executed")).to_be_visible()
+            expect(skills.get_by_role("heading",name="Exact steps — not executed")).to_be_visible()
             assert get("/api/custom-skills")["skills"][0]["test_count"]==1
             assert len(list((base/"target"/"notes").glob("*.txt")))==0
             page.get_by_role("button",name="Projects",exact=True).click()
