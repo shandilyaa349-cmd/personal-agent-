@@ -72,7 +72,11 @@ def validate_objective(steps,project_id=None):
         elif role=='document' and keys=={'kind','title','body'} and args['kind'] in ('document','pdf','spreadsheet','presentation'):clean={'kind':args['kind'],'title':text('title',120),'body':text('body')}
         elif role=='communication' and keys=={'subject','body'}:clean={'subject':text('subject',120),'body':text('body')}
         elif role=='automation' and keys=={'seconds','text'} and type(args['seconds']) is int and 1<=args['seconds']<=999:clean={'seconds':args['seconds'],'text':text('text',1000)}
-        elif role=='verification' and args.get('kind')=='requirements':clean=requirements.clean(args)
+        elif role=='verification' and args.get('kind')=='requirements':
+            if 'backend' in args:
+                from .langchain_local import clean_review
+                clean=clean_review(args)
+            else:clean=requirements.clean(args)
         elif role=='verification' and keys=={'artifact_id'} and isinstance(args['artifact_id'],str) and re.fullmatch('[a-f0-9]{32}',args['artifact_id']):clean={'artifact_id':args['artifact_id']}
         elif role in ('verification','recovery') and keys=={'stage_id'} and isinstance(args['stage_id'],str) and args['stage_id'] in deps:clean={'stage_id':args['stage_id']}
         elif role=='resource_optimization' and not keys:clean={}
@@ -250,8 +254,9 @@ def parse_commands(commands,project_id=None,*,allow_public=False):
             parts=raw.split('|',1);role='research';args={'url':parts[0].strip(),'query':parts[1].strip() if len(parts)==2 else 'Retrieve public source evidence'}
         elif allow_public and raw.lower().startswith('analyst:'):role='model_analyst';args={'question':raw[8:].strip()}
         elif allow_public and raw.lower().startswith('critic:'):role='model_critic';args={'question':raw[7:].strip()}
-        elif allow_public and re.match(r'(?i)^review (?:requirements|prerequisites):',raw):
-            role='verification';args=requirements.parse_command(raw.split(':',1)[1])
+        elif allow_public and re.match(r'(?i)^review (?:requirements|prerequisites)(?: with langchain)?:',raw):
+            role='verification';prefix,payload=raw.split(':',1);args=requirements.parse_command(payload)
+            if prefix.lower().endswith(' with langchain'):args['backend']='langchain'
         elif allow_public and raw.lower().startswith('inspect code:'):role='software_development';args={'source':raw[13:].strip()}
         elif allow_public and raw.lower().startswith('check syntax:'):role='testing';args={'source':raw[13:].strip()}
         elif allow_public and raw.lower().startswith('security scan:'):role='security';args={'source':raw[14:].strip()}
@@ -517,6 +522,9 @@ class ObjectiveStore:
             return {'memory':counters,'recommendation':'Keep one local model and bounded workers' if available<2*1024**3 else 'Measure memory before increasing concurrency','note':'Observed counters; no resource setting changed'}
         if role in ('verification','recovery'):
             if role=='verification' and args.get('kind')=='requirements':
+                if args.get('backend')=='langchain':
+                    from .langchain_local import execute
+                    return execute(args)
                 return requirements.evaluate(args)
             if 'artifact_id' in args:
                 artifact_id=args['artifact_id']
@@ -553,6 +561,8 @@ class ObjectiveStore:
                                 lines.append('  Checklist item (not executed): '+item['item'])
                     if prior.get('status')=='reviewed_requirements':
                         lines.append('  Prerequisite decision (owner-supplied, not independently verified): '+prior['decision']+' ('+prior['mode']+')')
+                        if prior.get('adapter',{}).get('backend')=='langchain':
+                            lines.append('  Local LangChain Core tool: '+prior['adapter']['tool']+' (version '+prior['adapter']['version']+'; no model or remote tracing)')
                         for item in prior['checks']:
                             lines.append('  Requirement: '+item['name']+' = '+item['state']+(' | Owner evidence: '+item['evidence'] if 'evidence' in item else ''))
                     if prior.get('status')=='local_model_draft' and isinstance(prior.get('draft'),str):
@@ -743,6 +753,12 @@ def install_objectives(app,store,auth,call,choose_model):
     guard=[Depends(auth)]
     @app.get('/api/objectives/roles',dependencies=guard)
     def roles():return {'roles':[{'id':k,'status':v[0],'description':v[1]} for k,v in ROLES.items()]}
+    @app.get('/api/objectives/langchain-status',dependencies=guard)
+    def langchain_status():
+        from .langchain_local import unavailable_reason, VERSION, TRACE_VERSION
+        reason=unavailable_reason()
+        return {'available':reason is None,'reason':reason,'required_langchain_core':VERSION,'required_langsmith':TRACE_VERSION,'scope':'reviewed_local_requirements_only','remote_tracing_permitted':False}
+
     def prepare(req):
         prompt=call(safe_text,req.prompt) if req.prompt is not None else None
         if req.steps is not None:

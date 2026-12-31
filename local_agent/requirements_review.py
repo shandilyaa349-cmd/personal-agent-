@@ -83,6 +83,14 @@ def observe(prior, predicate):
         expected = evaluate({"kind": "requirements", "mode": prior["mode"], "checks": prior["checks"]})
     except (ValueError, TypeError, KeyError):
         raise ValueError("Invalid prerequisite receipt") from None
-    if prior != expected:
+    candidate = prior
+    if "adapter" in prior:
+        # Optional adapter provenance is validated; the native decision and
+        # owner-assertion boundary are still recomputed independently.
+        from .langchain_local import provenance
+        if prior["adapter"] != provenance():
+            raise ValueError("Invalid prerequisite adapter receipt")
+        candidate = {k: v for k, v in prior.items() if k != "adapter"}
+    if candidate != expected:
         raise ValueError("Invalid prerequisite receipt")
     return prior["decision"] == predicate[len("requirements_"):], {"observed_decision": prior["decision"]}
