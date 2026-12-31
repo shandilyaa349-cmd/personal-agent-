@@ -7,22 +7,35 @@ import com.aman.personalagent.MainActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 
-/** Verify the real candidate Activity, never the potentially null UiAutomator package cache. */
-internal fun awaitFocusedCandidate(scenario:ActivityScenario<MainActivity>, expectedPackage:String) {
+/**
+ * Verify the actual candidate lifecycle on the main thread. Window focus is required
+ * before signed phone actions, whose production policy checks focus. For returning
+ * from system activities, the test instead verifies resumed identity and actual
+ * displayed candidate semantics; emulator window focus can remain false despite
+ * the candidate being resumed after Back.
+ */
+private fun awaitCandidateState(scenario:ActivityScenario<MainActivity>, expectedPackage:String,
+    stage:String, requireFocus:Boolean) {
     val deadline=SystemClock.elapsedRealtime()+10_000
-    var focused=false
+    var ready=false
     do {
-        focused=false
+        ready=false
         if(scenario.state==Lifecycle.State.RESUMED) {
-            // Read actual window focus and lifecycle on the app main thread.
             scenario.onActivity { activity ->
-                assertEquals("Expected exact candidate package",expectedPackage,activity.packageName)
-                focused=activity.lifecycle.currentState==Lifecycle.State.RESUMED && activity.hasWindowFocus()
+                assertEquals("[$stage] Expected exact candidate package",expectedPackage,activity.packageName)
+                ready=activity.lifecycle.currentState==Lifecycle.State.RESUMED &&
+                    (!requireFocus || activity.hasWindowFocus())
             }
-            if(focused && scenario.state==Lifecycle.State.RESUMED) break
+            if(ready && scenario.state==Lifecycle.State.RESUMED) break
         }
         SystemClock.sleep(100)
     } while(SystemClock.elapsedRealtime()<deadline)
-    assertEquals("Candidate Activity must actually resume",Lifecycle.State.RESUMED,scenario.state)
-    assertTrue("Candidate Activity must regain actual window focus",focused)
+    assertEquals("[$stage] Candidate ActivityScenario must actually resume",Lifecycle.State.RESUMED,scenario.state)
+    assertTrue("[$stage] Candidate Activity must be "+(if(requireFocus) "resumed and focused" else "resumed"),ready)
 }
+
+internal fun awaitResumedCandidate(scenario:ActivityScenario<MainActivity>, expectedPackage:String,stage:String) =
+    awaitCandidateState(scenario,expectedPackage,stage,false)
+
+internal fun awaitFocusedCandidate(scenario:ActivityScenario<MainActivity>, expectedPackage:String) =
+    awaitCandidateState(scenario,expectedPackage,"background_setup",true)
