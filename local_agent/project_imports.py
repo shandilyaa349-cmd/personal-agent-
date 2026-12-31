@@ -20,12 +20,13 @@ MAX_RECORDS=16
 MAX_TOTAL=3*1024*1024
 MAX_B64=4*((MAX_BYTES+2)//3)
 MAX_BODY=MAX_B64+4096
-FORMATS={"txt","md","csv","json","docx","pdf"}
+FORMATS={"txt","md","csv","json","docx","pdf","png","jpg","jpeg"}
 _SCOPE="project:approved-document-import"
 _ID=re.compile(r"[0-9a-f]{32}\Z")
 _HASH=re.compile(r"[0-9a-f]{64}\Z")
 _WORD="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-_BASIS={"utf8_decoded_codepoint_v1","import_docx_paragraph_text_v1","import_pdf_page_text_v1"}
+_BASIS={"utf8_decoded_codepoint_v1","import_docx_paragraph_text_v1","import_pdf_page_text_v1","import_windows_ocr_en_us_v1"}
+_PAGED={"import_pdf_page_text_v1","import_windows_ocr_en_us_v1"}
 _FIELDS="id,project_id,name,format,size,digest,source,extracted,created_at"
 
 class Input(BaseModel):
@@ -113,8 +114,9 @@ def extraction_record(text,basis,ranges):
         if not isinstance(item,(list,tuple)) or len(item)!=3:raise ValueError("Invalid extraction range")
         page,start,end=item
         if (type(start) is not int or type(end) is not int or not 0<=start<=end<=len(text) or start<previous or
-            (basis=="import_pdf_page_text_v1" and (type(page) is not int or page!=number)) or
-            (basis!="import_pdf_page_text_v1" and (page is not None or len(ranges)!=1 or start!=0 or end!=len(text)))):
+            (basis in _PAGED and (type(page) is not int or page!=number)) or
+            (basis=="import_windows_ocr_en_us_v1" and len(ranges)!=1) or
+            (basis not in _PAGED and (page is not None or len(ranges)!=1 or start!=0 or end!=len(text)))):
             raise ValueError("Invalid extraction ranges")
         checked.append((page,start,end));previous=end
     if checked[0][1]!=0 or checked[-1][2]!=len(text):
@@ -135,6 +137,9 @@ def extract_uploaded(fmt,data,check):
     elif fmt=="pdf":
         from .pdf_import_worker import extract_pdf
         result=extract_pdf(data,check)
+    elif fmt in {"png","jpg","jpeg"}:
+        from .windows_ocr import extract_image
+        result=extract_image(fmt,data,check)
     else:raise ValueError("Unsupported file format")
     check()
     return extraction_record(*result)
@@ -160,7 +165,8 @@ def _verify(row,key):
     meta=_meta(ident,pid,name,fmt,size,digest,created)
     if type(receipt) is not dict or set(receipt)!={"metadata","text","basis","ranges"} or receipt["metadata"]!=meta:
         raise ValueError("Invalid imported extraction receipt or scope binding")
-    expected_basis={"docx":"import_docx_paragraph_text_v1","pdf":"import_pdf_page_text_v1"}.get(fmt,"utf8_decoded_codepoint_v1")
+    expected_basis={"docx":"import_docx_paragraph_text_v1","pdf":"import_pdf_page_text_v1",
+                    "png":"import_windows_ocr_en_us_v1","jpg":"import_windows_ocr_en_us_v1","jpeg":"import_windows_ocr_en_us_v1"}.get(fmt,"utf8_decoded_codepoint_v1")
     if receipt["basis"]!=expected_basis:raise ValueError("Imported extraction basis mismatch")
     return meta,extraction_record(receipt["text"],receipt["basis"],receipt["ranges"])
 
@@ -209,9 +215,16 @@ class Imports:
         def check():
             if not self.review.valid(epoch):raise HTTPException(409,"Import cancelled")
         check()
-        try:text,basis,ranges=extract_uploaded(meta["format"],data,check)
+        reservation=None;policy=self.retrieval.policy
+        try:
+            if policy is not None and meta["format"] in {"pdf","png","jpg","jpeg"}:
+                reservation=policy.try_worker()
+                if reservation is None:raise HTTPException(503,"Local document extraction temporarily deferred by resource policy")
+            text,basis,ranges=extract_uploaded(meta["format"],data,check)
         except (ValueError,RuntimeError,UnicodeError,OSError,RecursionError):
-            raise HTTPException(400,"Document could not be safely extracted; unsupported, encrypted, malformed, or parser unavailable") from None
+            raise HTTPException(400,"Document could not be safely extracted; unsupported, encrypted, malformed, or parser/OCR unavailable") from None
+        finally:
+            if reservation is not None:policy.release(reservation)
         if self.engine.token in text:
             raise HTTPException(400,"Authorization material cannot be imported")
         with self.engine.tx() as c:

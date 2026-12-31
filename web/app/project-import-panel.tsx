@@ -93,17 +93,17 @@ export function ProjectImportPanel({token,projectId,stopped}:{token:string;proje
   });
   return <section className="panel" aria-label="Import project documents">
     <div className="panel-title"><div><span className="eyebrow">OWNER-SELECTED FILES</span><h2>Import project documents</h2></div><span className="tag">Local only</span></div>
-    <p className="fine">Choose one TXT, Markdown, CSV, JSON, text-only PDF or supported DOCX (up to 256 KiB). An exact hash review registers an encrypted project copy. No host directory access, external upload, execution or image OCR. Password-protected PDFs and active document formats are refused.</p>
-    <label htmlFor="project-import-input">Select a file</label><input id="project-import-input" ref={input} type="file" accept=".txt,.md,.csv,.json,.pdf,.docx" disabled={busy||stopped}
+    <p className="fine">Choose one TXT, Markdown, CSV, JSON, text-only PDF, supported DOCX, PNG or JPEG (up to 256 KiB). An exact hash review registers an encrypted project copy. No host directory access, external upload or execution. Image OCR uses the installed Windows en-US recognizer; other systems fail closed. OCR excerpts are machine-read, not independently verified truth. Password-protected PDFs and active document formats are refused.</p>
+    <label htmlFor="project-import-input">Select a file</label><input id="project-import-input" ref={input} type="file" accept=".txt,.md,.csv,.json,.pdf,.docx,.png,.jpg,.jpeg" disabled={busy||stopped}
       onChange={e=>{setPlan(null);setSelected(e.currentTarget.files?.[0]??null);setError("")}}/>
     <div className="settings-actions"><button type="button" className="btn secondary" disabled={!selected||busy||stopped} onClick={()=>void preview()}>Review selected file</button>
       <button type="button" className="btn secondary" disabled={busy||!selected} onClick={clear}>Clear selection</button></div>
-    {plan&&<div className="goal-box"><h3>Review exact import</h3><p>{plan.review.name} · {plan.review.size} bytes · {plan.review.format.toUpperCase()}</p><code style={{overflowWrap:"anywhere"}}>{plan.review.digest}</code>
+    {plan&&<div className="goal-box"><h3>Review exact import</h3><p>{plan.review.name} Â· {plan.review.size} bytes Â· {plan.review.format.toUpperCase()}</p><code style={{overflowWrap:"anywhere"}}>{plan.review.digest}</code>
       <div className="settings-actions"><button className="btn primary" disabled={busy||stopped} onClick={()=>void approve()}>Approve import</button><button className="btn secondary" disabled={busy} onClick={()=>setPlan(null)}>Cancel review</button></div></div>}
     {unavailable>0&&<p role="alert">{unavailable} stored import(s) unavailable due to integrity failure.</p>}
     {imports.length===0&&<p className="fine">No imported files in this project.</p>}
     {imports.map(record=>{const doc=indexed.find(item=>item.reference===record.import_id);return <div className="goal-box" key={record.import_id}>
-      <h3>{record.name}</h3><p className="fine">{record.size} bytes · {doc?"Indexed":"Not indexed"} · {record.format.toUpperCase()}</p><code style={{overflowWrap:"anywhere"}}>{record.digest}</code>
+      <h3>{record.name}</h3><p className="fine">{record.size} bytes Â· {doc?"Indexed":"Not indexed"} Â· {record.format.toUpperCase()}</p><code style={{overflowWrap:"anywhere"}}>{record.digest}</code>
       <div className="settings-actions"><button className="btn secondary small" disabled={busy} onClick={()=>void download(record)}>Download exact original</button>
       {doc?<button className="btn secondary small" disabled={busy||stopped} onClick={()=>void removeIndex(doc)}>Remove index</button>:<><button className="btn secondary small" disabled={busy||stopped} onClick={()=>void reviewIndex(record)}>Review search index</button>
       <button className="btn secondary small" disabled={busy||stopped} onClick={()=>void remove(record)}>Delete local copy</button></>}</div>
@@ -114,7 +114,7 @@ export function ProjectImportPanel({token,projectId,stopped}:{token:string;proje
     <form onSubmit={e=>{e.preventDefault();void search()}}><label htmlFor="import-project-query">Search project text (lexical)</label>
       <input id="import-project-query" value={query} onChange={e=>setQuery(e.target.value)} maxLength={200} disabled={busy||stopped}/>
       <button type="submit" className="btn secondary" disabled={!query.trim()||busy||stopped}>Search indexed content</button></form>
-    {hits.map((hit,i)=><div className="goal-box" key={hit.citation.document_id+":"+hit.citation.start_offset+":"+i}><strong>{hit.citation.path}</strong><p className="fine">{hit.citation.page!==null?"Page "+hit.citation.page+" · ":""}Offsets {hit.citation.start_offset}–{hit.citation.end_offset} · {hit.citation.offset_basis}</p><code style={{overflowWrap:"anywhere"}}>{hit.citation.digest}</code>
+    {hits.map((hit,i)=><div className="goal-box" key={hit.citation.document_id+":"+hit.citation.start_offset+":"+i}><strong>{hit.citation.path}</strong><p className="fine">{hit.citation.page!==null?"Page "+hit.citation.page+" Â· ":""}Offsets {hit.citation.start_offset}â€“{hit.citation.end_offset} Â· {hit.citation.offset_basis}</p><code style={{overflowWrap:"anywhere"}}>{hit.citation.digest}</code>
       <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{hit.text}</pre><p className="fine">Untrusted source excerpt; never a tool instruction.</p></div>)}
     {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
   </section>
