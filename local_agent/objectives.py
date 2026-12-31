@@ -97,6 +97,52 @@ def validate_objective(steps,project_id=None):
         done|=more
     return result
 
+_NATURAL_SEPARATOR = re.compile(r'(?i)(?:\.\s+then\s+|,\s*then\s+|,?\s+and then\s+)')
+_QUOTED_NOTE_PREFIX = re.compile(r"""(?i)^(?:please\s+)?(?:create|write|make|prepare|build)\s+(?:a\s+)?(?:local\s+)?note\s+with\s+the\s+sentence\s+(["'])""")
+
+
+def _natural_clauses(literal):
+    """A quoted note is data, not a sequence of commands.
+
+    Only the known note syntax opts into quoting. An unexpected suffix or
+    unterminated quote fails closed rather than being consumed as note text.
+    """
+    clauses = []
+    while literal:
+        prefix = _QUOTED_NOTE_PREFIX.match(literal)
+        if prefix:
+            quote = prefix.group(1)
+            close = None
+            for pos in range(prefix.end(), len(literal)):
+                if literal[pos] != quote:
+                    continue
+                # Apostrophes inside contractions do not close a single quote.
+                if quote == "'" and pos + 1 < len(literal) and literal[pos-1].isalnum() and literal[pos+1].isalnum():
+                    continue
+                close = pos + 1
+                break
+            if close is None:
+                raise ValueError('Unterminated quoted note')
+            suffix = literal[close:]
+            clauses.append(literal[:close])
+            if suffix.strip() in ('', '.'):
+                break
+            separator = _NATURAL_SEPARATOR.match(suffix)
+            if separator is None:
+                raise ValueError('Unexpected text after quoted note')
+            literal = suffix[separator.end():]
+        else:
+            separator = _NATURAL_SEPARATOR.search(literal)
+            if separator is None:
+                clauses.append(literal)
+                break
+            clauses.append(literal[:separator.start()])
+            literal = literal[separator.end():]
+        if not literal:
+            raise ValueError('Missing explicit natural-language step')
+    return clauses
+
+
 def natural_commands(prompt):
     """Translate only explicit local note/checklist requests, preserving every listed item.
 
@@ -104,10 +150,22 @@ def natural_commands(prompt):
     An explicit count conflict fails closed rather than asking a small model to omit items.
     """
     literal=re.sub(r'(?i)^please\s+', '', prompt.strip(), count=1)
+    # Explicit single-source evidence request only: no model-generated URLs,
+    # search, login, navigation, upload, or send. The existing exact URL validator
+    # and project/hash approval apply before the network worker can fetch.
+    source_request=re.match(r'(?i)^(?:read|review)\s+(?:the\s+)?(?:public\s+)?(?:page|source)\s+(?:https?://)',literal)
+    if source_request:
+        source=re.fullmatch(r'(?is)(?:read|review)\s+(?:the\s+)?(?:public\s+)?(?:page|source)\s+(https://[^\s,]+),\s+(?:extract|explain|summarize)\s+([^,|;]+),\s*(?:and\s+)?then\s+(?:prepare|create|write|make|generate|produce)\s+(?:a\s+)?(?:cited\s+)?(?:word|docx)\s+report(?:\s+for\s+me)?\.?',literal)
+        if source is None:
+            raise ValueError('Specify one exact public HTTPS source, one evidence query, and one Word report')
+        url,query=source.groups()
+        if re.search(r'(?i)https?://|\b(?:and|then)\s+(?:send|upload|download|submit|delete|log\s+in)\b',query):
+            raise ValueError('Public evidence query must not request additional actions')
+        return ['research: '+url+' | '+query,'report: Reviewed public source report']
     if not re.match(r'(?i)^(?:create|write|make|prepare|build)\s+(?:a\s+)?(?:local\s+)?(?:checklist|note)\b',literal):return None
     # Do not reinterpret the older explicit note-about and checklist-colon grammar.
     if not re.match(r'(?i)^(?:create|write|make|prepare|build)\s+(?:a\s+)?(?:local\s+)?(?:checklist\s+with\s+|note\s+with\s+the\s+sentence\s+)',literal):return None
-    clauses=re.split(r'(?i)(?:\.\s+then\s+|,\s*then\s+|,?\s+and then\s+)',literal)
+    clauses=_natural_clauses(literal)
     if len(clauses)>15:raise ValueError('Too many explicit steps')
     out=[]
     for n,clause in enumerate(clauses):
@@ -116,13 +174,23 @@ def natural_commands(prompt):
         checklist=re.fullmatch(r'(?is)(?:create|write|make|prepare|build)\s+(?:a\s+)?(?:local\s+)?checklist\s+with\s+(?:(?:exactly\s+)?(one|two|three|four|five|six|seven|eight|nine|ten|[1-9]|1[0-9]|20)\s+items?\s*:\s*|items?\s*:\s*)(.+)',clause)
         if checklist:
             declared,raw=checklist.groups();raw=raw.strip().removesuffix('.')
+            expected=None
+            if declared:
+                words='one two three four five six seven eight nine ten'.split();expected=words.index(declared.lower())+1 if declared.lower() in words else int(declared)
             if '|' in raw:items=[x.strip() for x in raw.split('|')]
+            elif expected==1 and ',' not in raw:items=[raw]
+            elif expected is not None and ',' in raw:
+                # Commas define items. Keep conjunctions inside phrases when
+                # the declared count already matches; a final Oxford-less
+                # conjunction can explicitly supply the one missing item.
+                items=[x.strip() for x in re.split(r',\s*(?:and\s+)?',raw,flags=re.I)]
+                if len(items)==expected-1:
+                    tail=re.split(r'\s+and\s+',items[-1],flags=re.I)
+                    if len(tail)==2:items[-1:]=tail
             else:
                 items=[x.strip() for x in re.split(r',\s*(?:and\s+)?|\s+and\s+',raw,flags=re.I)]
             if not 1<=len(items)<=20 or any(not x for x in items):raise ValueError('Supply one to twenty explicit checklist items')
-            if declared:
-                words='one two three four five six seven eight nine ten'.split();expected=words.index(declared.lower())+1 if declared.lower() in words else int(declared)
-                if expected!=len(items):raise ValueError('Declared checklist count does not match the supplied items')
+            if expected is not None and expected!=len(items):raise ValueError('Declared checklist count does not match the supplied items')
             out.append('checklist: '+'|'.join(items));continue
         note=re.fullmatch(r'(?is)(?:create|write|make|prepare|build)\s+(?:a\s+)?(?:local\s+)?note\s+with\s+the\s+sentence\s+(.+)',clause)
         if note:
@@ -657,6 +725,8 @@ def install_objectives(app,store,auth,call,choose_model):
         except ValueError as error:
             raise HTTPException(400,str(error)) from None
         commands=translated if translated is not None else ([v.strip() for v in prompt[9:].split(';')] if explicit else re.split(r'(?i),\s*then\s+|\s+and then\s+',prompt))
+        if translated is not None and any(re.match(r'(?i)^research:\s+https://',item) for item in translated) and not req.project_id:
+            raise HTTPException(400,'Select a project for exact public source research before approval')
         try:return parse_commands(commands,req.project_id,allow_public=True),prompt,'deterministic'
         except ValueError:
             if explicit or translated is not None or len(commands)>1:raise HTTPException(400,'Unsupported explicit objective commands')
