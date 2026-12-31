@@ -164,6 +164,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             local_image.invalidate()
             speech.invalidate()
             scope_files.revoke()
+            signed_events.stop()
             runner.cancel()
             specialist_runner.cancel()
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
@@ -494,6 +495,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("local_image_approval", local_image.invalidate),
                 ("offline_speech", speech.invalidate),
                 ("scoped_folder_grant", scope_files.revoke),
+                ("signed_local_events", signed_events.stop),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
                 ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
             ):
@@ -560,6 +562,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     install_speech(app,speech,auth,call)
     from .scoped_files_api import install_scoped_files
     scope_files=install_scoped_files(app,engine,auth)
+    from .signed_events import install_signed_events
+    signed_events=install_signed_events(app,engine,auth)
     install_security_monitor(app,owner_auth_monitor,auth,connector_access,phone_bridge)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
