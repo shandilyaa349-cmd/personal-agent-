@@ -165,6 +165,8 @@ class RunInput(RevisionInput):
 
 def install_projects(app,engine,auth,call):
     store=ProjectStore(engine)
+    from .project_board import install_project_board
+    install_project_board(app,engine,auth)
     guard=[Depends(auth)]
     @app.get('/api/projects',dependencies=guard)
     def projects():return call(store.list)
