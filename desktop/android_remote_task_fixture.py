@@ -26,6 +26,9 @@ from local_agent.app import create_app
 PACKAGE="com.aman.personalagent.candidate.v13"
 RUNNER=PACKAGE+".test/androidx.test.runner.AndroidJUnitRunner"
 CLASS="com.aman.personalagent.pairing.RemoteTaskFixtureDeviceTest"
+BACKGROUND_CLASS="com.aman.personalagent.pairing.BackgroundChatUiFixtureDeviceTest"
+FIXTURE_METHODS={CLASS:{"prepareIdentity","submitAndReadOwnStatus"},
+                 BACKGROUND_CLASS:{"prepareBackgroundIdentity","submitThroughUi","reopenAndRefreshUi"}}
 TEXT="Synthetic Android emulator remote memory"
 
 
@@ -34,11 +37,14 @@ def encode(value):
 
 
 
-def instrument_command(method, **args):
-    if method not in {"prepareIdentity", "submitAndReadOwnStatus"}:
+def instrument_command(method, *, fixture_class=CLASS, **args):
+    if method not in FIXTURE_METHODS.get(fixture_class,set()):
         raise ValueError("Unexpected fixture method")
     cmd=["shell","am","instrument","-w","-r","-e","personalAgentFixtureOnly","true",
-         "-e","remoteTaskFixtureOnly","true","-e","class",CLASS+"#"+method]
+         "-e","remoteTaskFixtureOnly","true"]
+    if fixture_class==BACKGROUND_CLASS:
+        cmd.extend(["-e","backgroundChatFixtureOnly","true"])
+    cmd.extend(["-e","class",fixture_class+"#"+method])
     for key,value in args.items():
         if key not in {"fixtureOffer","fixturePin"} or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
             raise ValueError("Invalid fixture argument")
@@ -48,7 +54,7 @@ def instrument_command(method, **args):
     return cmd
 
 
-def require_instrument_success(output, method):
+def require_instrument_success(output, method, *, fixture_class=CLASS):
     """Verify raw AndroidJUnitRunner protocol, not untrusted stream text alone."""
     status_codes=[]
     records=[]
@@ -65,7 +71,7 @@ def require_instrument_success(output, method):
             fields={}
     final=re.findall(r"(?m)^INSTRUMENTATION_CODE: (-?\d+)\s*$",output)
     expected=[code for code,fields in records
-              if fields.get("class")==CLASS and fields.get("test")==method]
+              if fields.get("class")==fixture_class and fields.get("test")==method]
     # Each test must actually start, emit fixture evidence (code 2), and finish
     # normally, with exactly one successful final instrumentation lifecycle result.
     # Raw mode does not guarantee the ordinary text "OK (1 test)" summary.

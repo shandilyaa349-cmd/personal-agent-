@@ -243,6 +243,7 @@ jobs:
           "$adb" -s "$serial" install -r "$app_apk"
           "$adb" -s "$serial" install -r -t "$test_apk"
           python ../desktop/android_remote_task_fixture.py --serial "$serial" --confirm-disposable-fixture --evidence "$RUNNER_TEMP/android-remote-task-evidence.json"
+          python ../desktop/android_background_chat_fixture.py --serial "$serial" --confirm-disposable-fixture --evidence "$RUNNER_TEMP/android-background-chat-evidence.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -253,3 +254,4 @@ jobs:
             android/app/build/reports/androidTests/connected
             ${{ runner.temp }}/personal-agent-emulator.log
             ${{ runner.temp }}/android-remote-task-evidence.json
+            ${{ runner.temp }}/android-background-chat-evidence.json

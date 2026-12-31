@@ -1,7 +1,7 @@
 """Host-side regression tests for real fixture command/parsing (not device evidence)."""
 import unittest
 
-from desktop.android_remote_task_fixture import CLASS, RUNNER, instrument_command, require_instrument_success
+from desktop.android_remote_task_fixture import CLASS, RUNNER, BACKGROUND_CLASS, instrument_command, require_instrument_success
 
 
 def result(method="prepareIdentity", finish=0, final=-1, marker=True, klass=CLASS):
@@ -24,6 +24,19 @@ class AndroidRemoteTaskFixtureRunnerTest(unittest.TestCase):
             instrument_command("other")
         with self.assertRaises(ValueError):
             instrument_command("submitAndReadOwnStatus",fixtureOffer="shell;bad")
+
+    def test_background_ui_requires_its_exact_opt_in_and_class(self):
+        cmd=instrument_command("submitThroughUi",fixture_class=BACKGROUND_CLASS,fixtureOffer="abc",fixturePin="def")
+        self.assertIn("backgroundChatFixtureOnly",cmd)
+        self.assertIn(BACKGROUND_CLASS+"#submitThroughUi",cmd)
+        self.assertEqual(cmd[-1],RUNNER)
+        with self.assertRaises(ValueError):
+            instrument_command("submitThroughUi")
+        with self.assertRaises(ValueError):
+            instrument_command("prepareIdentity",fixture_class=BACKGROUND_CLASS)
+        require_instrument_success(result(method="submitThroughUi",klass=BACKGROUND_CLASS),"submitThroughUi",fixture_class=BACKGROUND_CLASS)
+        with self.assertRaises(RuntimeError):
+            require_instrument_success(result(method="submitThroughUi"),"submitThroughUi",fixture_class=BACKGROUND_CLASS)
 
     def test_raw_success_without_text_summary(self):
         require_instrument_success(result(),"prepareIdentity")
