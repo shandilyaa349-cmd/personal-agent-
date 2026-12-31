@@ -60,6 +60,26 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-v10-objective-ui-") as t
             page.get_by_role("button",name="Autonomous",exact=True).click()
             page.get_by_role("button",name="Synthetic durable objective: completed").click()
             expect(page.get_by_label("Selected objective evidence")).to_contain_text("Completed stages: 3 / 3")
+            # Real UI typed input expansion and separate exact output review.
+            page.get_by_label("Objective title (optional)").fill("Typed bound smoke")
+            page.get_by_text("Typed checklist-to-note example",exact=True).click()
+            page.get_by_label("First checklist item").fill("Check exact item")
+            page.get_by_label("Second checklist item").fill("Verify exact item")
+            page.get_by_label("Bound note prefix").fill("Approved bound note:")
+            page.get_by_role("button",name="Preview typed input workflow").click()
+            page.get_by_role("button",name="Review and approve exact plan").click()
+            page.get_by_role("button",name="Confirm exact objective").click()
+            expect(page.get_by_role("button",name="Review exact bound output")).to_be_visible(timeout=30000)
+            assert not any("Approved bound note:" in f.read_text(encoding="utf-8") for f in (root/"notes").glob("*.txt"))
+            page.get_by_role("button",name="Review exact bound output").click()
+            expect(page.get_by_role("heading",name="Resolved exact local note (not executed)")).to_be_visible()
+            page.get_by_role("button",name="Confirm exact bound output").click()
+            expect(page.get_by_label("Selected objective evidence")).to_contain_text("Completed stages: 3 / 3",timeout=30000)
+            bound=next(x for x in page.request.get(url+"/api/objectives",headers=auth).json()["objectives"] if x["title"]=="Typed bound smoke")
+            actual=next(f.read_text(encoding="utf-8") for f in (root/"notes").glob("*.txt") if "Approved bound note:" in f.read_text(encoding="utf-8"))
+            assert actual=="Approved bound note:\n1. Check exact item\n2. Verify exact item"
+            assert hashlib.sha256(actual.encode()).hexdigest()==bound["steps"][2]["result"]["sha256"]
+            assert bound["steps"][1]["result"]["binding_receipt"]["review_hash"]
             page.get_by_role("button",name="Projects",exact=True).click()
             page.get_by_label("Select project").select_option(first)
             rail=page.get_by_label("Assistant activity and artifact workspace")

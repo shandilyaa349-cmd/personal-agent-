@@ -5,6 +5,7 @@ import contextlib
 from concurrent.futures import ThreadPoolExecutor
 from .engine import safe_text
 from . import objective_delivery as delivery
+from . import workflow_bindings as binding
 from .workspace_files import create_file,read_file
 from .objective_reasoning import ROLES as MODEL_ROLES, MAX_QUESTION
 MAX_ATTEMPTS=2
@@ -38,7 +39,7 @@ def validate_objective(steps,project_id=None):
     if not isinstance(steps,list) or not 1<=len(steps)<=15:raise ValueError('Objective needs one to fifteen stages')
     result=[];ids=set()
     for item in steps:
-        if not isinstance(item,dict) or not {'id','role','args','depends_on'}<=set(item) or set(item)-{'id','role','args','depends_on','when','execution_mode'}:raise ValueError('Invalid typed stage')
+        if not isinstance(item,dict) or not {'id','role','args','depends_on'}<=set(item) or set(item)-{'id','role','args','depends_on','when','execution_mode','bind'}:raise ValueError('Invalid typed stage')
         sid,role,args,deps=(item[k] for k in ('id','role','args','depends_on'))
         if not isinstance(sid,str) or not re.fullmatch('[A-Za-z][A-Za-z0-9_-]{0,31}',sid) or sid in ids:raise ValueError('Invalid or duplicate stage ID')
         ids.add(sid)
@@ -82,8 +83,11 @@ def validate_objective(steps,project_id=None):
         if gate is not None:
             if not isinstance(gate,dict) or set(gate)!={'stage_id','predicate'} or not isinstance(gate['stage_id'],str) or gate['stage_id'] not in deps or not isinstance(gate['predicate'],str) or gate['predicate'] not in GATE_PREDICATES:raise ValueError('Invalid conditional dependency')
             step['when']={'stage_id':gate['stage_id'],'predicate':gate['predicate']}
+        if item.get('bind') is not None:
+            step['bind']=binding.clean_binding(item['bind'],role,clean,deps)
         result.append(step)
     if any(dep not in ids for step in result for dep in step['depends_on']):raise ValueError('Unknown dependency')
+    binding.validate_sources(result)
     roles={step['id']:step['role'] for step in result}
     if any(roles[step['when']['stage_id']]!='security' for step in result if 'when' in step):raise ValueError('Condition requires a reviewed static security dependency')
     done=set()
@@ -193,6 +197,7 @@ class ObjectiveStore:
             if 'branch_gate' not in columns:c.execute('ALTER TABLE objective_steps ADD COLUMN branch_gate BLOB')
             if 'execution_mode' not in columns:c.execute("ALTER TABLE objective_steps ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'in_process'")
             delivery.initialize(c)
+            binding.initialize(c)
     def _row(self,c,rid):
         row=c.execute('SELECT * FROM objective_runs WHERE id=?',(rid,)).fetchone()
         if not row:raise KeyError(rid)
@@ -203,6 +208,15 @@ class ObjectiveStore:
             d['steps'].append({'id':step['step_id'],'role':step['tool'],'args':json.loads(self.engine.dec(step['args'])),'depends_on':json.loads(self.engine.dec(step['deps'])),'state':step['state'],'attempts':step['attempts'],'started_at':step['started_at'],'finished_at':step['finished_at'],'result':json.loads(self.engine.dec(step['result'])) if step['result'] else None})
             if step['branch_gate']:d['steps'][-1]['when']=json.loads(self.engine.dec(step['branch_gate']))
             if step['execution_mode']=='isolated_process':d['steps'][-1]['execution_mode']='isolated_process'
+            if step['output_binding']:
+                d['steps'][-1]['bind']=binding.decode(self.engine,step['output_binding'])
+                if step['state'] in binding.WAITING:
+                    try:
+                        binding.ready(self,c,row['id'],step)
+                        approved=binding.approved_args(self,c,row['id'],step)
+                        d['steps'][-1]['binding_status']='approved' if approved else 'awaiting_review'
+                    except (ValueError,RuntimeError,KeyError):
+                        d['steps'][-1]['binding_status']='waiting_for_dependency'
         d['conversation_delivery']=delivery.view(row)
         d['progress']={'completed':sum(s['state']=='completed' for s in d['steps']),'total':len(d['steps']),'failed':sum(s['state']=='failed' for s in d['steps'])}
         skipped=sum(s['state']=='skipped' for s in d['steps'])
@@ -230,7 +244,7 @@ class ObjectiveStore:
             rid=uuid.uuid4().hex;now=time.time()
             c.execute('INSERT INTO objective_runs(id,title,project_id,prompt,source,plan_hash,state,created_at,updated_at,idem,notify_terminal,delivery_session,delivery_epoch,delivery_state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(rid,self.engine.enc(title),project_id,self.engine.enc(prompt) if prompt else None,source,digest,'awaiting_approval',now,now,idem,int(notify_terminal),delivery_session,delivery.epoch(c) if delivery_session is not None else None,'pending' if delivery_session is not None else 'off'))
             for i,s in enumerate(steps):
-                c.execute('INSERT INTO objective_steps(run_id,step_id,ordinal,receipt_id,tool,args,deps,state,attempts,next_try,lease_until,lease_token,result,started_at,finished_at,branch_gate,execution_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(rid,s['id'],i,uuid.uuid4().hex,s['role'],self.engine.enc(json.dumps(s['args'])),self.engine.enc(json.dumps(s['depends_on'])),'waiting',0,now,None,None,None,None,None,self.engine.enc(json.dumps(s['when'])) if 'when' in s else None,s.get('execution_mode','in_process')))
+                c.execute('INSERT INTO objective_steps(run_id,step_id,ordinal,receipt_id,tool,args,deps,state,attempts,next_try,lease_until,lease_token,result,started_at,finished_at,branch_gate,execution_mode,output_binding) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(rid,s['id'],i,uuid.uuid4().hex,s['role'],self.engine.enc(json.dumps(s['args'])),self.engine.enc(json.dumps(s['depends_on'])),'waiting',0,now,None,None,None,None,None,self.engine.enc(json.dumps(s['when'])) if 'when' in s else None,s.get('execution_mode','in_process'),self.engine.enc(json.dumps(s['bind'])) if 'bind' in s else None))
             return self._view(c,self._row(c,rid))
     def list(self):
         with self.engine.tx() as c:return {'objectives':[self._view(c,row) for row in c.execute('SELECT * FROM objective_runs ORDER BY rowid DESC')]}
@@ -248,6 +262,19 @@ class ObjectiveStore:
                 if row['delivery_session'] and (row['delivery_epoch']!=delivery.epoch(c) or not delivery.target_valid(c,row['delivery_session'],row['project_id'])):raise ValueError('Exact delivery permission changed; create a fresh objective')
                 c.execute("UPDATE objective_runs SET state='approved',updated_at=? WHERE id=?",(time.time(),rid))
             elif row['state']=='cancelled':raise RuntimeError('Execution cancelled')
+            return self._view(c,self._row(c,rid))
+    def binding_review(self,rid,sid):
+        with self.engine.tx() as c:
+            self._row(c,rid)
+            step=c.execute("SELECT * FROM objective_steps WHERE run_id=? AND step_id=?",(rid,sid)).fetchone()
+            if not step:raise KeyError(sid)
+            return binding.review_data(self,c,rid,step)
+    def binding_approve(self,rid,sid,review_hash):
+        with self.engine.tx() as c:
+            self._row(c,rid)
+            step=c.execute("SELECT * FROM objective_steps WHERE run_id=? AND step_id=?",(rid,sid)).fetchone()
+            if not step:raise KeyError(sid)
+            binding.approve(self,c,rid,step,review_hash)
             return self._view(c,self._row(c,rid))
     def _cancel(self,c,rid):
         c.execute("UPDATE objective_runs SET state='cancelled',updated_at=? WHERE id=? AND state NOT IN ('completed','failed','cancelled')",(time.time(),rid))
@@ -318,6 +345,13 @@ class ObjectiveStore:
                     if skip_result is not None:
                         c.execute("UPDATE objective_steps SET state='skipped',result=?,finished_at=?,lease_token=NULL,lease_until=NULL WHERE run_id=? AND step_id=?",(self.engine.enc(json.dumps(skip_result)),now,rid,r['step_id']))
                         states[r['step_id']]='skipped';self._refresh(c,rid);continue
+                    if r['output_binding']:
+                        try:approved=binding.approved_args(self,c,rid,r)
+                        except (ValueError,RuntimeError,KeyError):
+                            c.execute("UPDATE objective_steps SET state='failed',result=?,finished_at=?,lease_token=NULL,lease_until=NULL WHERE run_id=? AND step_id=?",(self.engine.enc(json.dumps({'error':'Output dependency could not be bound safely'})),now,rid,r['step_id']))
+                            self._refresh(c,rid);break
+                        if approved is None:continue
+                        args=approved[0]
                     if r['execution_mode']=='isolated_process':
                         if self.policy is not None and self.policy.snapshot().get('isolated_worker_allowed') is not True:continue
                         args['_execution_mode']='isolated_process'
@@ -496,6 +530,14 @@ class ObjectiveStore:
                 if self.engine._stopped(c):self._cancel(c,rid);return
                 gate=json.loads(self.engine.dec(step['branch_gate'])) if step['branch_gate'] else None
                 decision=None
+                binding_stamp=None
+                if step['output_binding']:
+                    try:approved=binding.approved_args(self,c,rid,step)
+                    except (ValueError,RuntimeError,KeyError):approved=None
+                    if approved is None or approved[0]!=args:
+                        c.execute("UPDATE objective_steps SET state='waiting',attempts=MAX(0,attempts-1),lease_until=NULL,lease_token=NULL,binding_review=NULL WHERE run_id=? AND step_id=?",(rid,sid))
+                        return
+                    binding_stamp=approved[1]
                 if gate:
                     prior=self._dependency(c,rid,sid,gate['stage_id'])
                     findings=prior.get('findings')
@@ -516,6 +558,7 @@ class ObjectiveStore:
                 return
             except Exception:result={'error':'Local tool did not produce a verified result'};state='failed'
             if decision is not None:result['condition_receipt']=decision
+            if binding_stamp is not None:result['binding_receipt']=binding_stamp
             with self.engine.tx() as c:
                 step=c.execute('SELECT * FROM objective_steps WHERE run_id=? AND step_id=?',(rid,sid)).fetchone()
                 if not step or step['state']!='running' or step['lease_token']!=token or self._row(c,rid)['state'] not in ('approved','running'):return
@@ -567,6 +610,7 @@ class ObjectiveStep(BaseModel):
     depends_on:list[str]=Field(default_factory=list,max_length=14)
     when:dict|None=None
     execution_mode:str|None=None
+    bind:dict|None=None
 class ObjectiveInput(BaseModel):
     model_config=ConfigDict(extra='forbid')
     title:str=Field(default='Local objective',min_length=1,max_length=120)
@@ -575,7 +619,11 @@ class ObjectiveInput(BaseModel):
     steps:list[ObjectiveStep]|None=Field(default=None,min_length=1,max_length=15)
     idempotency_key:str|None=Field(default=None,max_length=100)
     notify_terminal:bool=False
+    inputs:dict|None=None
     delivery_session:str|None=Field(default=None,pattern='^[a-f0-9]{32}$')
+class StageBindingApproval(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    review_hash:str=Field(pattern='^[a-f0-9]{64}$')
 class ObjectiveApproval(BaseModel):
     model_config=ConfigDict(extra='forbid')
     plan_hash:str=Field(pattern='^[a-f0-9]{64}$')
@@ -587,7 +635,9 @@ def install_objectives(app,store,auth,call,choose_model):
     def roles():return {'roles':[{'id':k,'status':v[0],'description':v[1]} for k,v in ROLES.items()]}
     def prepare(req):
         prompt=call(safe_text,req.prompt) if req.prompt is not None else None
-        if req.steps is not None:return [s.model_dump(exclude_none=True) for s in req.steps],prompt,'typed'
+        if req.steps is not None:
+            return call(binding.expand,[s.model_dump(exclude_none=True) for s in req.steps],req.inputs),prompt,'typed'
+        if req.inputs is not None:raise HTTPException(400,'Named inputs require explicit typed steps')
         if prompt is None:raise HTTPException(400,'Provide prompt or reviewed steps')
         if store.engine.stopped():raise HTTPException(409,'Emergency stop active')
         explicit=prompt.lower().startswith('workflow:')
@@ -619,6 +669,10 @@ def install_objectives(app,store,auth,call,choose_model):
     def get(rid:str):return call(store.get,rid)
     @app.post('/api/objectives/{rid}/approve',dependencies=guard)
     def approve(rid:str,req:ObjectiveApproval):return call(store.approve,rid,req.plan_hash)
+    @app.post('/api/objectives/{rid}/steps/{sid}/review',dependencies=guard)
+    def review_binding(rid:str,sid:str):return call(store.binding_review,rid,sid)
+    @app.post('/api/objectives/{rid}/steps/{sid}/approve',dependencies=guard)
+    def approve_binding(rid:str,sid:str,req:StageBindingApproval):return call(store.binding_approve,rid,sid,req.review_hash)
     @app.post('/api/objectives/{rid}/pause',dependencies=guard)
     def pause(rid:str):return call(store.pause,rid)
     @app.post('/api/objectives/{rid}/resume',dependencies=guard)
