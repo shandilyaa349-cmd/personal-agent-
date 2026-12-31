@@ -1,7 +1,8 @@
 """Real optional local MiniLM paraphrase search, exact project sources and limits."""
-import hashlib,os,shutil,tempfile,unittest
+import hashlib,os,shutil,tempfile,unittest,time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch,MagicMock
+import httpx
 
 from fastapi.testclient import TestClient
 from local_agent.app import create_app
@@ -12,6 +13,18 @@ class MiniLMBoundaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):mini._vectors({"model":"different","data":[]},1)
         with self.assertRaises(ValueError):mini._vectors({"model":mini.ALIAS,"data":[{"index":0,"embedding":[0.0]*384}]},1)
         with self.assertRaises(ValueError):mini._vectors({"model":mini.ALIAS,"data":[{"index":0,"embedding":[float("nan")]*384}]},1)
+    def test_health_response_cap_before_document_data(self):
+        proc=MagicMock();proc.poll.return_value=None
+        transport=httpx.MockTransport(lambda request:httpx.Response(200,stream=httpx.ByteStream(b"x"*4097)))
+        with httpx.Client(transport=transport) as client:
+            with self.assertRaisesRegex(RuntimeError,"readiness body exceeded"):
+                mini._ready(client,"http://127.0.0.1:1234/health",proc,lambda:None,time.monotonic()+3)
+
+    def test_unconfirmed_process_cleanup_never_claims_exit(self):
+        proc=MagicMock();proc.poll.return_value=None
+        with self.assertRaisesRegex(RuntimeError,"exit not confirmed"):
+            mini._cleanup(proc,None)
+
     def test_asset_hash_mismatch_rejected_before_execution(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)

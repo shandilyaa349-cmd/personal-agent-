@@ -70,14 +70,41 @@ def _json(client,method,url,proc,check,deadline,payload=None):
     _owned(proc,check,deadline)
     with client.stream(method,url,json=payload,timeout=min(6,max(.1,deadline-time.monotonic()))) as response:
         if response.status_code!=200:raise RuntimeError("Local MiniLM response unsuccessful")
+        if response.headers.get("content-encoding","identity").lower()!="identity":raise RuntimeError("Unexpected encoded MiniLM response")
         raw=bytearray()
-        for chunk in response.iter_bytes():
+        for chunk in response.iter_raw(chunk_size=8192):
             _owned(proc,check,deadline)
             if len(raw)+len(chunk)>262144:raise RuntimeError("Embedding response exceeded bound")
             raw.extend(chunk)
     result=json.loads(raw)
     if not isinstance(result,dict):raise ValueError("Invalid MiniLM response")
     return result
+
+def _ready(client,url,proc,check,deadline):
+    """A temporary loopback collision must never buffer an unbounded health body."""
+    _owned(proc,check,deadline)
+    with client.stream("GET",url,timeout=.5) as response:
+        if response.status_code!=200:return False
+        if response.headers.get("content-encoding","identity").lower()!="identity":raise RuntimeError("Unexpected encoded MiniLM readiness")
+        body=bytearray()
+        for chunk in response.iter_raw(chunk_size=4096):
+            _owned(proc,check,deadline)
+            if len(body)+len(chunk)>4096:raise RuntimeError("MiniLM readiness body exceeded bound")
+            body.extend(chunk)
+    try:parsed=json.loads(body)
+    except (ValueError,UnicodeError):return False
+    return isinstance(parsed,dict) and parsed.get("status")=="ok"
+
+def _cleanup(proc,close_job):
+    # The global worker slot is not released if OS process exit cannot be
+    # established. Closing a job with KILL_ON_JOB_CLOSE terminates only its
+    # actual owned child; no unrelated server is ever stopped.
+    if close_job is not None:close_job()
+    if proc is not None and proc.poll() is None:
+        try:proc.wait(timeout=.5)
+        except subprocess.TimeoutExpired:
+            proc.kill();proc.wait(timeout=3)
+    if proc is not None and proc.poll() is None:raise RuntimeError("Owned MiniLM worker exit not confirmed")
 
 def _vectors(result,count):
     if result.get("model")!=ALIAS:raise ValueError("MiniLM model identity mismatch")
@@ -105,7 +132,8 @@ def similarity(root,query,texts,check):
     root=Path(root).absolute()
     if not root.is_dir() or root.resolve()!=root or getattr(root.lstat(),"st_file_attributes",0)&0x400:
         raise RuntimeError("Pinned MiniLM model not installed in local app scope")
-    if not _SLOT.acquire(blocking=False):raise RuntimeError("Another MiniLM worker is active")
+    if not _SLOT.acquire(blocking=False):raise RuntimeError("Another MiniLM worker is active or cleanup unconfirmed")
+    release_slot=True
     try:
         with tempfile.TemporaryDirectory(prefix="minilm-worker-") as temp:
             folder=Path(temp)
@@ -131,13 +159,12 @@ def similarity(root,query,texts,check):
                 from .windows_ocr import _limit_child
                 close_job=_limit_child(proc)
                 deadline=time.monotonic()+40
-                with httpx.Client(trust_env=False,follow_redirects=False,headers={"Authorization":"Bearer "+key}) as client:
+                with httpx.Client(trust_env=False,follow_redirects=False,headers={"Authorization":"Bearer "+key,"Accept-Encoding":"identity"}) as client:
                     while True:
                         _owned(proc,check,deadline)
                         try:
-                            h=client.get(base+"/health",timeout=.5)
-                            if h.status_code==200 and h.json().get("status")=="ok":break
-                        except (httpx.HTTPError,ValueError):pass
+                            if _ready(client,base+"/health",proc,check,deadline):break
+                        except httpx.HTTPError:pass
                         time.sleep(.15)
                     catalog=_json(client,"GET",base+"/v1/models",proc,check,deadline)
                     if not any(isinstance(m,dict) and m.get("id")==ALIAS for m in catalog.get("data",[])):
@@ -158,11 +185,11 @@ def similarity(root,query,texts,check):
                          "dimensions":384,"provider":"local_minilm","source_chunks":len(texts),"worker_pid":proc.pid,
                          "offline_inference":True}
             finally:
-                if close_job is not None:close_job()
-                if proc is not None and proc.poll() is None:
-                    try:proc.wait(timeout=.5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill();proc.wait(timeout=3)
-                if proc is not None and proc.poll() is None:raise RuntimeError("Owned MiniLM worker exit not confirmed")
+                try:_cleanup(proc,close_job)
+                except Exception:
+                    # Refuse further workers until app restart / verified cleanup.
+                    release_slot=False
+                    raise RuntimeError("Owned MiniLM worker cleanup unconfirmed") from None
             check();return scores,{**receipt,"worker_exit_verified":True}
-    finally:_SLOT.release()
+    finally:
+        if release_slot:_SLOT.release()
