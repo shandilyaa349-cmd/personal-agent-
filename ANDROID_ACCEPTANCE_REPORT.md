@@ -19,3 +19,7 @@ Separate candidate.v13/code13/version 1.2.0-candidate, finite voice turn control
 ## Expanded v1.2 native and autonomous acceptance
 
 ADB devices -l on authorized Windows host returned empty; no physical Android installation, microphone or calling acceptance. Previous exact 55c04d8 hosted emulator and Android builds green. Latest candidate Android CI/APK pending exact-run evidence, no claim physical device.
+
+## Next live closure
+
+Read-only ADB device enumeration again returned zero authorized physical devices. Actual Windows host private TLS phone tests 17/17, signed device tests 8/8; this does not prove physical Android acceptance or phone voice. Existing prior actual emulator 11 pass/2 skip; exact new candidate build/CI separate. Owner must connect USB debugging and authorize the device for physical candidate installation, microphone/tool testing and private pairing. No SIM call recording or personal WhatsApp access is attempted.

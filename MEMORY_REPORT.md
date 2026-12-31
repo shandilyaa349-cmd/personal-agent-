@@ -17,3 +17,7 @@ Integrated browser acceptance: actual privacy opt-in/off and Full Power owner co
 ## Expanded v1.2 native and autonomous acceptance
 
 Actual immutable project workflow history, approved document import/index (text, ordinary DOCX/PDF, PNG/JPEG native OCR en-US), encrypted source/page citations and project board goals and decisions. Semantic embeddings still unavailable with no configured local embedding service.
+
+## Next live closure
+
+Actual owner-reviewed keyed assertions with source message provenance and explicit revision-bound corrections, encrypted restart and backup/redaction, project-linked context isolation. Actual MiniLM 384-dim local embeddings using verified 25.3 MB pinned public model, correct paraphrase ranked with zero lexical matches, exact project source digest and offsets, worker exit independently verified. 10/10 merged memory/MiniLM security tests plus 28 earlier regressions; separately actual headed Chrome owner assertion, unresolved conflict, exact correction and opted-in corrected context, real semantic citation, no external browser traffic. Initial label timeout corrected and repeated. No broad multilingual semantic model or arbitrary private-file access.
