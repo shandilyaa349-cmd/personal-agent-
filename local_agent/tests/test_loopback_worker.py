@@ -17,7 +17,11 @@ class ActualWorkerProcess(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(prefix="paos-loopback-worker-")
         self.addCleanup(self.tmp.cleanup)
-        self.root=Path(self.tmp.name).resolve()
+        # Linux tempfile roots may have only three path components (/tmp/name).
+        # The production worker explicitly refuses broad directories. Exercise a
+        # dedicated private child on every platform instead of weakening that guard.
+        self.root=Path(self.tmp.name).resolve()/"private"
+        self.root.mkdir(mode=0o700)
         self.key=secrets.token_bytes(32)
         self.process=None
         self.addCleanup(self.close)
