@@ -3,6 +3,7 @@
 import {useEffect,useState,useCallback} from "react";
 import type {RequestFn} from "./workbench";
 import {ResearchWatchPanel} from "./research-watch-panel";
+import {GitReviewPanel} from "./git-review-panel";
 type Props={token:string;request:RequestFn;stopped:boolean};
 type Ref={id:string;title:string};
 type Goal={id:string;title:string};
@@ -44,7 +45,7 @@ export function CodingWorkbenchPanel({token,request,stopped}:Props){
  <label>Scoped operation<select value={action} onChange={e=>{setAction(e.target.value);setPreview(null)}}>{["scaffold","edit","test","commit","branch"].map(a=><option key={a} value={a}>{a}</option>)}</select></label>
  {["scaffold","edit"].includes(action)&&<><label>Arithmetic operation<select value={spec.operation} onChange={e=>{setSpec({...spec,operation:e.target.value as MiniSpec["operation"]});setPreview(null)}}>{["add","subtract","multiply"].map(a=><option key={a} value={a}>{a}</option>)}</select></label><label>Left integer<input type="number" value={spec.left} onChange={e=>{setSpec({...spec,left:Number(e.target.value)});setPreview(null)}}/></label><label>Right integer<input type="number" value={spec.right} onChange={e=>{setSpec({...spec,right:Number(e.target.value)});setPreview(null)}}/></label></>}
  <button className="btn secondary" disabled={busy||stopped||(action!=="scaffold"&&!id)||!valid} onClick={()=>void perform(async()=>{setPreview(await request<WorkPreview>("/api/coding-workbench/preview",token,post({action,...(action!=="scaffold"?{workspace_id:id}:{}),...(["scaffold","edit"].includes(action)?{spec}:{})})))})}>Preview exact coding operation</button>
- {preview&&<article className="record"><h3>Approve exact coding operation</h3><pre className="preview-output">{pretty({...preview,approval_token:"[one-time local token withheld from display]"})}</pre><button className="btn" disabled={busy||stopped} onClick={()=>void perform(async()=>{const exact=preview;setPreview(null);const r=await request<WorkRecord>("/api/coding-workbench/approve",token,post({approval_token:exact.approval_token}));setReceipt(r);await refresh()})}>Approve exact coding action</button></article>}{receipt!=null&&<article className="record"><h3>Actual coding receipt</h3><pre className="preview-output">{pretty(receipt)}</pre></article>}</section>
+ {preview&&<article className="record"><h3>Approve exact coding operation</h3><pre className="preview-output">{pretty({...preview,approval_token:"[one-time local token withheld from display]"})}</pre><button className="btn" disabled={busy||stopped} onClick={()=>void perform(async()=>{const exact=preview;setPreview(null);const r=await request<WorkRecord>("/api/coding-workbench/approve",token,post({approval_token:exact.approval_token}));setReceipt(r);await refresh()})}>Approve exact coding action</button></article>}{receipt!=null&&<article className="record"><h3>Actual coding receipt</h3><pre className="preview-output">{pretty(receipt)}</pre></article>}<GitReviewPanel token={token} request={request} stopped={stopped} workspaceId={id}/></section>
 }
 type DocumentRef={id:string;path:string;reference?:string;format:string;revision?:number;digest:string;chunk_count:number};
 type IndexPreview={source:{digest:string;path:string;kind:string;size:number};approval_id:string;expires_in:number};
