@@ -8,6 +8,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.aman.personalagent.MainActivity
+import com.aman.personalagent.testing.awaitFocusedCandidate
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -89,8 +90,8 @@ class BackgroundChatUiFixtureDeviceTest {
             grant
         }
         stage("submit_activity") {
-            ActivityScenario.launch(MainActivity::class.java).use {
-                stage("submit_setup") { setupScreen() }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                stage("submit_setup") { awaitFocusedCandidate(scenario,"com.aman.personalagent.candidate.v13"); setupScreen() }
                 stage("submit_pairing_panel") {
                     showPairingPanel()
                     waitVisibleText("Background assistant chat")
@@ -127,8 +128,8 @@ class BackgroundChatUiFixtureDeviceTest {
             }
         }
         stage("reopen_activity") {
-            ActivityScenario.launch(MainActivity::class.java).use {
-                stage("reopen_setup") { setupScreen() }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                stage("reopen_setup") { awaitFocusedCandidate(scenario,"com.aman.personalagent.candidate.v13"); setupScreen() }
                 stage("reopen_pairing_panel") { showPairingPanel() }
                 stage("reopen_refresh") {
                     scroll("companion-chat-refresh").assertIsEnabled()

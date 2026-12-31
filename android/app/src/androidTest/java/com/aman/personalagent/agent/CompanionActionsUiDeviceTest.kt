@@ -18,6 +18,7 @@ import androidx.test.uiautomator.Until
 import com.aman.personalagent.MainActivity
 import com.aman.personalagent.calls.CallBridge
 import com.aman.personalagent.notifications.NotificationBridge
+import com.aman.personalagent.testing.awaitFocusedCandidate
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -47,8 +48,8 @@ class CompanionActionsUiDeviceTest {
         } while(SystemClock.elapsedRealtime()<end)
         return null
     }
-    private fun awaitCandidate(device:UiDevice) {
-        assertEquals(candidate,waitPackage(device,setOf(candidate)))
+    private fun awaitCandidate(scenario:ActivityScenario<MainActivity>) {
+        awaitFocusedCandidate(scenario,candidate)
         compose.waitForIdle()
     }
     private fun scroll(tag:String):SemanticsNodeInteraction {
@@ -122,43 +123,41 @@ class CompanionActionsUiDeviceTest {
             }
             SystemClock.sleep(150)
         }
-        // ActivityScenario provides actual lifecycle state, not the UiAutomator
-        // package cache which can be null after a system modal closes.
-        assertEquals("Candidate Activity must actually resume after role request",
-            Lifecycle.State.RESUMED,scenario.state)
+        // Require real resumed/focused candidate after the actual role request.
+        awaitCandidate(scenario)
         status("Call-screening role not granted")
     }
 
     @Test fun reviewedSettingsCancellationAndActualOsHandoff() {
         val inst=fixture();val device=UiDevice.getInstance(inst)
-        ActivityScenario.launch(MainActivity::class.java).use {
-            awaitCandidate(device)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            awaitCandidate(scenario)
             enterReview("open settings")
             compose.onNodeWithText("Open Android Settings.").assertIsDisplayed()
             action("companion-review-cancel")
             compose.onNodeWithTag("companion-review-title").assertDoesNotExist()
-            assertEquals("Cancel must remain in the candidate",candidate,device.currentPackageName)
+            awaitCandidate(scenario)
             scroll("companion-run-command").assertIsEnabled().performClick()
             compose.onNodeWithTag("companion-review-title").assertIsDisplayed()
             action("companion-review-approve")
             assertEquals("Actual OS Settings handoff","com.android.settings",
                 waitPackage(device,setOf("com.android.settings")))
             device.pressBack()
-            awaitCandidate(device)
+            awaitCandidate(scenario)
             status("Approved action handed to Android. Completion in the other app is not confirmed.")
         }
     }
 
     @Test fun actualSystemDocumentPickerCancelDoesNotWrite() {
         val inst=fixture();val device=UiDevice.getInstance(inst)
-        ActivityScenario.launch(MainActivity::class.java).use {
-            awaitCandidate(device)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            awaitCandidate(scenario)
             enterReview("document: Synthetic cancelled export")
             action("companion-review-approve")
             assertNotNull("Android CreateDocument picker must actually open",
                 waitPackage(device,setOf("com.android.documentsui","com.google.android.documentsui")))
             device.pressBack()
-            awaitCandidate(device)
+            awaitCandidate(scenario)
             status("Document export cancelled.")
         }
     }
@@ -168,14 +167,14 @@ class CompanionActionsUiDeviceTest {
         assertNotEquals("Fresh candidate must start with microphone denied",PackageManager.PERMISSION_GRANTED,
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
         val device=UiDevice.getInstance(inst)
-        ActivityScenario.launch(MainActivity::class.java).use {
-            awaitCandidate(device)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            awaitCandidate(scenario)
             compose.onNodeWithTag("companion-voice-state").assertTextEquals("VOICE MUTED")
             action("companion-voice-toggle")
             compose.onNodeWithTag("companion-voice-toggle").assertTextEquals("MUTE")
             scroll("companion-speak-command").assertIsEnabled().performClick()
             systemDeny(device).click()
-            awaitCandidate(device)
+            awaitCandidate(scenario)
             assertNotEquals(PackageManager.PERMISSION_GRANTED,context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
             compose.onNodeWithTag("companion-voice-state").assertTextEquals("VOICE MUTED")
             status("Microphone permission denied. No recording or speech recognition started.")
@@ -191,7 +190,7 @@ class CompanionActionsUiDeviceTest {
         val role=context.getSystemService(RoleManager::class.java)
         val available=role?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)==true
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            awaitCandidate(device)
+            awaitCandidate(scenario)
             action("companion-nav-Setup")
             scroll("companion-screening-request").assertIsEnabled().performClick()
             if(available) finishRoleRequest(device,scenario)
