@@ -22,6 +22,27 @@ jobs:
       - run: python -m pip install -r local_agent/requirements.txt
       - run: python -m unittest discover -s local_agent/tests -v
       - run: python -m unittest discover -s desktop/tests -v
+      - name: Install and verify exact optional local LangChain dependencies
+        run: |
+          python -m pip install --only-binary=:all: -r local_agent/requirements-langchain.txt
+          python -m pip check
+      - name: Run mandatory installed LangChain acceptance (no optional skips)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import importlib.metadata
+          import unittest
+          from local_agent.langchain_local import VERSION, TRACE_VERSION
+          assert importlib.metadata.version("langchain-core") == VERSION
+          assert importlib.metadata.version("langsmith") == TRACE_VERSION
+          suite = unittest.defaultTestLoader.loadTestsFromName("local_agent.tests.test_langchain_local")
+          expected = suite.countTestCases()
+          assert expected >= 3
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != expected or result.skipped:
+              raise SystemExit("Installed LangChain acceptance must execute all tests without skips")
+          PY
   web:
     if: github.event_name != 'schedule'
     timeout-minutes: 15
