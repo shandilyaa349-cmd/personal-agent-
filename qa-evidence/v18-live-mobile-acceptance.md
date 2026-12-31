@@ -17,3 +17,8 @@ Previous remote d52b4662ec3dd2faabdf24042bd1e8a67746ad76, hosted 52908516505: 6/
 | Mobile conversation and progress | Responsive actual progress and exact queued-follow-up unit tests; new native Android controls | Actual browser and hosted Android CI pending |
 | Permissions and security | Real encoded-key boundary tests, explicit signed phone grants, local typed tool registration | General third-party credentials and unrestricted OS control are not supported |
 | Scheduler and memory | Existing durable encrypted workspace, scope controls, exact offline retention and restore | No universal background cloud/physical device integration |
+
+## Further live acceptance and engineering
+
+- Actual public HTTPS GET via approved app workflow to https://www.iana.org/domains/reserved; source title IANA-managed Reserved Domains, actual network used, raw SHA256 90365b3e1cba9c15ddaf7ffe4336afcc5b78f7a5131817dc4f33186999246d9f; real report artifact SHA256 5c187d9a22064c31cbd4c63de99ce66ce3a5e1638cb86cea901c4f643171aa56. Download status 200, exact SHA and source URL readback; both stages completed in 1.26 seconds. This is source evidence, not general factual verification.
+- Integrated 13/13 tests typed workflows, MCP generator/permission, objective delivery; TypeScript passed. 17/17 workflow lane and 9/9 generated connector lane are separate overlapping evidence. 60/88 supported verified; 22 partial, six blocked. Additional Android OS handoff/denial instrumentation prepared, pending hosted CI.
