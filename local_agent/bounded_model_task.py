@@ -11,6 +11,7 @@ from .model_budget import budget_scope,usage_scope,effective_budget
 from .resource_policy import ResourceDeferred
 from .engine import safe_text
 from .artifacts import create_artifact
+from .local_calculations import calculate
 
 class BoundedDraftRequest(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
@@ -36,6 +37,20 @@ def install_bounded_model_task(app,engine,policy,auth,review,choose_model):
             if not active():raise RuntimeError("Task time budget exceeded or request cancelled")
         artifact=None;published=None
         try:
+            # Explicit display-only calculations avoid inference and sensitive-text
+            # persistence. All other requests follow the unchanged draft policy.
+            if req.max_storage_bytes == 0:
+                result=calculate(req.text,limit_values["max_context_chars"])
+                if result is not None:
+                    answer,operation=result
+                    ensure_active()
+                    return {"status":"completed","provider":"deterministic-local","model":None,
+                            "draft":answer,"execution_kind":"local_calculation","calculation_operation":operation,
+                            "effective_model_limits":limit_values,"elapsed_seconds":round(time.monotonic()-started,3),
+                            "usage":{"source":"no_model_inference","prompt_tokens":0,"output_tokens":0,"total_tokens":0},
+                            "artifact":None,"artifact_storage_budget_bytes":0,"artifact_storage_used_bytes":0,
+                            "paid_ceiling_minor_units":0,"paid_requests":0,"executed_external_actions":False,
+                            "scope":"Explicit bounded calculation only; no model inference, stored artifact or external action."}
             text=safe_text(req.text)
             with budget_scope(limit_values,cancelled=lambda:not active()),usage_scope() as usage:
                 choice=choose_model("draft")
