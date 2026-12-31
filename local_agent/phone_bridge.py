@@ -225,7 +225,7 @@ class PhoneBridge:
     def _api(self,port):
         app=FastAPI(title="Private phone bridge",openapi_url=None,docs_url=None,redoc_url=None)
         app.add_middleware(LocalTLSBoundary,host_header=f"127.0.0.1:{port}".encode("ascii"),active=self.active)
-        app.add_middleware(PrivateAPIHeaders)
+        app.add_middleware(PrivateAPIHeaders,max_body=None)
         @app.exception_handler(RequestValidationError)
         async def invalid(request,error):
             return JSONResponse(status_code=400,content={"detail":"Invalid phone request"})
