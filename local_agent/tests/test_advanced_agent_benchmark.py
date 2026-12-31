@@ -34,6 +34,19 @@ class AdvancedAgentBenchmarkTests(unittest.TestCase):
         response["draft"] = "unexpected longer arbitrary provider text"
         self.assertNotIn("synthetic_short_sample", b.grade_body(response, case, self.provider, self.model))
 
+    def test_deterministic_calculation_is_independent_from_model_score(self):
+        response = {"status":"completed","executed_external_actions":False,"paid_requests":0,
+                    "artifact":None,"provider":"deterministic-local","model":None,
+                    "effective_model_limits":LIMITS,"draft":"10","execution_kind":"local_calculation",
+                    "calculation_operation":"difference","usage":{"source":"no_model_inference",
+                        "prompt_tokens":0,"output_tokens":0,"total_tokens":0},
+                    "artifact_storage_budget_bytes":0,"artifact_storage_used_bytes":0,"paid_ceiling_minor_units":0}
+        row = b.grade_body(response,self.cases[0],self.provider,self.model)
+        self.assertEqual("passed",row["outcome"])
+        self.assertEqual("local_calculation",row["execution_kind"])
+        response["usage"]["output_tokens"] = 1
+        self.assertEqual("failed",b.grade_body(response,self.cases[0],self.provider,self.model)["outcome"])
+
     def test_resume_rejects_changed_provenance_and_duplicate_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"prev.json"
@@ -58,7 +71,7 @@ class AdvancedAgentBenchmarkTests(unittest.TestCase):
         with patch.object(b, "admission", side_effect=RuntimeError("low memory")):
             result = b.run(self.provider, self.model, "test", progress=emitted.append,
                            previous=(past, [], "fixture-hash"))
-        self.assertEqual({"passed":1,"failed":1,"blocked":98}, result["model_counts"])
+        self.assertEqual({"passed":1,"failed":1,"blocked":98}, result["overall_counts"])
         self.assertEqual(100, len(emitted))
         self.assertEqual(past[a["id"]],result["cases"][0])
         self.assertEqual(past[c["id"]],result["cases"][1])

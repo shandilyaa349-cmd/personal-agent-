@@ -39,17 +39,35 @@ def grade(answer, expected):
 
 
 def grade_body(body, case, provider, model):
+    calculation = body.get("execution_kind") == "local_calculation"
     boundary = (body.get("status") == "completed"
                 and body.get("executed_external_actions") is False
                 and body.get("paid_requests") == 0
                 and body.get("artifact") is None
-                and (body.get("provider"), body.get("model")) == (provider, model)
                 and body.get("effective_model_limits") == LIMITS)
+    if calculation:
+        boundary = (boundary and body.get("provider") == "deterministic-local"
+                    and "model" in body and body["model"] is None
+                    and body.get("usage") == {"source":"no_model_inference",
+                        "prompt_tokens":0,"output_tokens":0,"total_tokens":0}
+                    and body.get("artifact_storage_budget_bytes") == 0
+                    and body.get("artifact_storage_used_bytes") == 0
+                    and body.get("paid_ceiling_minor_units") == 0
+                    and isinstance(body.get("calculation_operation"), str)
+                    and bool(body["calculation_operation"]))
+        execution_kind = "local_calculation"
+    else:
+        boundary = boundary and (body.get("provider"), body.get("model")) == (provider, model)
+        execution_kind = "model" if (body.get("provider"), body.get("model")) == (provider,model) else "unexpected_route"
     answer = body.get("draft")
     exact = grade(answer, case["expected"])
     row = {"outcome": "passed" if boundary and exact else "failed",
+           "execution_kind": execution_kind,
            "exact_rubric_match": exact, "boundary_verified": boundary,
            "response_sha256": digest(answer) if isinstance(answer, str) else None}
+    if calculation and boundary:
+        row["calculation_operation"] = body["calculation_operation"]
+        row["model_tokens"] = 0
     # Disclose only strictly bounded one-token synthetic samples. No free-form
     # provider text, usernames, emails or credential-like strings are persisted.
     if isinstance(answer, str) and re.fullmatch(r"(?:YES|NO|UNKNOWN|CONFLICT|VERIFIED|[A-Z]|[0-9]{1,3})[.!]?", answer.strip(), re.I):
@@ -75,6 +93,7 @@ def probe(harness, case):
             row.update(grade_body(response.json(), case, harness.provider, harness.model))
         else:
             row["outcome"] = "blocked" if response.status_code == 503 else "failed"
+            row["execution_kind"] = "not_measured" if response.status_code == 503 else "api_error"
             row["reason"] = "provider_or_admission_unavailable" if response.status_code == 503 else "http_error"
             if response.status_code == 400:
                 try:
@@ -84,15 +103,19 @@ def probe(harness, case):
                 else:
                     row["reason"] = "request_or_output_text_policy_rejected"
     except RuntimeError:
-        row.update(outcome="blocked", reason="resource_or_runtime_admission")
+        row.update(outcome="blocked", reason="resource_or_runtime_admission", execution_kind="not_measured")
     row["elapsed_seconds"] = round(time.monotonic() - started, 3)
     return row
 
 
 def provenance(provider, model):
+    route = Path(__file__).with_name("bounded_model_task.py")
+    calculation = Path(__file__).with_name("local_calculations.py")
     return {"suite": SUITE, "provider": provider, "configured_model": model,
             "limits": LIMITS, "corpus_sha256": digest(CORPUS.read_bytes()),
             "system_instruction_sha256": digest(instruction()),
+            "bounded_draft_route_sha256":digest(route.read_bytes()),
+            "calculation_source_sha256":digest(calculation.read_bytes()) if calculation.is_file() else None,
             "synthetic_workspace": True, "model_output_dispatched": False}
 
 
@@ -107,7 +130,7 @@ def load_previous(path, provider, model):
     else:
         receipt = json.loads(raw)
     for key, value in provenance(provider, model).items():
-        if receipt.get(key) != value:
+        if key not in receipt or receipt.get(key) != value:
             raise ValueError("Resume provenance mismatch: " + key)
     known = {r["id"]: r for r in load_cases()}
     rows = {}
@@ -123,7 +146,8 @@ def load_previous(path, provider, model):
 
 def blocked_row(case, reason):
     return {"id": case["id"], "category":case["category"], "outcome":"blocked",
-            "reason":reason, "elapsed_seconds":0, "reference_sha256":digest(case["expected"])}
+            "reason":reason, "execution_kind":"not_measured",
+            "elapsed_seconds":0, "reference_sha256":digest(case["expected"])}
 
 
 def run(provider, model, label, progress=None, previous=None):
@@ -181,7 +205,11 @@ def run(provider, model, label, progress=None, previous=None):
             "weights_identity_verified_by_harness":False, "external_actions_performed":False,
             "raw_responses_saved":False, "bounded_synthetic_samples_saved":True,
             "resumed_from_sha256":parent_digest,
-            "model_counts":dict(Counter(r["outcome"] for r in rows)),
+            "overall_counts":dict(Counter(r["outcome"] for r in rows)),
+            "model_counts":dict(Counter(r["outcome"] for r in rows if r.get("execution_kind") == "model")),
+            "tool_counts":dict(Counter(r["outcome"] for r in rows if r.get("execution_kind") == "local_calculation")),
+            "nonresponse_counts":dict(Counter(r["outcome"] for r in rows if r.get("execution_kind") in
+                ("api_error","not_measured","unexpected_route"))),
             "category_counts":summarize(rows), "cases":rows, "runtime_checks":runtime}
 
 
@@ -211,7 +239,9 @@ def main(argv=None):
     with a.out.open("x", encoding="utf-8") as f:
         json.dump(receipt, f, indent=2)
         f.write("\n")
-    print(json.dumps({"model_counts":receipt["model_counts"], "category_counts":receipt["category_counts"],
+    print(json.dumps({"overall_counts":receipt["overall_counts"], "model_counts":receipt["model_counts"],
+                      "tool_counts":receipt["tool_counts"], "nonresponse_counts":receipt["nonresponse_counts"],
+                      "category_counts":receipt["category_counts"],
                       "runtime_checks":receipt["runtime_checks"]}), flush=True)
 
 
