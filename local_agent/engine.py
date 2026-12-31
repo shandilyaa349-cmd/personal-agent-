@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from cryptography.fernet import Fernet
+from .private_file_guard import read_private_file
 
 UTC = dt.timezone.utc
 PLAN_SCHEMA={"type":"array","minItems":0,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":2000}}
@@ -29,11 +30,7 @@ def private_file(path: Path, contents: bytes) -> bytes:
             f.write(contents)
     except FileExistsError:
         pass
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("Unsafe local credential file")
-    if os.name != "nt":
-        os.chmod(path, 0o600)
-    return path.read_bytes()
+    return read_private_file(path, tighten_unix=True)
 
 from .text_policy import SECRET, safe_text
 

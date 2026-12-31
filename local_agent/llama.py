@@ -10,6 +10,7 @@ from pathlib import Path
 from .engine import safe_text, PLAN_SCHEMA
 from .model_boundary import instruction,reject_secret,reject_tool_output
 from .model_budget import effective_budget,read_response,reject_excess_tokens
+from .private_file_guard import read_private_file
 
 def configured_model() -> str | None:
     model = os.getenv("PERSONAL_AGENT_LLAMA_MODEL", "").strip()
@@ -29,12 +30,9 @@ def configured_port() -> int:
 def configured_key() -> str:
     path = os.getenv("PERSONAL_AGENT_LLAMA_API_KEY_FILE", "").strip()
     try:
-        if not path or not Path(path).is_file():
+        if not path:
             raise ValueError
-        with open(path, "rb") as handle:
-            value = handle.read(1025)
-        if len(value) > 1024:
-            raise ValueError
+        value = read_private_file(Path(path))
         key = value.decode("ascii").strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", key):
             raise ValueError
@@ -67,7 +65,7 @@ def draft(text: str, model: str, transport=None, *, planning: bool=False) -> str
         parsed = json.loads(body)
         if isinstance(parsed,dict):reject_excess_tokens(parsed,"llama.cpp",budget)
         choices = parsed.get("choices") if isinstance(parsed, dict) else None
-        if isinstance(choices,list) and choices and isinstance(choices[0],dict):reject_tool_output(choices[0])
+        if isinstance(parsed,dict):reject_tool_output(parsed)
         message = choices[0].get("message") if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
         content = message.get("content") if isinstance(message, dict) and not message.get("tool_calls") else None
     except (ValueError, UnicodeError) as error:
