@@ -24,7 +24,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
@@ -379,6 +383,7 @@ class MainActivity : ComponentActivity() {
         var summary by remember { mutableStateOf<Pair<Int, Int>?>(null) }
         val scope = rememberCoroutineScope()
         val listState = rememberLazyListState()
+        val focusManager = LocalFocusManager.current
         val stopAll: () -> Unit = {
             stopped = true; agentPrefs.edit().putBoolean("stopped",true).commit()
             muteVoice();discardTranscript();transcriptConsent=false
@@ -425,6 +430,7 @@ class MainActivity : ComponentActivity() {
                 text={Text(DeviceActionRouter.describe(action))},
                 confirmButton={Button(modifier=Modifier.testTag("companion-review-approve"),onClick={
                     deviceAction=null
+                    focusManager.clearFocus()
                     if (!foreground || stopped || agentPrefs.getBoolean("stopped",false)) status="Inactive or stopped; no action taken."
                     else when(action) {
                         is DeviceAction.Document -> {
@@ -502,13 +508,18 @@ class MainActivity : ComponentActivity() {
         }
 
         Scaffold(containerColor = Ink, topBar = {
-            TopAppBar(title = { Column { Text("PERSONAL AGENT", fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, fontSize = 17.sp)
+            Column(Modifier.fillMaxWidth().background(Ink)) {
+                TopAppBar(title = { Column { Text("PERSONAL AGENT", fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, fontSize = 17.sp)
                 Text(voiceStateLabel(), modifier=Modifier.testTag("companion-voice-state"),fontSize = 10.sp, color = if(voiceMuted) Alert else Mint) } },
                 actions = {
                     TextButton(modifier=Modifier.testTag("companion-voice-toggle"),enabled=!stopped,onClick={status=toggleVoice()}) { Text(if(voiceMuted) "UNMUTE" else "MUTE") }
                     TextButton(onClick = stopAll, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("STOP", fontWeight = FontWeight.Bold) }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Ink))
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Ink))
+                Text(status, modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=8.dp)
+                    .testTag("companion-status").semantics { liveRegion=LiveRegionMode.Polite },
+                    color=Muted, fontSize=13.sp)
+            }
         }, bottomBar = {
             NavigationBar(containerColor = Panel) {
                 listOf(4,0,1,2,3).forEach { i ->
@@ -521,7 +532,7 @@ class MainActivity : ComponentActivity() {
         }) { padding ->
             LazyColumn(Modifier.testTag("companion-list").fillMaxSize().padding(padding).padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp), state=listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-                item { StatusPanel(status, enabled, connected) }
+                item { StatusPanel(enabled, connected) }
                 when (tab) {
                     4 -> {
                         item {
@@ -582,7 +593,10 @@ class MainActivity : ComponentActivity() {
                                 // Explicit owner execution retires the voice acknowledgment.
                                 voiceOrigin=null;voiceReview=null
                                 val action=DeviceActionRouter.parse(command)
-                                if(action!=null) deviceAction=action
+                                if(action!=null) {
+                                    focusManager.clearFocus()
+                                    deviceAction=action
+                                }
                                 else {
                                 val parsed=CommandRouter.parse(command)
                                 when(parsed) {
@@ -916,11 +930,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-@Composable private fun StatusPanel(status: String, enabled: Boolean, connected: Boolean) {
+@Composable private fun StatusPanel(enabled: Boolean, connected: Boolean) {
     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(if (enabled && connected) "● MONITORING ON" else "● MONITORING PAUSED", color = if (enabled && connected) Mint else Alert, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text(status, modifier=Modifier.testTag("companion-status"),color = Muted, fontSize = 13.sp)
         }
     }
 }

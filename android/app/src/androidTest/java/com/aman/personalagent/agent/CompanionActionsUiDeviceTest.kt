@@ -67,9 +67,8 @@ class CompanionActionsUiDeviceTest {
         compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().performClick()
     }
     private fun status(phrase:String) {
-        // StatusPanel is always the first LazyColumn item. Scroll to index zero
-        // instead of searching a previously composed but clipped status node.
-        compose.onNodeWithTag("companion-list").performScrollToIndex(0)
+        // The persistent status banner must be visible immediately after a native handoff,
+        // without scrolling the task list or relying on a clipped semantics node.
         compose.waitUntil(5000) {
             compose.onAllNodes(hasTestTag("companion-status") and hasText(phrase,substring=true))
                 .fetchSemanticsNodes().isNotEmpty()
