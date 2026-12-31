@@ -12,7 +12,7 @@ import threading
 import time
 
 from .text_policy import exact_text
-from .native_computer import NativeComputerWindow, NoChange
+from .native_computer import NativeComputerWindow, NoChange, ManualTakeover
 
 _MAX_REPLY=2*1024*1024
 _BOOTSTRAP="import sys;sys.path.insert(0,sys.argv[1]);from local_agent.scratch_application import child;child()"
@@ -78,7 +78,11 @@ def child():
                     manual=False
                     value={"manual":False}
                 elif manual:
-                    raise OSError("Manual control exclusively active.")
+                    # A real native takeover may land between the parent's
+                    # pump reply and this queued operation. Revoke input/readback
+                    # without closing the owner-controlled child or reading text.
+                    send({"proof":native.verify(),"manual_takeover":True})
+                    continue
                 elif op=="state":
                     value=native.state()
                 elif op=="screenshot":
@@ -168,6 +172,11 @@ class ScratchApplication:
         if any(v is None for v in pin) or (self._pin is not None and self._pin!=pin):
             raise OSError("Dedicated window identity changed.")
         self._pin=pin
+        if value.get("manual_takeover") is True:
+            if not self._manual:
+                self._manual=True
+                self._on_takeover()
+            raise ManualTakeover("Native manual lease revoked the in-flight operation.")
         if value.get("no_change"):
             raise NoChange("Dedicated action produced no verified change.")
         return value["value"]

@@ -152,6 +152,7 @@ class Engine:
         self.token = private_file(self.root / "access.token", secrets.token_urlsafe(32).encode()).decode()
         self.key_material = private_file(self.root / "memory.key", Fernet.generate_key())
         self.crypto = Fernet(self.key_material)
+        self.audit_faults=0
         self.db = self.root / "agent.sqlite"
         self.lock = threading.RLock()
         self.tick_lock = threading.Lock()
@@ -198,6 +199,8 @@ class Engine:
             c.execute("UPDATE memory SET updated_at=created_at WHERE updated_at IS NULL")
             c.execute("""CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, kind TEXT NOT NULL,
                 message BLOB NOT NULL, created_at TEXT NOT NULL)""")
+            from .audit_journal import initialize
+            initialize(c,self.key_material)
             c.execute("""CREATE TABLE IF NOT EXISTS workflow_steps(parent_id TEXT NOT NULL,idx INTEGER NOT NULL,
                 child_id TEXT UNIQUE NOT NULL, PRIMARY KEY(parent_id,idx))""")
             c.execute("""CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,task_id TEXT NOT NULL,
@@ -219,7 +222,12 @@ class Engine:
     def stopped(self):
         with self.tx() as c: return self._stopped(c)
     def _event(self,c,kind,message):
-        c.execute("INSERT INTO events VALUES (?,?,?,?)",(uuid.uuid4().hex,kind,self.enc(message),now()))
+        self._event_with_id(c,uuid.uuid4().hex,kind,message)
+    def _event_with_id(self,c,event_id,kind,message):
+        cipher=self.enc(message);stamp=now()
+        c.execute("INSERT INTO events VALUES (?,?,?,?)",(event_id,kind,cipher,stamp))
+        from .audit_journal import append_event
+        append_event(c,self,event_id,kind,cipher,stamp)
     def _task(self,row,c=None):
         d = dict(row); d["text"] = self.dec(d["text"]); d["result"] = self.dec(d["result"])
         if d["kind"] in APPROVAL_KINDS:
@@ -290,10 +298,25 @@ class Engine:
             return {t for t in re.findall(r"[^\W\d_]+",value.casefold()) if len(t)>=4 and t not in excluded}
         query=terms(text)
         if not query:return ""
+        from .personal_facts import context_rows
+        structured,subjects=context_rows(c,self.key_material)
+        if structured is None:return ""
+        subject_terms=[terms(k) for k in subjects if terms(k)]
         candidates=[]
+        for key,value in structured:
+            fact=key+": "+value
+            overlap=len(query & terms(fact))
+            if overlap:
+                try:fact=safe_text(fact)
+                except ValueError:continue
+                candidates.append((overlap+100,fact))
         for row in self._memory_rows(c,"WHERE m.enabled=1 AND t.kind='remember'",limit=100):
             item=self._memory(row)
-            overlap=len(query & terms(item["text"]))
+            item_terms=terms(item["text"])
+            # A keyed lineage's explicit correction or unresolved conflict must
+            # not reintroduce a matching older free-form memory into the prompt.
+            if any(subject<=item_terms for subject in subject_terms):continue
+            overlap=len(query & item_terms)
             if overlap:
                 try:fact=safe_text(item["text"])
                 except ValueError:continue

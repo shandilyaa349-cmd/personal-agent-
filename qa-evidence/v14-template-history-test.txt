@@ -1,0 +1,12 @@
+test_legacy_history_not_invented_and_tamper_denied (local_agent.tests.test_project_template_history.TemplateHistoryTests.test_legacy_history_not_invented_and_tamper_denied) ... ok
+test_real_approval_snapshot_and_exact_history_restart_backup (local_agent.tests.test_project_template_history.TemplateHistoryTests.test_real_approval_snapshot_and_exact_history_restart_backup) ... ok
+test_revision_approval_snapshot_and_notifications (local_agent.tests.test_projects.ProjectsTests.test_revision_approval_snapshot_and_notifications) ... ok
+test_scope_and_source_provenance_restart (local_agent.tests.test_projects.ProjectsTests.test_scope_and_source_provenance_restart) ... ok
+test_stop_and_invalid_template (local_agent.tests.test_projects.ProjectsTests.test_stop_and_invalid_template) ... ok
+test_attachment_scope_unlink_stop_and_no_auto_run (local_agent.tests.test_project_board.ProjectBoardTests.test_attachment_scope_unlink_stop_and_no_auto_run) ... ok
+test_scope_exact_pin_actual_goal_progress_and_restart_restore (local_agent.tests.test_project_board.ProjectBoardTests.test_scope_exact_pin_actual_goal_progress_and_restart_restore) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 13.953s
+
+OK

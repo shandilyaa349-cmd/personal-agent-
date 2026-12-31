@@ -1,0 +1,35 @@
+{
+  "status": "PASS",
+  "actual_public_https": true,
+  "actual_url": "https://www.iana.org/domains/reserved",
+  "clock_simulated": false,
+  "app_scheduler_reopened": true,
+  "owner_token_logged": false,
+  "checks_count": 2,
+  "scheduled_elapsed_seconds": 301.0,
+  "wall_seconds": 304.097,
+  "comparison": "unchanged",
+  "checks": [
+    {
+      "sequence": 1,
+      "started_at": "2026-12-31T03:41:29+00:00",
+      "finished_at": "2026-12-31T03:41:29+00:00",
+      "url": "https://www.iana.org/domains/reserved",
+      "sha256": "90365b3e1cba9c15ddaf7ffe4336afcc5b78f7a5131817dc4f33186999246d9f",
+      "bytes": 8673,
+      "title": "IANA-managed Reserved Domains",
+      "excerpt_sha256": "8efc93253bd5b7fe45a563a600fb5b87ec0b697113dc97dc5436dc463d71fdf1"
+    },
+    {
+      "sequence": 2,
+      "started_at": "2026-12-31T03:46:30+00:00",
+      "finished_at": "2026-12-31T03:46:31+00:00",
+      "url": "https://www.iana.org/domains/reserved",
+      "sha256": "90365b3e1cba9c15ddaf7ffe4336afcc5b78f7a5131817dc4f33186999246d9f",
+      "bytes": 8673,
+      "title": "IANA-managed Reserved Domains",
+      "excerpt_sha256": "8efc93253bd5b7fe45a563a600fb5b87ec0b697113dc97dc5436dc463d71fdf1"
+    }
+  ],
+  "limitations": "Actual two public HTTPS GETs; no website account or mutation. Restarted app instance, not whole OS. If no change, change detection itself is tested with bounded synthetic content."
+}

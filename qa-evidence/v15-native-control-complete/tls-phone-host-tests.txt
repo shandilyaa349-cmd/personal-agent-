@@ -1,0 +1,27 @@
+C:\Users\shand\PersonalAgentOS-visible-browser-QA\.browser-qa-deps\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+test_actual_remote_encrypted_memory_exact_grant_and_status_receipt (test_phone_bridge.PhoneBridgeTests.test_actual_remote_encrypted_memory_exact_grant_and_status_receipt) ... ok
+test_actual_tls_pin_and_proof_then_replay (test_phone_bridge.PhoneBridgeTests.test_actual_tls_pin_and_proof_then_replay) ... ok
+test_cert_rotation_invalidates_prior_device (test_phone_bridge.PhoneBridgeTests.test_cert_rotation_invalidates_prior_device) ... ok
+test_cross_device_wrong_signature_atomic_replay_and_listener_stop (test_phone_bridge.PhoneBridgeTests.test_cross_device_wrong_signature_atomic_replay_and_listener_stop) ... ERROR:    Cancel 0 running task(s), timeout graceful shutdown exceeded
+ok
+test_exact_scopes_metadata_and_no_owner_routes (test_phone_bridge.PhoneBridgeTests.test_exact_scopes_metadata_and_no_owner_routes) ... ok
+test_objective_artifact_scope_missing_resource_and_stop (test_phone_bridge.PhoneBridgeTests.test_objective_artifact_scope_missing_resource_and_stop) ... ok
+test_objective_artifact_scoped_sync_actual_host_work_and_metadata_only (test_phone_bridge.PhoneBridgeTests.test_objective_artifact_scoped_sync_actual_host_work_and_metadata_only) ... ok
+test_owner_auth_confirm_expiry_stop_revocation (test_phone_bridge.PhoneBridgeTests.test_owner_auth_confirm_expiry_stop_revocation) ... ok
+test_remote_concurrent_different_nonces_only_one_actual_task (test_phone_bridge.PhoneBridgeTests.test_remote_concurrent_different_nonces_only_one_actual_task) ... ok
+test_remote_failed_readback_rolls_back_partial_write_and_spends_grant (test_phone_bridge.PhoneBridgeTests.test_remote_failed_readback_rolls_back_partial_write_and_spends_grant) ... ok
+test_remote_owner_confirmation_and_expiry_stop_revocation (test_phone_bridge.PhoneBridgeTests.test_remote_owner_confirmation_and_expiry_stop_revocation) ... ok
+test_sync_actual_tls_delta_snapshots_and_unchanged (test_phone_bridge.PhoneBridgeTests.test_sync_actual_tls_delta_snapshots_and_unchanged) ... ok
+test_sync_exact_grants_cursors_and_route_separation (test_phone_bridge.PhoneBridgeTests.test_sync_exact_grants_cursors_and_route_separation) ... ok
+test_sync_expiry_stop_revocation_and_atomic_replay (test_phone_bridge.PhoneBridgeTests.test_sync_expiry_stop_revocation_and_atomic_replay) ... ok
+test_sync_real_byte_cap_no_partial_and_nonce_consumed (test_phone_bridge.PhoneBridgeTests.test_sync_real_byte_cap_no_partial_and_nonce_consumed) ... ok
+test_tls_incomplete_body_deadline_and_encoding_denied (test_phone_bridge.PhoneBridgeTests.test_tls_incomplete_body_deadline_and_encoding_denied) ... ok
+test_disabled_no_phone_server (test_phone_bridge.PhoneDisabledTests.test_disabled_no_phone_server) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 34.182s
+
+OK
+<local-python>\Lib\asyncio\proactor_events.py:116: ResourceWarning: unclosed transport <_ProactorSocketTransport fd=2004 read=<_OverlappedFuture cancelled>>
+<local-python>\Lib\asyncio\proactor_events.py:116: ResourceWarning: unclosed transport <_ProactorSocketTransport fd=1904 read=<_OverlappedFuture cancelled>>

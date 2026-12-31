@@ -1,4 +1,5 @@
 from __future__ import annotations
+import contextvars
 import asyncio
 import contextlib
 import os
@@ -97,6 +98,13 @@ class ProfilePreferences(BaseModel):
     tone: Literal["neutral","friendly","professional"]
     working_hours: WorkingHours | None = None
 
+class ModelBudgetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_output_tokens: int = Field(strict=True,ge=16,le=256)
+    max_seconds: int = Field(strict=True,ge=1,le=45)
+    max_context_chars: int = Field(strict=True,ge=256,le=2000)
+    confirm: bool = Field(strict=True)
+
 class ResourceProfileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     profile: Literal["balanced","full_power"]
@@ -116,7 +124,8 @@ class SpecialistRequest(BaseModel):
 def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -> FastAPI:
     engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
     from .resource_policy import ResourcePolicy, ResourceDeferred, owner_profile, save_owner_profile
-    policy=ResourcePolicy(profile=owner_profile(engine))
+    from .model_budget import owner_limits,save_owner_limits,budget_scope,effective_budget
+    policy=ResourcePolicy(profile=owner_profile(engine),model_limits=owner_limits(engine))
     sessions=SessionStore(engine,policy)
     from .phone_bridge import PhoneBridge, install_phone_owner
     phone_bridge=PhoneBridge(engine,sessions) if enable_phone_bridge else None
@@ -132,6 +141,10 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     connector_access=ConnectorAccess(engine)
     from .local_image import LocalImageService
     local_image=LocalImageService(engine,policy=policy)
+    from .speech_windows import SpeechService, install_speech
+    speech=SpeechService(engine)
+    from .audio_notes import AudioNotes, install_audio_notes
+    audio_notes=AudioNotes(engine,speech)
     @contextlib.asynccontextmanager
     async def lifespan(application):
         async def scheduler():
@@ -160,6 +173,10 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             await asyncio.to_thread(computer_fixture.stop)
             await asyncio.to_thread(coding_workbench.stop)
             local_image.invalidate()
+            speech.invalidate()
+            audio_notes.stop()
+            scope_files.revoke()
+            signed_events.stop()
             runner.cancel()
             specialist_runner.cancel()
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
@@ -192,12 +209,12 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         return JSONResponse(status_code=400,content={"detail":"Invalid request fields or text"})
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
     app.add_middleware(CORSMiddleware,allow_origins=["http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"],allow_credentials=False,allow_methods=["GET","POST","PUT","DELETE"],allow_headers=["Authorization","Content-Type"])
+    from .auth_monitor import OwnerAuthMonitor, install_security_monitor
+    owner_auth_monitor=OwnerAuthMonitor(engine)
+    app.state.owner_auth_monitor=owner_auth_monitor
     def auth(request: Request,authorization: str | None=Header(default=None),origin: str | None=Header(default=None)):
-        local_origin="http://"+request.headers.get("host","")
-        if origin is not None and origin not in {local_origin,"http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"}:
-            raise HTTPException(403,"Untrusted origin")
-        if not authorization or not secrets.compare_digest(authorization.encode("utf-8"),("Bearer "+engine.token).encode("utf-8")):
-            raise HTTPException(401,"Invalid local access token")
+        owner_auth_monitor.require(authorization,origin,request.headers.get("host",""))
+        request.scope.setdefault("state",{})["audit_owner"]=True
     def call(fn,*args):
         try: return fn(*args)
         except ValueError as e: raise HTTPException(400,str(e))
@@ -218,7 +235,14 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         provider,model,draft=choice
         def guarded_draft(*args,**kwargs):
             token=policy.try_model()
-            try:return draft(*args,**kwargs)
+            try:
+                with budget_scope(policy.model_limits(),engine.stopped):
+                    result=draft(*args,**kwargs)
+                    model_state[(provider,model)]="responded"
+                    return result
+            except (httpx.HTTPError,RuntimeError,TimeoutError):
+                model_state[(provider,model)]="unreachable_or_invalid"
+                raise
             finally:policy.release(token)
         return provider,model,guarded_draft
     @app.get("/api/specialists/jobs",dependencies=[Depends(auth)])
@@ -281,16 +305,19 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 if choice:
                     provider,model,_=choice
                     model_token=policy.try_model()
-                    stream=model_stream(provider,model,prompt)
+                    with budget_scope(policy.model_limits()):
+                        deadline=time.monotonic()+effective_budget(provider,streaming=True).seconds
+                        stream=model_stream(provider,model,prompt)
+                        stream_context=contextvars.copy_context()
                     while True:
                         if not await asyncio.to_thread(sessions.active,sid,mid) or await request.is_disconnected():
                             status="cancelled";break
-                        if time.monotonic()>deadline: status="model_unavailable";break
-                        if pending is None:pending=asyncio.create_task(anext(stream))
+                        if time.monotonic()>deadline: status="model_unavailable";model_state[(provider,model)]="unreachable_or_invalid";break
+                        if pending is None:pending=asyncio.create_task(anext(stream),context=stream_context.copy())
                         done,_=await asyncio.wait({pending},timeout=.2)
                         if not done:continue
                         try:part=pending.result()
-                        except StopAsyncIteration:status="completed";break
+                        except StopAsyncIteration:status="completed";model_state[(provider,model)]="responded";break
                         finally:pending=None
                         if not await asyncio.to_thread(sessions.active,sid,mid):status="cancelled";break
                         answer+=part
@@ -302,6 +329,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 result=await asyncio.to_thread(sessions.finish,sid,mid,None,"resource_deferred")
                 finished=True;yield event("done",result)
             except (ValueError,httpx.HTTPError,RuntimeError,TimeoutError):
+                if model_token is not None:model_state[(provider,model)]="unreachable_or_invalid"
                 result=await asyncio.to_thread(sessions.finish,sid,mid,None,"model_unavailable")
                 finished=True;yield event("done",result)
             except KeyError:
@@ -412,6 +440,22 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         result["workers"]["autonomous_run_states"]=autonomous.metrics()["run_states"]
         result["workers"]["autonomous_step_states"]=autonomous.metrics()["step_states"]
         return result
+    @app.get("/api/resources/model-budget",dependencies=[Depends(auth)])
+    def resource_model_budget():
+        route={"provider":None,"model":None,"status":"disabled","fallback":"none"}
+        try:
+            choice=configured_model_choice()
+            if choice:
+                provider,model,_=choice
+                with budget_scope(policy.model_limits()):
+                    route={"provider":provider,"model":model,"status":model_state.get((provider,model),"not_checked"),"fallback":"none","roles":{role:{"max_output_tokens":b.tokens,"max_seconds":b.seconds,"max_context_chars":b.context_chars} for role,b in (("draft",effective_budget(provider)),("planning",effective_budget(provider)),("stream",effective_budget(provider,streaming=True)))}}
+        except ValueError:route["status"]="invalid_configuration"
+        return {"limits":policy.model_limits(),"route":route,"admission":policy.snapshot()["model_admission_reason"]}
+    @app.put("/api/resources/model-budget",dependencies=[Depends(auth)])
+    def update_model_budget(req:ModelBudgetRequest):
+        if req.confirm is not True:raise HTTPException(400,"Explicit owner confirmation required")
+        with control_lock:call(save_owner_limits,engine,policy,req.model_dump(exclude={"confirm"}))
+        return resource_model_budget()
     @app.get("/api/resources/profile",dependencies=[Depends(auth)])
     def resource_profile(): return policy.snapshot()
     @app.put("/api/resources/profile",dependencies=[Depends(auth)])
@@ -489,6 +533,10 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("coding_workbench", coding_workbench.stop),
                 ("connector_approval", connector_access.invalidate),
                 ("local_image_approval", local_image.invalidate),
+                ("offline_speech", speech.invalidate),
+                ("audio_notes", audio_notes.stop),
+                ("scoped_folder_grant", scope_files.revoke),
+                ("signed_local_events", signed_events.stop),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
                 ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
             ):
@@ -530,6 +578,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     app.include_router(registry_router,dependencies=[Depends(auth)])
     from .audit_snapshot import install_audit_snapshot
     install_audit_snapshot(app,engine,auth)
+    from .audit_journal import install_journal
+    install_journal(app,engine,auth)
     app.include_router(connector_access.router,dependencies=[Depends(auth)])
     app.include_router(local_image.router,dependencies=[Depends(auth)])
     from .mcp_local import install_mcp
@@ -546,12 +596,21 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .project_facts import install_facts
     retrieval=install_retrieval(app,engine,auth,local_review,policy)
     install_facts(app,engine,auth,retrieval)
+    from .personal_facts import install_personal_facts
+    install_personal_facts(app,engine,auth)
     from .objectives import ObjectiveStore, install_objectives
     objectives=ObjectiveStore(engine,app,policy)
     install_objectives(app,objectives,auth,call,choose_model)
     from .project_research_reports import install_research_reports
     install_research_reports(app,engine,auth,local_review)
     install_phone_owner(app,phone_bridge,auth)
+    install_speech(app,speech,auth,call)
+    install_audio_notes(app,audio_notes,auth,call)
+    from .scoped_files_api import install_scoped_files
+    scope_files=install_scoped_files(app,engine,auth)
+    from .signed_events import install_signed_events
+    signed_events=install_signed_events(app,engine,auth)
+    install_security_monitor(app,owner_auth_monitor,auth,connector_access,phone_bridge)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
         app.mount("/",StaticFiles(directory=web_root,html=True),name="dashboard")

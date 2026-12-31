@@ -1,0 +1,8 @@
+test_history_limit_preserves_disable_safety_slot (local_agent.tests.test_project_template_history.TemplateHistoryTests.test_history_limit_preserves_disable_safety_slot) ... ok
+test_legacy_history_not_invented_and_tamper_denied (local_agent.tests.test_project_template_history.TemplateHistoryTests.test_legacy_history_not_invented_and_tamper_denied) ... ok
+test_real_approval_snapshot_and_exact_history_restart_backup (local_agent.tests.test_project_template_history.TemplateHistoryTests.test_real_approval_snapshot_and_exact_history_restart_backup) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 6.357s
+
+OK

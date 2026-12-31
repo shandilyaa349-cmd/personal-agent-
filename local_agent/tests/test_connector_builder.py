@@ -14,6 +14,7 @@ class ManifestBuilderTests(unittest.TestCase):
             self.assertFalse(p["installed"]);self.assertEqual(p["manifest"]["auth"]["type"],"none")
             c.post("/api/connector-builder/install",headers=h,json={"draft":draft,"approval_id":p["approval_id"],"confirm":True}).raise_for_status()
             self.assertEqual(c.post("/api/connector-builder/install",headers=h,json={"draft":draft,"approval_id":p["approval_id"],"confirm":True}).status_code,403)
+            self.assertEqual(c.get("/api/connector-builder",headers=h).json()["connectors"][0]["health"]["state"],"not_tested")
             base="/api/connector-builder/reviewed-public"
             self.assertEqual(c.post(base+"/test/preview",headers=h,json={"operation":"pulls"}).status_code,403)
             before=c.post(base+"/test/preview",headers=h,json={"operation":"metadata"}).json()
@@ -23,6 +24,8 @@ class ManifestBuilderTests(unittest.TestCase):
                 self.assertEqual(result.json()["receipt"]["status"],"actual_read_verified") # adapter fixture, not actual network
             reread=TestClient(create_app(root)).get("/api/connector-builder",headers=h).json()["connectors"][0]
             self.assertEqual(reread["test_count"],1)
+            self.assertEqual(reread["health"]["state"],"last_operation_receipt_available")
+            self.assertFalse(reread["health"]["all_operations_verified"])
             preview=c.post(base+"/test/preview",headers=h,json={"operation":"metadata"}).json()
             c.post(base+"/disable",headers=h,json={"confirm":True}).raise_for_status()
             self.assertEqual(c.post(base+"/test",headers=h,json={"operation":"metadata","approval_id":preview["approval_id"],"confirm":True}).status_code,403)

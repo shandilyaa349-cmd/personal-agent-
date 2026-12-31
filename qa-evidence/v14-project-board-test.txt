@@ -1,0 +1,10 @@
+test_attachment_scope_unlink_stop_and_no_auto_run (local_agent.tests.test_project_board.ProjectBoardTests.test_attachment_scope_unlink_stop_and_no_auto_run) ... ok
+test_scope_exact_pin_actual_goal_progress_and_restart_restore (local_agent.tests.test_project_board.ProjectBoardTests.test_scope_exact_pin_actual_goal_progress_and_restart_restore) ... ok
+test_revision_approval_snapshot_and_notifications (local_agent.tests.test_projects.ProjectsTests.test_revision_approval_snapshot_and_notifications) ... ok
+test_scope_and_source_provenance_restart (local_agent.tests.test_projects.ProjectsTests.test_scope_and_source_provenance_restart) ... ok
+test_stop_and_invalid_template (local_agent.tests.test_projects.ProjectsTests.test_stop_and_invalid_template) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 12.467s
+
+OK

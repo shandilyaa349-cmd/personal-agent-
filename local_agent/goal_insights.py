@@ -4,14 +4,18 @@ import datetime as dt
 import hashlib,hmac,json,time,uuid
 from .engine import safe_text,now,UTC
 
-EVENT_KINDS={'reminder','task_completed','task_failed','goal_run','goal_cancelled','daily_briefing'}
+EVENT_KINDS={'reminder','task_completed','task_failed','goal_run','goal_cancelled','daily_briefing','public_research_change'}
 class GoalInsights:
     def __init__(self,engine):
         self.engine=engine
+        from .research_watch import ResearchWatches
+        self.research_watches=ResearchWatches(engine)
         with engine.tx() as c:
             c.execute('''CREATE TABLE IF NOT EXISTS goal_milestones(id TEXT PRIMARY KEY,goal_id TEXT NOT NULL,title BLOB NOT NULL,target_completed INTEGER NOT NULL,deadline_utc TEXT,next_action BLOB NOT NULL,achieved_at TEXT,achieved_run_id TEXT,created_at TEXT NOT NULL)''')
             c.execute('''CREATE TABLE IF NOT EXISTS event_watches(id TEXT PRIMARY KEY,title BLOB NOT NULL,event_kind TEXT NOT NULL,suggestion BLOB NOT NULL,throttle_seconds INTEGER NOT NULL,approval_hash TEXT NOT NULL,state TEXT NOT NULL,cursor INTEGER NOT NULL,last_suggested REAL,created_at TEXT NOT NULL)''')
             c.execute('''CREATE TABLE IF NOT EXISTS local_suggestions(id TEXT PRIMARY KEY,source_kind TEXT NOT NULL,source_id TEXT NOT NULL,event_id TEXT NOT NULL,text BLOB NOT NULL,created_at TEXT NOT NULL,dismissed INTEGER NOT NULL,UNIQUE(source_kind,source_id,event_id))''')
+        from .proactive_notifications import LocalNotifications
+        self.notifications=LocalNotifications(engine)
     def _goal(self,c,gid):
         g=c.execute('SELECT * FROM goals WHERE id=?',(gid,)).fetchone()
         if not g:raise KeyError(gid)
@@ -88,6 +92,8 @@ class GoalInsights:
         with self.engine.tx() as c:
             c.execute("UPDATE event_watches SET state='paused',cursor=? WHERE state='active'",(self._cursor(c),))
             c.execute("UPDATE event_watches SET state='disabled',cursor=? WHERE state='awaiting_approval'",(self._cursor(c),))
+        self.research_watches.stop()
+        self.notifications.stop()
     def suggestions(self):
         with self.engine.tx() as c:
             result=[]
@@ -125,6 +131,10 @@ class GoalInsights:
                     if last is not None and current-last<w['throttle_seconds']:continue
                     if self._suggest(c,'watch',w['id'],event['id'],self.engine.dec(w['suggestion'])):last=current
                 c.execute('UPDATE event_watches SET cursor=?,last_suggested=? WHERE id=?',(cursor,last,w['id']))
+        # Exact source monitoring has its own transactional claims and does not
+        # hold the database lock across network requests.
+        self.notifications.tick()
+        self.research_watches.tick()
 from fastapi import Depends,HTTPException
 from pydantic import BaseModel,ConfigDict,Field
 class MilestoneInput(BaseModel):
@@ -144,6 +154,10 @@ class WatchApproval(BaseModel):
     approval_hash:str=Field(pattern='^[a-f0-9]{64}$')
 
 def install_insights(app,store,auth,call):
+    from .research_watch import install_research_watches
+    install_research_watches(app,store.research_watches,auth,call)
+    from .proactive_notifications import install_notifications
+    install_notifications(app,store.notifications,auth,call)
     guard=[Depends(auth)]
     @app.get('/api/goal-insights/{gid}',dependencies=guard)
     def metrics(gid:str):return call(store.metrics,gid)

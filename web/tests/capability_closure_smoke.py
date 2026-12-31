@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix="personal-agent-v09-workbench-ui-") as t
     page.get_by_label("Optional next action").fill("Read milestone result")
     page.get_by_role("button",name="Add measurable milestone").click()
     page.get_by_role("heading",name="Complete first run").wait_for()
-    page.get_by_label("Watch title").fill("Synthetic note completion watch")
+    page.get_by_label("Watch title",exact=True).fill("Synthetic note completion watch")
     page.get_by_label("Event kind").select_option("task_completed")
     page.get_by_label("Exact local suggestion").fill("Review completed synthetic task")
     page.get_by_role("button",name="Create watch for approval").click()

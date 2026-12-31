@@ -62,7 +62,7 @@ def tracked_source(name):
     if name.startswith("web/"):
         return name in {"web/package.json","web/package-lock.json","web/next.config.ts","web/next-env.d.ts","web/tsconfig.json","web/postcss.config.mjs","web/scripts/prepare-pdf-worker.mjs","web/README.md"}
     if name.startswith("desktop/"):
-        return name in {"desktop/launch.py","desktop/launch_local_ai.py","desktop/preview_launch.py","desktop/candidate_acceptance.py","desktop/windows_acceptance.py","desktop/windows_editor_acceptance.py","desktop/portable-runtime-lock.txt","desktop/README.md","desktop/build_windows_candidate.py"}
+        return name in {"desktop/launch.py","desktop/launch_local_ai.py","desktop/preview_launch.py","desktop/candidate_acceptance.py","desktop/windows_acceptance.py","desktop/windows_editor_acceptance.py","desktop/portable-runtime-lock.txt","desktop/README.md","desktop/build_windows_candidate.py","desktop/pdf_parser_wheel.py"}
     return name in {"README.md","FEATURE_STATUS.md","SPEC.md","QA_REPORT.md"}
 
 
@@ -147,6 +147,7 @@ def validate_zip(path,expected):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prior-archive",type=Path,required=True)
+    parser.add_argument("--pypdf-wheel",type=Path,help="Exact reviewed pypdf wheel for ordinary text PDF import")
     parser.add_argument("--expect-source",required=True,help="Exact clean Git HEAD SHA (40 hex chars)")
     parser.add_argument("--output-dir",type=Path,default=ROOT/"desktop"/"dist")
     args=parser.parse_args()
@@ -154,6 +155,13 @@ def main():
     if not re.fullmatch(r"[a-f0-9]{40}",args.expect_source) or args.expect_source!=sha:raise RuntimeError("Source SHA mismatch")
     if git("status","--porcelain","--untracked-files=no").strip():raise RuntimeError("Tracked source is not clean")
     runtime=runtime_entries(args.prior_archive.resolve())
+    pdf_parser=None
+    if args.pypdf_wheel is not None:
+        from desktop.pdf_parser_wheel import runtime_entries as pdf_entries,WHEEL_SHA256
+        extra=pdf_entries(args.pypdf_wheel)
+        if {p.casefold() for p in runtime}&{p.casefold() for p in extra}:raise RuntimeError("PDF wheel path collision")
+        runtime.update(extra)
+        pdf_parser={"version":"7.4.2","wheel_sha256":WHEEL_SHA256,"members":len(extra)}
     source=source_entries()
     # Runtime dependency lock must still match the immutable prior package.
     with zipfile.ZipFile(args.prior_archive) as prior:
@@ -180,7 +188,7 @@ def main():
     ).encode("utf-8")
     if len({name.casefold() for name in entries})!=len(entries):raise RuntimeError("Case-insensitive path collision")
     manifest={"format":1,"candidate":"v1.2-windows-x64-portable-preview","source_sha":sha,"runtime_prior_archive_sha256":PRIOR_SHA,
-              "runtime_origin":"Only runtime/ bytes reused from verified v0.4 archive","preview_port":PREVIEW_PORT,
+              "runtime_origin":"Verified v0.4 runtime plus exact separately verified optional pypdf wheel","pdf_parser":pdf_parser,"preview_port":PREVIEW_PORT,
               "preview_data_dir":"LocalAppData/PersonalAgentOS-preview-v13","model_bundled":False,
               "status":"Candidate archive; actual Windows acceptance tracked separately",
               "source_files":{name:sha_bytes(data) for name,data in sorted(source.items())},

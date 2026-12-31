@@ -1,4 +1,5 @@
 """Real MCP stdio integration plus reviewed skill authorization regression."""
+import hashlib
 import json
 import os
 import subprocess
@@ -49,6 +50,37 @@ class LocalMCPTests(unittest.TestCase):
         self.assertTrue(data["synthetic"])
         self.assertIn("No user data", data["text"])
         self.assertEqual(self.post("/api/mcp/call", body).status_code, 403)
+
+    def test_real_text_integrity_and_discovery_health(self):
+        health = self.client.get("/api/mcp/health", headers=self.h)
+        self.assertEqual(health.status_code, 200, health.text)
+        self.assertEqual(health.json()["status"], "live_local_discovery_passed")
+        self.assertFalse(health.json()["external_server_checked"])
+        self.assertEqual(self.client.get("/api/mcp/health").status_code, 401)
+        text = "QA checksum: \u0928\u092e\u0938\u094d\u0924\u0947"
+        command = {"name": "text_sha256", "arguments": {"text": text}}
+        preview = self.mcp_preview(command)
+        self.assertEqual(preview["scope"], "local-stdio:text-integrity.compute")
+        approval = {"approval_id": preview["approval_id"], "confirm": True}
+        self.assertEqual(self.post("/api/mcp/call", {**self.tool, **approval}).status_code, 403)
+        result = self.post("/api/mcp/call", {**command, **approval})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(result.json()["synthetic"])
+        expected = {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "utf8_bytes": len(text.encode("utf-8")), "synthetic": False}
+        self.assertEqual(result.json()["result"]["structuredContent"], expected)
+        self.assertEqual(self.post("/api/mcp/call", {**command, **approval}).status_code, 403)
+        self.assertEqual(self.post("/api/mcp/preview", {"name": "text_sha256", "arguments": {"text": "x"*513}}).status_code, 400)
+        self.post("/api/stop", {})
+        self.assertEqual(self.client.get("/api/mcp/health", headers=self.h).status_code, 409)
+
+    def test_rejects_schema_valid_but_false_digest(self):
+        # Fault-injection unit check, not a live acceptance claim.
+        wrong = {"sha256": "0"*64, "utf8_bytes": 4, "synthetic": False}
+        reply = {"content": [{"type": "text", "text": json.dumps(wrong)}], "structuredContent": wrong, "isError": False}
+        transport = StdioClient(lambda: False)
+        with patch.object(transport, "discover"), patch.object(transport, "request", return_value=reply):
+            with self.assertRaisesRegex(MCPError, "independent verification"):
+                transport.call("text_sha256", {"text": "test"})
 
     def test_exact_approval_auth_scope_and_schema(self):
         self.assertEqual(self.client.get("/api/mcp/discover").status_code, 401)

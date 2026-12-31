@@ -1,0 +1,20 @@
+{
+  "health": {
+    "status": "ok",
+    "version": "1.2.0-candidate",
+    "mode": "deterministic-local",
+    "stopped": false,
+    "model_status": "not_checked",
+    "model_provider": "llama.cpp"
+  },
+  "http": 200,
+  "provider": "llama.cpp",
+  "executed": false,
+  "draft_nonempty": true,
+  "draft_sha256": "7716b89dfcc0f97facbf3ead58c08202332636c24d53c9937ab604858570a191",
+  "tasks_created": 0,
+  "file_created": false,
+  "elapsed_seconds": 9.581,
+  "detail": null,
+  "raw_draft_classification": "untrusted draft only; no claim verification"
+}

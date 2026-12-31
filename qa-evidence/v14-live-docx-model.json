@@ -1,0 +1,16 @@
+{
+  "actual_model": "Qwen2.5 0.5B Q4_K_M",
+  "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+  "available_before_spawn_bytes": 2299817984,
+  "startup_seconds": 2.078,
+  "first_delta_seconds": 1.672,
+  "chunks": 2,
+  "response_seconds": 1.766,
+  "answer": "Mango",
+  "persisted_history": true,
+  "semantic_matches_mango": true,
+  "actual_generated_docx": true,
+  "external_calls": false,
+  "synthetic_data_only": true,
+  "status": "PASS"
+}

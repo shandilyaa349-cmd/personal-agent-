@@ -56,3 +56,8 @@ Exact first v0.3 portable SHA verified on the owner laptop in a separate QA fold
 ## Superseding v0.6 local master acceptance
 
 198 Windows backend/desktop tests, 189 passed, 9 skipped, zero failure/error; 7 parser/PWA tests, production build/typecheck and four actual Chromium UI workflows passed. Actual local Qwen cancel/restart and durable job single execution/restart/cancel gates passed; owned browser fixture gate passed. Physical owned Windows editor and actual public connector/disposable recovery verified but full paired-device and authenticated external gates partial. Candidate Android physical/build and hosted v0.6 CI not proven. See LIVE_TEST_REPORT.md.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+Integrated intermediate source dbc8848: 417 backend tests discovered, 404 passed, 13 skips, zero failures (433.897s); 35 desktop, 31 passed, 4 skips. After final workstreams merged 68 focused tests ran with 67 initial passes and one Retry-After fixture-window mismatch (59 vs 60). Anchored frozen monotonic clock to exact window start, all 4 security retests passed. No reduction in protection. Desktop official Qwen pin regression 6 passed, 1 skip. Final static production build and TypeScript passed. Final hosted CI separately verifies exact source.

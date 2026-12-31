@@ -260,3 +260,7 @@ def upload_approve(payload:UploadApproval,request:Request):
         _check(app,run)
         raise HTTPException(502,"Synthetic upload could not be completed safely.") from None
     finally:_finish(app,run)
+
+# Exact native scanner and owner-selected scoped loopback transfer.
+from .external_file_scan import router as scan_router
+router.include_router(scan_router)

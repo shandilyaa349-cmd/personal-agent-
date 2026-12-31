@@ -18,6 +18,9 @@ class FakeResponse(io.BytesIO):
 
 
 class LocalAiTests(unittest.TestCase):
+    def test_official_model_pin_matches_revision_metadata(self):
+        self.assertEqual(ai.MODEL[1],"74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db")
+
     def test_isolated_python_explicit_import_path(self):
         script = Path(ai.__file__).resolve()
         # Reproduce the embedded-Python omission of the script directory.

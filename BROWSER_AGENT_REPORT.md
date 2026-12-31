@@ -16,3 +16,8 @@ Actual synthetic auth profile cookie survived two launches, exact DOM readback U
 Actual pinned IANA two documents, fresh approved next link, verified real Chromium identical response hash, DOM and screenshot. STOP cleanup, private IP redirect and resource blocks. Real CFR registry search source. External download-only untrusted file registry; actual source TXT/PDF digest, separate owned synthetic upload. No external credentials/JS/form submission.
 
 Integrated browser acceptance: actual privacy opt-in/off and Full Power owner confirmation, live Companies House registry search + separately approved Excel batch, live IANA preview screenshot with approved next navigation, generated PDF canvas/CSV editing, original website actual approval/download all passed. B04/E06 now verified for defined scopes, total 26 verified / 56 partial / 6 blocked.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+Actual owned Chromium select, fill, click, scroll, three tabs retain state, exact fixture form and download approvals, exclusive owner lease and return, redirect deny and STOP. Reproduced asynchronous wheel scroll race, deterministic fixed owned viewport scroll fixed and actual journey 3/3 passed. Existing remote public snapshot remains inert and pinned; no arbitrary external form or login.

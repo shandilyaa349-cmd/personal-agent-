@@ -314,7 +314,7 @@ def _pause_and_revoke(root):
         tables = _table_names(conn)
         # Later local specialist workers may persist leases independently of
         # ordinary tasks. Never wipe an uncertain in-flight record.
-        for table in ("specialist_jobs", "specialist_runs", "autonomous_runs", "autonomous_steps"):
+        for table in ("specialist_jobs", "specialist_runs", "autonomous_runs", "autonomous_steps", "public_research_checks"):
             if table not in tables:
                 continue
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -338,6 +338,8 @@ def _pause_and_revoke(root):
         for table in ("schedules", "goals", "specialist_jobs"):
             if table in tables:
                 conn.execute(f"UPDATE {table} SET enabled=0")
+        if "public_research_watches" in tables:
+            conn.execute("UPDATE public_research_watches SET state='disabled',next_due=NULL,claim_id=NULL")
         for device_table in ("paired_devices","phone_devices"):
             if device_table in tables:
                 conn.execute(f"UPDATE {device_table} SET revoked=1")

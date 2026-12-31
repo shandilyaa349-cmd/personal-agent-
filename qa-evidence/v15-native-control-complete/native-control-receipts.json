@@ -1,0 +1,350 @@
+{
+  "status": "PASS",
+  "actual_os_provider": "windows_msaa",
+  "native_manual_button": true,
+  "synthetic_manual_input": true,
+  "human_physical_input": false,
+  "scope": "exact owned dedicated fixture; no global keyboard/pointer or foreign HWND",
+  "records": [
+    {
+      "label": "initial",
+      "screenshot_sha256": "28be064dd7b08ac5988398bffb11f9f20b8ec4efae012695a06c7890bf918925",
+      "tree": [
+        {
+          "id": "editor",
+          "role": "edit",
+          "name": "Synthetic scrollable text",
+          "bounds_screen": [
+            122,
+            279,
+            672,
+            449
+          ],
+          "read_only": true,
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 42,
+            "state_bits": 1048640
+          }
+        },
+        {
+          "id": "checkbox",
+          "role": "checkbutton",
+          "name": "Toggle synthetic checkbox",
+          "bounds_screen": [
+            122,
+            163,
+            362,
+            189
+          ],
+          "checked": false,
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 44,
+            "state_bits": 1048576
+          }
+        }
+      ],
+      "proof": {
+        "platform": "win32",
+        "process_id": 3656,
+        "ui_thread_id": 13796,
+        "windows_session_id": 2,
+        "window_handle": "0x2a0784",
+        "control_handle": "0x190750",
+        "native_visible": true,
+        "target": "app_owned_edit_control",
+        "active_input_desktop": true,
+        "application_id": "owned_scratch_note",
+        "dedicated_process": true
+      },
+      "receipt": null
+    },
+    {
+      "label": "clicked",
+      "screenshot_sha256": "03929a9f9d238c2f36622ff6d196d38915c4420d5d87d3b682f363b30ffc2f07",
+      "tree": [
+        {
+          "id": "editor",
+          "role": "edit",
+          "name": "Synthetic scrollable text",
+          "bounds_screen": [
+            122,
+            279,
+            672,
+            449
+          ],
+          "read_only": true,
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 42,
+            "state_bits": 1048640
+          }
+        },
+        {
+          "id": "checkbox",
+          "role": "checkbutton",
+          "name": "Toggle synthetic checkbox",
+          "bounds_screen": [
+            122,
+            163,
+            362,
+            189
+          ],
+          "checked": true,
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 44,
+            "state_bits": 1048596
+          }
+        }
+      ],
+      "proof": {
+        "platform": "win32",
+        "process_id": 3656,
+        "ui_thread_id": 13796,
+        "windows_session_id": 2,
+        "window_handle": "0x2a0784",
+        "control_handle": "0x190750",
+        "native_visible": true,
+        "target": "app_owned_edit_control",
+        "active_input_desktop": true,
+        "application_id": "owned_scratch_note",
+        "dedicated_process": true
+      },
+      "receipt": {
+        "id": "29VbP9LtkPwTqU-Q-WO-BvXs58k",
+        "action": "click",
+        "target": "checkbox",
+        "verified_readback": true,
+        "scope": "app_owned_native_windows_fixture",
+        "input_transport": "win32_owned_BM_CLICK",
+        "before_sha256": "28be064dd7b08ac5988398bffb11f9f20b8ec4efae012695a06c7890bf918925",
+        "after_sha256": "03929a9f9d238c2f36622ff6d196d38915c4420d5d87d3b682f363b30ffc2f07",
+        "timestamp_unix": 1798692086.4975712,
+        "proof": {
+          "platform": "win32",
+          "process_id": 3656,
+          "ui_thread_id": 13796,
+          "windows_session_id": 2,
+          "window_handle": "0x2a0784",
+          "control_handle": "0x190750",
+          "native_visible": true,
+          "target": "app_owned_edit_control",
+          "active_input_desktop": true,
+          "application_id": "owned_scratch_note",
+          "dedicated_process": true
+        }
+      }
+    },
+    {
+      "label": "typed",
+      "screenshot_sha256": "d47f569f06da647873f9c5505c305b70128d264dbbe12a802b4bd704ce77258c",
+      "tree": [
+        {
+          "id": "editor",
+          "role": "edit",
+          "name": "Synthetic scrollable text",
+          "bounds_screen": [
+            122,
+            279,
+            672,
+            449
+          ],
+          "read_only": true,
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 42,
+            "state_bits": 1048640
+          }
+        },
+        {
+          "id": "checkbox",
+          "role": "checkbutton",
+          "name": "Toggle synthetic checkbox",
+          "bounds_screen": [
+            122,
+            163,
+            362,
+            189
+          ],
+          "checked": true,
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 44,
+            "state_bits": 1048596
+          }
+        }
+      ],
+      "proof": {
+        "platform": "win32",
+        "process_id": 3656,
+        "ui_thread_id": 13796,
+        "windows_session_id": 2,
+        "window_handle": "0x2a0784",
+        "control_handle": "0x190750",
+        "native_visible": true,
+        "target": "app_owned_edit_control",
+        "active_input_desktop": true,
+        "application_id": "owned_scratch_note",
+        "dedicated_process": true
+      },
+      "receipt": {
+        "id": "JCNnOJ8-opzQOtdf8Ff7Dhcsa3o",
+        "action": "type",
+        "target": "editor",
+        "verified_readback": true,
+        "scope": "app_owned_native_windows_fixture",
+        "input_transport": "win32_owned_WM_CHAR",
+        "before_sha256": "03929a9f9d238c2f36622ff6d196d38915c4420d5d87d3b682f363b30ffc2f07",
+        "after_sha256": "d47f569f06da647873f9c5505c305b70128d264dbbe12a802b4bd704ce77258c",
+        "timestamp_unix": 1798692086.6560006,
+        "proof": {
+          "platform": "win32",
+          "process_id": 3656,
+          "ui_thread_id": 13796,
+          "windows_session_id": 2,
+          "window_handle": "0x2a0784",
+          "control_handle": "0x190750",
+          "native_visible": true,
+          "target": "app_owned_edit_control",
+          "active_input_desktop": true,
+          "application_id": "owned_scratch_note",
+          "dedicated_process": true
+        }
+      }
+    },
+    {
+      "label": "scrolled",
+      "screenshot_sha256": "e8fcb7d25fe7301ac644aeda7ab216b9f99c0904bde4aec94295ccf535104763",
+      "tree": [
+        {
+          "id": "editor",
+          "role": "edit",
+          "name": "Synthetic scrollable text",
+          "bounds_screen": [
+            122,
+            279,
+            672,
+            449
+          ],
+          "read_only": true,
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 42,
+            "state_bits": 1048640
+          }
+        },
+        {
+          "id": "checkbox",
+          "role": "checkbutton",
+          "name": "Toggle synthetic checkbox",
+          "bounds_screen": [
+            122,
+            163,
+            362,
+            189
+          ],
+          "checked": true,
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 44,
+            "state_bits": 1048596
+          }
+        }
+      ],
+      "proof": {
+        "platform": "win32",
+        "process_id": 3656,
+        "ui_thread_id": 13796,
+        "windows_session_id": 2,
+        "window_handle": "0x2a0784",
+        "control_handle": "0x190750",
+        "native_visible": true,
+        "target": "app_owned_edit_control",
+        "active_input_desktop": true,
+        "application_id": "owned_scratch_note",
+        "dedicated_process": true
+      },
+      "receipt": {
+        "id": "EgejjGxH67UtjOJexYU1t5Ctrck",
+        "action": "scroll",
+        "target": "editor",
+        "verified_readback": true,
+        "scope": "app_owned_native_windows_fixture",
+        "input_transport": "win32_owned_EM_LINESCROLL",
+        "before_sha256": "d47f569f06da647873f9c5505c305b70128d264dbbe12a802b4bd704ce77258c",
+        "after_sha256": "e8fcb7d25fe7301ac644aeda7ab216b9f99c0904bde4aec94295ccf535104763",
+        "timestamp_unix": 1798692086.763461,
+        "proof": {
+          "platform": "win32",
+          "process_id": 3656,
+          "ui_thread_id": 13796,
+          "windows_session_id": 2,
+          "window_handle": "0x2a0784",
+          "control_handle": "0x190750",
+          "native_visible": true,
+          "target": "app_owned_edit_control",
+          "active_input_desktop": true,
+          "application_id": "owned_scratch_note",
+          "dedicated_process": true
+        }
+      }
+    },
+    {
+      "label": "returned",
+      "screenshot_sha256": "5240b96bf8828475576c3a5bd470aa7598c14e703cf93c72055a45bd2670a0e1",
+      "tree": [
+        {
+          "id": "editor",
+          "role": "edit",
+          "name": "Synthetic scrollable text",
+          "bounds_screen": [
+            122,
+            279,
+            672,
+            449
+          ],
+          "read_only": true,
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 42,
+            "state_bits": 1048640
+          }
+        },
+        {
+          "id": "checkbox",
+          "role": "checkbutton",
+          "name": "Toggle synthetic checkbox",
+          "bounds_screen": [
+            122,
+            163,
+            362,
+            189
+          ],
+          "checked": false,
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 44,
+            "state_bits": 1048576
+          }
+        }
+      ],
+      "proof": {
+        "platform": "win32",
+        "process_id": 3656,
+        "ui_thread_id": 13796,
+        "windows_session_id": 2,
+        "window_handle": "0x2a0784",
+        "control_handle": "0x190750",
+        "native_visible": true,
+        "target": "app_owned_edit_control",
+        "active_input_desktop": true,
+        "application_id": "owned_scratch_note",
+        "dedicated_process": true
+      },
+      "receipt": null
+    }
+  ],
+  "stop_destroyed_window": true
+}

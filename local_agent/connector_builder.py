@@ -54,7 +54,11 @@ def install_connector_builder(app,engine,auth,review):
             draft=Draft(connector_id=id,owner=m["target"].split("/")[0],repo=m["target"].split("/")[1],operations=[o["id"] for o in m["operations"]])
             if manifest(draft)!=m or digest(m)!=row["digest"]:raise ValueError()
         except Exception:raise HTTPException(409,"Connector manifest integrity failed") from None
-        return {"id":id,"manifest":m,"digest":row["digest"],"enabled":bool(row["enabled"]),"state_revision":row["state_revision"],"test_count":row["test_count"],"last_receipt":json.loads(engine.dec(row["last_receipt"])) if row["last_receipt"] else None}
+        receipt=json.loads(engine.dec(row["last_receipt"])) if row["last_receipt"] else None
+        health={"state":"disabled" if not row["enabled"] else "last_operation_receipt_available" if receipt else "not_tested",
+                "last_tested_operation":receipt["operation"] if receipt else None,"remote_health":"not_checked_now",
+                "network_used":False,"all_operations_verified":False}
+        return {"id":id,"manifest":m,"digest":row["digest"],"enabled":bool(row["enabled"]),"state_revision":row["state_revision"],"test_count":row["test_count"],"last_receipt":receipt,"health":health}
     @router.post("/review")
     def preview(draft:Draft):
         m=manifest(draft);return {"manifest":m,"digest":digest(m),"installed":False,"executed":False,**review.issue(SCOPE,m)}

@@ -10,3 +10,8 @@ Integrated actual owner browser approved typed DAG, both dependent steps complet
 ## v1.1 production-hardening update
 
 Measured shared resource admissions for local objective/autonomous/specialist/model slots, exact 15-stage benchmark. Independent local child checklist/artifact worker, verified PID and challenge, actual closed-browser schedule and restart lease recovery. No arbitrary general-purpose prompt execution or remote host.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+Actual reviewed conditional dependency DAG, independent static specialist child receipts, exact branch skip and DOCX join; exact public source recurring monitor across real 5-minute schedule and restart; signed local webhook creates notification. General unrestricted autonomous one-prompt orchestration, arbitrary LLM specialists and external mutations still partial.

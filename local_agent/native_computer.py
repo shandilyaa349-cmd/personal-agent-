@@ -7,6 +7,8 @@ import struct
 import zlib
 
 from .native_editor import NativeOwnedWindow, WS_CHILD, WS_VISIBLE, WS_EX_CLIENTEDGE, ES_READONLY
+from .owned_accessibility import (read_owned_client, ROLE_SYSTEM_TEXT, ROLE_SYSTEM_CHECKBUTTON,
+                                  STATE_SYSTEM_CHECKED, STATE_SYSTEM_READONLY)
 
 _LINES = "\r\n".join("Synthetic scrolling line " + str(i) for i in range(1, 41))
 BASE_TEXT = "Owned fixture sample\r\n" + _LINES
@@ -18,6 +20,8 @@ BM_SETCHECK = 0x00F1
 EM_GETFIRSTVISIBLELINE = 0x00CE
 EM_LINESCROLL = 0x00B6
 EM_SETREADONLY = 0x00CF
+EM_SETSEL = 0x00B1
+WM_CHAR = 0x0102
 
 
 def _bind(lib, name, restype, *argtypes):
@@ -42,6 +46,10 @@ def _png(width, height, bgra):
 
 class NoChange(OSError):
     """Known bounded action had no verified state change; no success receipt."""
+
+
+class ManualTakeover(OSError):
+    """Owned child switched to manual input before an in-flight agent operation."""
 
 
 class NativeComputerWindow(NativeOwnedWindow):
@@ -131,11 +139,19 @@ class NativeComputerWindow(NativeOwnedWindow):
         text = self._text()
         checked = bool(self.u.SendMessageW(self._control("checkbox"),BM_GETCHECK,0,0))
         first = int(self.u.SendMessageW(self._control("editor"),EM_GETFIRSTVISIBLELINE,0,0))
+        editor_access=read_owned_client(self._control("editor"),self.parent)
+        checkbox_access=read_owned_client(self._control("checkbox"),self.parent)
+        if (editor_access["role_id"]!=ROLE_SYSTEM_TEXT or not editor_access["state_bits"]&STATE_SYSTEM_READONLY
+                or checkbox_access["role_id"]!=ROLE_SYSTEM_CHECKBUTTON
+                or bool(checkbox_access["state_bits"]&STATE_SYSTEM_CHECKED)!=checked):
+            raise OSError("Actual Windows accessibility state disagrees with owned controls.")
         return {"proof":proof,"text":text,"checked":checked,"first_visible_line":first,
                 "controls":[{"id":"editor","role":"edit","name":"Synthetic scrollable text",
-                             "bounds_screen":self._rect("editor"),"read_only":True},
+                             "bounds_screen":self._rect("editor"),"read_only":True,
+                             "accessibility":editor_access},
                             {"id":"checkbox","role":"checkbutton","name":"Toggle synthetic checkbox",
-                             "bounds_screen":self._rect("checkbox"),"checked":checked}]}
+                             "bounds_screen":self._rect("checkbox"),"checked":checked,
+                             "accessibility":checkbox_access}]}
 
     def screenshot(self):
         """Copy only the verified HWND client surface, never capture desktop pixels."""
@@ -190,8 +206,23 @@ class NativeComputerWindow(NativeOwnedWindow):
         before=self.state()
         if action=="type":
             expected=value+"\r\n"+_LINES
-            if not self.u.SetWindowTextW(self._control("editor"),expected):
-                raise OSError("Native target text write failed.")
+            hwnd=self._control("editor")
+            prefix=before["text"].split("\r\n",1)[0]
+            old_units=len(prefix.encode("utf-16-le"))//2
+            # Synchronous characters delivered only to this exact owned edit
+            # child. Never global SendInput, clipboard, focus-stealing or an
+            # arbitrary HWND. Re-lock even on a failed character sequence.
+            if not self.u.SendMessageW(hwnd,EM_SETREADONLY,0,0):
+                raise OSError("Could not enter owned keyboard action.")
+            try:
+                self.u.SendMessageW(hwnd,EM_SETSEL,0,old_units)
+                raw=value.encode("utf-16-le")
+                for offset in range(0,len(raw),2):
+                    unit=int.from_bytes(raw[offset:offset+2],"little")
+                    self.u.SendMessageW(self._control("editor"),WM_CHAR,unit,1)
+            finally:
+                if not self.u.SendMessageW(self._control("editor"),EM_SETREADONLY,1,0):
+                    raise OSError("Could not restore owned read-only guard.")
         elif action=="click":
             self.u.SendMessageW(self._control("checkbox"),BM_CLICK,0,0)
         elif action=="scroll":

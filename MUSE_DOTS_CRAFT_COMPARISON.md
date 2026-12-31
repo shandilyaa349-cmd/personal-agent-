@@ -6,3 +6,8 @@
 | Craft-style reviewed workspace | Actual typed DAG, approval/receipt, local MCP stdio, immutable declarative skill lifecycle, fixed public connector manifest builder, local page/project workspace, real local Git branches/commits/tests | No arbitrary executable SKILL.md, arbitrary-code OS sandbox, external repo writes/PR, remote OAuth/MCP, broad parallel model agents |
 | Native clients | Separate candidate packages, private scope TLS, actual local Windows/browser acceptance, previous hosted Android emulator verified; new default-muted voice/transcript | Physical ADB absent, no actual calls/recordings, no full duplex voice |
 Functional reference is the user's two master specs. Original code and UI; no proprietary branding or feature parity claimed.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+40 of 88 exact bounded feature criteria verified across local workspace, OCR, selected attachment model, browser and native folder operations, permissions, signed event, project scope and reviewed skills. Remaining 42 partial and 6 blocked. Proprietary vendor parity, verified physical Android and connected accounts not established.

@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,useCallback} from "react";
 import type {RequestFn} from "./workbench";
+import {PersonalFactsPanel} from "./personal-facts-panel";
 type Memory={id:string;text:string;created_at:string;updated_at:string;enabled:boolean;revision:number;source_task_id:string|null;provenance:string};
 type Props={token:string;request:RequestFn;stopped:boolean;onChanged:()=>void};
 const stamp=(value:string)=>new Date(value).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
@@ -54,7 +55,7 @@ export function MemoryPanel({token,request,stopped,onChanged}:Props){
    }catch(e){if(alive.current){setError(message(e));setSelected(null);setDraft("");setReview(false);await load()}}
    finally{if(alive.current)setBusy(false)}
  };
- return <section className="panel"><div className="panel-title"><div><span className="eyebrow">LOCAL MEMORY</span><h2>What I know</h2></div><span className="tag">{items.length} recent matches</span></div>
+ return <><PersonalFactsPanel token={token} request={request} stopped={stopped} onChanged={onChanged}/><section className="panel"><div className="panel-title"><div><span className="eyebrow">LOCAL MEMORY</span><h2>What I know</h2></div><span className="tag">{items.length} recent matches</span></div>
    <p>Memories are explicit saved facts, not hidden chat history. Disabled entries remain inspectable but are excluded from active memory retrieval. Edits and deletions do not rewrite historical tasks or conversation records.</p>
    {error&&<div className="notice error" role="alert">{error}</div>}{notice&&<div className="notice" role="status">{notice}</div>}
    <div className="notice"><h3>Saved-memory personalization: {personalization===null?"Loading":personalization?"On":"Off"}</h3><p>When enabled, relevant enabled saved facts may be included in future non-project local-model chat prompts. Off prevents this automatic retrieval without deleting anything. Explicit project search and memory management still work. Previous conversations, in-flight requests and copied task results are unchanged.</p>{personalization===true?<button className="btn secondary small" disabled={busy} onClick={()=>void changePersonalization(false)}>Disable automatic memory</button>:personalization===false?<><label className="check-row"><input type="checkbox" checked={confirmPersonalization} disabled={busy} onChange={e=>setConfirmPersonalization(e.target.checked)}/> Allow relevant saved facts in local chat prompts</label><button className="btn secondary small" disabled={busy||!confirmPersonalization} onClick={()=>void changePersonalization(true)}>Enable automatic memory</button></>:null}</div>
@@ -74,5 +75,5 @@ export function MemoryPanel({token,request,stopped,onChanged}:Props){
      {mode==="edit"&&!review&&<button className="btn primary" disabled={busy||stopped||!draft.trim()||draft.trim()===selected.text} onClick={()=>setReview(true)}>Review edit</button>}
      {mode!=="inspect"&&(mode!=="edit"||review)&&<button className={mode==="delete"?"btn danger":"btn primary"} disabled={busy||stopped} onClick={()=>void mutate()}>{mode==="delete"?"Confirm delete":mode==="edit"?"Confirm edit":selected.enabled?"Confirm disable":"Confirm enable"}</button>}</div>
    </section></div>}
- </section>
+ </section></>
 }

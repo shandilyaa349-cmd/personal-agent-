@@ -13,6 +13,14 @@ from .engine import safe_text, commands_from_text, plan
 
 SKILL_SCOPE = "local:declarative-skill.import"
 STATE_SCOPE = "local:declarative-skill.state"
+PORTABLE_SCOPE = "local:declarative-skill.markdown.import"
+MAX_SKILL_MARKDOWN = 8192
+PORTABLE_INSTRUCTIONS = {
+    "note": ("local.note", "Create a local note from the supplied title and body."),
+    "document": ("local.document", "Generate a local document from the supplied title and body."),
+    "email_draft": ("local.email_draft", "Prepare an unsent local email draft from the supplied title and body."),
+    "review_reminder": ("local.reminder", "Schedule a local review reminder for the supplied title."),
+}
 MAX_CUSTOM_SKILLS = 30
 
 
@@ -39,6 +47,51 @@ class SkillImport(BaseModel):
     manifest: SkillManifest
     approval_id: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
     confirm: StrictBool
+
+
+class SkillMarkdown(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    markdown: str = Field(min_length=1, max_length=MAX_SKILL_MARKDOWN)
+
+
+class SkillMarkdownImport(SkillMarkdown):
+    approval_id: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
+    confirm: StrictBool
+
+
+def _markdown(manifest):
+    """A canonical, UTF-8, non-runnable SKILL.md. JSON is a YAML subset."""
+    frontmatter = json.dumps(manifest, sort_keys=True, ensure_ascii=True, separators=(",", ":")).replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
+    requirements = list(dict.fromkeys(PORTABLE_INSTRUCTIONS[step][0] for step in manifest["steps"]))
+    instructions = [PORTABLE_INSTRUCTIONS[step][1] for step in manifest["steps"]]
+    return ("---\n" + frontmatter + "\n---\n# Personal Agent declarative skill\n\n"
+            "## Tool requirements\n" + "".join("- " + item + "\n" for item in requirements) +
+            "\n## Instructions\n" + "".join(f"{index}. {item}\n" for index, item in enumerate(instructions, 1)) +
+            "\nThis skill creates no external action, executable code, or automatic permission. "
+            "Review and approve every workflow before execution.\n")
+
+
+def _parse_markdown(markdown):
+    # CRLF is normal for an actual Windows file. Canonicalize only line ends.
+    normalized = markdown.replace("\r\n", "\n")
+    try:
+        lines = normalized.splitlines()
+        if len(lines) < 4 or lines[0] != "---" or lines[2] != "---":
+            raise ValueError("format")
+        manifest = SkillManifest.model_validate(json.loads(lines[1])).model_dump()
+        canonical = _markdown(manifest)
+        if normalized != canonical:
+            raise ValueError("noncanonical")
+    except (ValueError, TypeError, KeyError, RecursionError):
+        raise HTTPException(400, "Use a canonical Personal Agent SKILL.md; extra instructions or permissions are not permitted.") from None
+    return manifest, canonical
+
+
+def _portable_payload(markdown):
+    manifest, canonical = _parse_markdown(markdown)
+    return {"manifest": manifest, "markdown_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "tool_requirements": list(dict.fromkeys(PORTABLE_INSTRUCTIONS[step][0] for step in manifest["steps"])),
+            "install_enabled": False}
 
 
 class SkillStateReview(BaseModel):
@@ -144,10 +197,7 @@ def install_custom_skills(app, engine, owner_auth, review):
                     "Local note or artifact generation", "Unsent email drafts only", "Local reminder only",
                     "No executable code or external action"], **review.issue(SKILL_SCOPE, manifest)}
 
-    @router.post("/import")
-    def import_manifest(body: SkillImport):
-        manifest = body.manifest.model_dump()
-        epoch = review.consume(body.approval_id, SKILL_SCOPE, manifest, body.confirm)
+    def save_manifest(manifest, epoch, *, enabled):
         with engine.tx() as c:
             if engine._stopped(c) or c.execute("SELECT epoch FROM local_review_epoch WHERE id=1").fetchone()[0] != epoch:
                 raise HTTPException(409, "Review cancelled")
@@ -156,10 +206,39 @@ def install_custom_skills(app, engine, owner_auth, review):
                 raise HTTPException(409, "Custom skill version limit reached")
             c.execute("INSERT INTO custom_skill_manifests VALUES(?,?,?,?)",
                       (manifest["skill_id"], manifest["version"], engine.enc(json.dumps(manifest)), _hash(manifest)))
-            c.execute("INSERT INTO custom_skill_status VALUES(?,?,1,0,NULL,?,0)",
-                      (manifest["skill_id"],manifest["version"],now()))
+            c.execute("INSERT INTO custom_skill_status VALUES(?,?,?,0,NULL,?,0)",
+                      (manifest["skill_id"],manifest["version"],int(enabled),now()))
         return {"skill_id": manifest["skill_id"], "version": manifest["version"], "digest": _hash(manifest),
-                "installed": True, "executed": False}
+                "installed": True, "enabled": enabled, "executed": False}
+
+    @router.post("/import")
+    def import_manifest(body: SkillImport):
+        manifest = body.manifest.model_dump()
+        epoch = review.consume(body.approval_id, SKILL_SCOPE, manifest, body.confirm)
+        return save_manifest(manifest, epoch, enabled=True)
+
+    @router.post("/markdown/review")
+    def review_markdown(body: SkillMarkdown):
+        target = _portable_payload(body.markdown)
+        return {**target, "approval_required": True, "installed": False,
+                "notice": "Import is disabled initially. A separate state review is required to enable the skill.",
+                **review.issue(PORTABLE_SCOPE, target)}
+
+    @router.post("/markdown/import")
+    def import_markdown(body: SkillMarkdownImport):
+        target = _portable_payload(body.markdown)
+        epoch = review.consume(body.approval_id, PORTABLE_SCOPE, target, body.confirm)
+        return {**save_manifest(target["manifest"], epoch, enabled=False),
+                "markdown_sha256": target["markdown_sha256"]}
+
+    @router.get("/{skill_id}/{version}/markdown")
+    def export_markdown(skill_id: str, version: str):
+        with engine.tx() as c:
+            row, manifest = _get(c, engine, skill_id, version)
+            markdown = _markdown(manifest)
+        return {"filename": "SKILL.md", "markdown": markdown, "digest": row["digest"],
+                "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+                "state_exported": False}
 
     @router.get("")
     def list_manifests():

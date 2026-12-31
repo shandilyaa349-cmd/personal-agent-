@@ -14,3 +14,8 @@ New v1.1 isolated port 8782, data preview-v12, optional model port 18086, prior 
 ## v1.2 Full Power update
 
 Isolated v1.2 preview 8783, preview-v13 private data, optional model port 18087, prior stable/current v1.1 untouched. Actual component Chromium and native child, full exact portable candidate final receipt.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+Actual native Windows System.Speech synthesized 106952-byte 2.424s WAV, recognized the synthetic phrase with confidence 0.6485031, owned child cancelled. Actual WinRT en-US PNG/JPEG OCR source receipts. Real visible Chrome new workspace flows. Exact final portable archive/native installation smoke remains a separate release receipt, stable unchanged.
