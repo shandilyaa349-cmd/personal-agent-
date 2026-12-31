@@ -20,7 +20,7 @@ class ObjectiveTests(unittest.TestCase):
         self.fail('Objective did not settle')
     def test_natural_prompt_approval_and_model_preview(self):
         self.assertEqual(self.c.get('/api/objectives').status_code,401)
-        roles=self.get('/api/objectives/roles')['roles'];self.assertEqual(len(roles),15);self.assertEqual(sum(r['status']=='local' for r in roles),12)
+        roles=self.get('/api/objectives/roles')['roles'];self.assertEqual(len(roles),17);self.assertEqual(sum(r['status']=='local' for r in roles),14)
         with TestClient(self.app) as self.c:
             req={'prompt':'Create a note about Synthetic plan, then make a checklist: Review|Finish','idempotency_key':'one'}
             row=self.post('/api/objectives',req).json();rid=row['id'];self.assertEqual(row['status'],'awaiting_approval');self.assertEqual(row['source'],'deterministic')

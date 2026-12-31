@@ -5,6 +5,7 @@ import contextlib
 from concurrent.futures import ThreadPoolExecutor
 from .engine import safe_text
 from .workspace_files import create_file,read_file
+from .objective_reasoning import ROLES as MODEL_ROLES, MAX_QUESTION
 MAX_ATTEMPTS=2
 TERMINAL={'completed','failed','cancelled','skipped'}
 ISOLATED_ROLES={'software_development','testing','security'}
@@ -14,6 +15,8 @@ def _parallel_safe(role,args):
     return role in PARALLEL_READ_ROLES or (role=='reporting' and args.get('kind')=='checklist')
 ROLES={
  'master_orchestrator':('coordinator','Exact reviewed dependency plan and durable state'),
+ 'model_analyst':('local','Owner-reviewed question; genuine local-model advisory rationale only'),
+ 'model_critic':('local','Owner-reviewed question; genuine local-model critique only'),
  'research':('local','Project lexical evidence or explicitly supplied owner-approved public HTTPS GET'),
  'browser':('standalone_only','Interactive browser permissions and takeover are not objective tools'),
  'computer_use':('standalone_only','Interactive owned computer fixture controls are not objective tools'),
@@ -53,6 +56,7 @@ def validate_objective(steps,project_id=None):
             if not isinstance(args['url'],str) or len(args['url'])>280:raise ValueError('Invalid exact source URL')
             exact,_,_=_scope(args['url'])
             clean={'url':exact,'query':text('query',200)}
+        elif role in MODEL_ROLES and keys=={'question'}:clean={'question':text('question',MAX_QUESTION)}
         elif role in ('software_development','testing','security') and keys=={'source'}:clean={'source':text('source')}
         elif role=='document' and keys=={'kind','text'} and args['kind']=='note':clean={'kind':'note','text':text('text')}
         elif role=='document' and keys=={'kind','title','body'} and args['kind'] in ('document','pdf','spreadsheet','presentation'):clean={'kind':args['kind'],'title':text('title',120),'body':text('body')}
@@ -148,6 +152,8 @@ def parse_commands(commands,project_id=None,*,allow_public=False):
         elif allow_public and re.match(r'(?i)^research:?\s+https://',raw):
             raw=re.sub(r'(?i)^research:?\s+','',raw)
             parts=raw.split('|',1);role='research';args={'url':parts[0].strip(),'query':parts[1].strip() if len(parts)==2 else 'Retrieve public source evidence'}
+        elif allow_public and raw.lower().startswith('analyst:'):role='model_analyst';args={'question':raw[8:].strip()}
+        elif allow_public and raw.lower().startswith('critic:'):role='model_critic';args={'question':raw[7:].strip()}
         elif allow_public and raw.lower().startswith('inspect code:'):role='software_development';args={'source':raw[13:].strip()}
         elif allow_public and raw.lower().startswith('check syntax:'):role='testing';args={'source':raw[13:].strip()}
         elif allow_public and raw.lower().startswith('security scan:'):role='security';args={'source':raw[14:].strip()}
@@ -172,7 +178,7 @@ def parse_commands(commands,project_id=None,*,allow_public=False):
 
 class ObjectiveStore:
     def __init__(self,engine,app,policy=None):
-        self.engine=engine;self.app=app;self.policy=policy;self.tick_lock=threading.Lock()
+        self.engine=engine;self.app=app;self.policy=policy;self.tick_lock=threading.Lock();self.model_choice=None
         from .goal_insights import GoalInsights
         self.insights=GoalInsights(engine)
         from .isolated_worker import ObjectiveIsolatedWorker
@@ -310,7 +316,7 @@ class ObjectiveStore:
                     if r['attempts']>=MAX_ATTEMPTS:
                         c.execute("UPDATE objective_steps SET state='failed',lease_until=NULL,lease_token=NULL,result=?,finished_at=? WHERE run_id=? AND step_id=?",(self.engine.enc(json.dumps({'error':'Retry budget exhausted; no completion claimed'})),time.time(),rid,r['step_id']));self._refresh(c,rid);break
                     token=uuid.uuid4().hex
-                    c.execute("UPDATE objective_steps SET state='running',attempts=attempts+1,lease_until=?,lease_token=?,started_at=COALESCE(started_at,?) WHERE run_id=? AND step_id=?",(now+30,token,now,rid,r['step_id']))
+                    c.execute("UPDATE objective_steps SET state='running',attempts=attempts+1,lease_until=?,lease_token=?,started_at=COALESCE(started_at,?) WHERE run_id=? AND step_id=?",(now+(60 if r['tool'] in MODEL_ROLES else 30),token,now,rid,r['step_id']))
                     c.execute("UPDATE objective_runs SET state='running',updated_at=? WHERE id=?",(now,rid))
                     return rid,r['step_id'],token,r['receipt_id'],r['tool'],args
             return None
@@ -397,6 +403,8 @@ class ObjectiveStore:
                         for item in prior['checklist'][:20]:
                             if isinstance(item,dict) and isinstance(item.get('item'),str):
                                 lines.append('  Checklist item (not executed): '+item['item'])
+                    if prior.get('status')=='local_model_draft' and isinstance(prior.get('draft'),str):
+                        lines.append('  Advisory model draft (not fact verified or executed): '+prior['draft'][:1600])
                     if prior.get('source_url') and prior.get('evidence'):
                         lines.append('Public source literal evidence (untrusted text): '+str(prior['evidence'])[:240])
             return self._artifact(receipt,'document',args['title'],'\n'.join(lines))
@@ -422,7 +430,50 @@ class ObjectiveStore:
                 "raw_body_sha256":raw,"excerpt_sha256":hashlib.sha256(text.encode()).hexdigest(),
                 "evidence":literal,"untrusted_content":True,"network_used":True,"note":"Exact approved public HTTPS GET; source evidence not independent fact verification"}
 
+    def _perform_model(self,rid,sid,token,role,args):
+        # No engine lock across inference: STOP/pause/cancel must invalidate the lease immediately.
+        from .objective_reasoning import draft, ReasoningCancelled
+        def active():
+            with self.engine.tx() as c:
+                step=c.execute("SELECT state,lease_token,lease_until FROM objective_steps WHERE run_id=? AND step_id=?",(rid,sid)).fetchone()
+                return bool(step and step["state"]=="running" and step["lease_token"]==token
+                    and step["lease_until"]>time.time() and self._row(c,rid)["state"] in ("approved","running")
+                    and not self.engine._stopped(c))
+        if not active():return
+        model_token=None
+        try:
+            choice=self.model_choice() if self.model_choice is not None else None
+            if not choice or self.policy is None:
+                result={"status":"model_unavailable","error":"Configure one supported local model before executing this reviewed stage"}
+                state="failed"
+            else:
+                provider,model,_=choice
+                model_token=self.policy.try_model()
+                if not active():return
+                result=draft(role,args["question"],provider,model,active,self.policy.context_budget())
+                state="completed"
+        except ResourceDeferred:
+            # Admission pressure is not a failed inference and does not consume attempts.
+            with self.engine.tx() as c:
+                c.execute("UPDATE objective_steps SET state='retry',attempts=attempts-1,next_try=?,lease_token=NULL,lease_until=NULL WHERE run_id=? AND step_id=? AND state='running' AND lease_token=?",(time.time()+3,rid,sid,token))
+            return
+        except ReasoningCancelled:
+            return
+        except Exception:
+            result={"status":"model_failed","error":"Local specialist produced no accepted advisory draft"}
+            state="failed"
+        finally:
+            if model_token is not None:self.policy.release(model_token)
+        # The exact lease must still be live after model output. Never publish late output.
+        with self.engine.tx() as c:
+            step=c.execute("SELECT state,lease_token,lease_until FROM objective_steps WHERE run_id=? AND step_id=?",(rid,sid)).fetchone()
+            if not step or step["state"]!="running" or step["lease_token"]!=token or step["lease_until"]<=time.time() or self._row(c,rid)["state"] not in ("approved","running"):return
+            if self.engine._stopped(c):self._cancel(c,rid);return
+            c.execute("UPDATE objective_steps SET state=?,result=?,finished_at=?,lease_token=NULL,lease_until=NULL WHERE run_id=? AND step_id=? AND lease_token=?",(state,self.engine.enc(json.dumps(result)),time.time(),rid,sid,token))
+            self._refresh(c,rid)
+
     def _perform(self,rid,sid,token,receipt,tool,args):
+        if tool in MODEL_ROLES:return self._perform_model(rid,sid,token,tool,args)
         # Read-only/static work may overlap. Writable stages stay serialized against STOP.
         lock=contextlib.nullcontext() if _parallel_safe(tool,args) else self.engine.lock
         with lock:
@@ -468,6 +519,10 @@ class ObjectiveStore:
             tokens.append(first)
             claim=self._claim()
             if claim is None:return
+            if claim[4] in MODEL_ROLES:
+                # Use only the shared model slot, avoiding a worker->model deadlock in low-RAM mode.
+                if self.policy is not None:self.policy.release(tokens.pop())
+                self._perform(*claim);return
             second=None
             if _parallel_safe(claim[4],claim[5]):
                 slot=self.policy.try_worker() if self.policy is not None else "legacy"
@@ -511,6 +566,7 @@ class ObjectiveApproval(BaseModel):
     plan_hash:str=Field(pattern='^[a-f0-9]{64}$')
 
 def install_objectives(app,store,auth,call,choose_model):
+    store.model_choice=choose_model
     guard=[Depends(auth)]
     @app.get('/api/objectives/roles',dependencies=guard)
     def roles():return {'roles':[{'id':k,'status':v[0],'description':v[1]} for k,v in ROLES.items()]}
