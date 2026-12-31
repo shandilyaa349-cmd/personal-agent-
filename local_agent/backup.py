@@ -303,7 +303,7 @@ def _cancel_objectives(db,tables):
     if "objective_runs" in tables:
         db.execute("UPDATE objective_runs SET state='cancelled' WHERE state NOT IN ('completed','failed','cancelled')")
     if "objective_steps" in tables:
-        db.execute("UPDATE objective_steps SET state='cancelled' WHERE state NOT IN ('completed','failed','cancelled')")
+        db.execute("UPDATE objective_steps SET state='cancelled' WHERE state NOT IN ('completed','failed','cancelled','skipped')")
         db.execute("UPDATE objective_steps SET lease_token=NULL,lease_until=NULL")
 
 def _redact_objective_memory(db,tables,root,scope):

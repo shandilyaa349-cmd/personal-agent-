@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64, hashlib, json, os, secrets, subprocess, sys, threading, time
 from pathlib import Path
 
-from .isolated_worker_child import MAX_ARTIFACT
+from .isolated_worker_child import MAX_ARTIFACT,static_result
 
 class IsolationError(RuntimeError):pass
 class IsolationDeferred(IsolationError):pass
@@ -61,6 +61,8 @@ class IsolatedWorker:
             if len(data)>MAX_ARTIFACT:raise IsolationError('Artifact exceeds 1 MiB isolated-worker limit')
             expected={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()};child_payload={'bytes_base64':base64.b64encode(data).decode('ascii')}
             base={'artifact_id':payload['artifact_id'],'name':name,'mime_type':mime,**expected,'note':'Generated artifact integrity independently verified; claims not verified'}
+        elif role in ('software_development','testing','security'):
+            child_payload={'source':payload['source']};expected=static_result(role,payload['source']);base=dict(expected)
         else:raise IsolationError('Unsupported isolated role')
         # A transient child crash may be retried once within the same lease.
         # No external or mutating side effects exist in the selected roles.
@@ -84,3 +86,12 @@ class IsolatedWorker:
                         self._terminate(proc)
                         if self.children.get(rid)==(jid,proc):self.children.pop(rid,None)
         raise IsolationError('Independent worker failed')
+
+class ObjectiveIsolatedWorker(IsolatedWorker):
+    """Same fixed private-pipe worker, using an approved objective stage lease."""
+    def _valid(self,receipt,token):
+        with self.engine.tx() as c:
+            return not self.engine._stopped(c) and c.execute(
+                """SELECT 1 FROM objective_steps s JOIN objective_runs r ON r.id=s.run_id
+                WHERE s.receipt_id=? AND s.state='running' AND s.lease_token=? AND s.lease_until>?
+                AND r.state IN ('approved','running')""",(receipt,token,time.time())).fetchone() is not None
