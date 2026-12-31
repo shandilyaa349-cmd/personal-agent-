@@ -18,3 +18,8 @@ Actual integrated local backend regression (including real browser transaction c
 Same authorized development/v1.1-production-hardening branch from 60612c8d1a03e6a32694fb2d51b37ebcdf81c4af CI 52819699283. Five definition-scoped verified additions at initial checkpoint. 24 verified, 58 partial, 6 blocked; later integrated UI checks may add verified scopes only if passed. No full parity or production GO. Exact final SHA/CI/artifacts in final receipt.
 
 Integrated browser acceptance: actual privacy opt-in/off and Full Power owner confirmation, live Companies House registry search + separately approved Excel batch, live IANA preview screenshot with approved next navigation, generated PDF canvas/CSV editing, original website actual approval/download all passed. B04/E06 now verified for defined scopes, total 26 verified / 56 partial / 6 blocked.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+Same development/v1.1-production-hardening branch; base 55c04d8153d70c8d96b7f13fe8fab3314f7d28aa, hosted 52827440598 6/6 green. Latest 40 VERIFIED / 42 partial / 6 blocked / 0 not started. Exact final commit, hosted CI and Windows/Android package SHA receipts remain separate; no full parity or production GO.

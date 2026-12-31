@@ -8,3 +8,8 @@ Google Gmail/Calendar/Drive fixed exact account metadata adapters and DPAPI gran
 ## v1.2 Full Power update
 
 Google exact message/event/file metadata after exact local grant and provider account check; 22 targeted pass plus one platform skip, actual unauthenticated Gmail 401, Calendar and Drive 403. No authorized OAuth account or content/mutation. Public Mastodon prior retained. Real external file download approved public only.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+Official Google desktop PKCE prepared with exact read-only scopes, actual local TCP callback/state replay/expiry/STOP and Windows DPAPI; Google exchange and identity are synthetic, no live account connection. Gmail/Calendar/Drive remain blocked pending owner OAuth desktop client configuration and consent. Existing verified public GitHub read retained. WhatsApp/calling and workspace providers remain blocked.

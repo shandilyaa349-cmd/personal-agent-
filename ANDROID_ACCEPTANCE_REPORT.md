@@ -14,3 +14,8 @@ Candidate.v12/code12/name1.1.0-candidate. Finite SpeechRecognizer.stopListening,
 ## v1.2 Full Power update
 
 Separate candidate.v13/code13/version 1.2.0-candidate, finite voice turn controller and host parser 4/4. Physical ADB absent; actual hosted compile/instrumentation and artifact SHA final receipt. No physical microphone/call proof.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+ADB devices -l on authorized Windows host returned empty; no physical Android installation, microphone or calling acceptance. Previous exact 55c04d8 hosted emulator and Android builds green. Latest candidate Android CI/APK pending exact-run evidence, no claim physical device.

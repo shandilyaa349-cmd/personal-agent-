@@ -14,3 +14,8 @@ Actual headed Chrome: persistent selected chat, unsent draft preserved on metada
 ## v1.2 Full Power update
 
 Actual verified PDF.js local canvas pages navigation fit/zoom and zero remote requests, registered CSV editable grid exact diff and immutable revision restoration. New public document screenshot, exact resource/file registry UI, official registry batch project workflow, owner-confirmed Full Power and personal memory switch. Headed component and integrated tests stated separately.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+Actual visible premium three-panel workspace now adjustable Orbit, Leaf, Ember original assistant and installed voice; screenshot-based real status, security inventory, safe folder controls, exact project imports/board, portable skill review. Actual visible Chrome workflow acceptance passed after explicit selector accessibility correction. No proprietary UI copying.

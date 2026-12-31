@@ -14,3 +14,8 @@ No arbitrary model tools, unreviewed external mutations or passwords. Local imag
 ## v1.2 Full Power update
 
 Pinned public DNS/TLS, redirects/remote asset and JS denied; external files untrusted registered download-only, SHA boundary and safe backup; exact Google grant and no credentials exposure; explicit Full Power/system safeguards, actual local memory opt-in. npm audit found direct PostCSS high vulnerability at 8.5.6; exact upgrade to 8.5.35, audit returned zero, full TypeScript/build passed. No unsupported payment or external upload.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+No credentials, raw user tokens, private files or real outreach shared. Exact SHA owner reviews, local ephemeral vault and sessions, signed localhost event, cancellation and scope checks tested. New pypdf dependency pinned 7.4.2 reviewed wheel SHA 50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7 with 65 RECORD-verified members. No general OS sandbox or live authenticated external reads asserted.

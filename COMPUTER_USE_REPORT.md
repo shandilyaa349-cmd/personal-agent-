@@ -14,3 +14,8 @@ Prior owned native keyboard/click/scroll/takeover preserved. Actual isolated chi
 ## v1.2 Full Power update
 
 Prior actual owned native fixture click/keyboard/export/cleanup retained. Actual external browser snapshot pinned source and shared resource safeguards. General arbitrary native app control not verified.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+C01 actual owner-granted nested Windows folder native handles, read/write/search/organize and atomic no overwrite, exact review and SHA; 6 direct tests, actual UI separate folder create/read/download/revoke. Credential/system/root paths, reparse/hardlink, sensitive text denied. Existing owned Scratch Note remains, no arbitrary real-app/desktop scope.

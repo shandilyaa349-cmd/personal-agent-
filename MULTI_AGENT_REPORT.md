@@ -10,3 +10,8 @@ Actual two concurrent pure stage worker threads and real receipts, overlapping t
 ## v1.2 Full Power update
 
 Persistent Full Power owner-confirmed higher bounded workload; actual independent child exact PID and restart receipt. Same branch integrated independent workstreams; not arbitrary model-led independent specialist tools.
+
+
+## Expanded v1.2 native and autonomous acceptance
+
+Actual independent static child conditional role execution with PID/challenge/receipt, failure/dependency/skip/restart and STOP. No broad autonomous model-led specialist reasoning claim.
