@@ -18,6 +18,28 @@ from local_agent.app import create_app
 
 
 class ComputerFixturePolicy(unittest.TestCase):
+    def test_dedicated_manual_race_typed_reply_retains_child_and_revokes_once(self):
+        from queue import Queue
+        from local_agent.native_computer import ManualTakeover
+        from local_agent.scratch_application import ScratchApplication
+        child=ScratchApplication.__new__(ScratchApplication)
+        child.proc=Mock(pid=900)
+        child.proc.poll.return_value=None
+        child._replies=Queue()
+        child._pin=None
+        child._manual=False
+        child._on_takeover=Mock()
+        proof={"process_id":900,"ui_thread_id":901,"windows_session_id":1,
+               "window_handle":"0x100","control_handle":"0x101","active_input_desktop":True,"native_visible":True}
+        envelope={"proof":proof,"manual_takeover":True}
+        for _ in range(2):
+            child._replies.put(envelope)
+            with self.assertRaises(ManualTakeover):child._receive()
+            self.assertTrue(child._manual)
+            self.assertIsNone(child.proc.poll())
+        child._on_takeover.assert_called_once_with()
+        child.proc.terminate.assert_not_called()
+
     def test_state_fingerprint_mismatch_consumes_approval_without_acting(self):
         session=Session.__new__(Session)
         session.stop,session.done=Event(),Event()
@@ -120,6 +142,113 @@ class ActualNativeComputer(unittest.TestCase):
                 c.post("/api/resume")
                 self.assertEqual(c.post(base+"/approve",json={"approval_token":token}).status_code,403)
 
+    def test_actual_native_manual_button_exclusive_lease_and_screenshot_evidence(self):
+        # Only the exact dedicated process and its HWND proof are inspected.
+        # This is a synthetic test of the real native button callback, not a
+        # claim that a human used their physical mouse or keyboard.
+        import ctypes,json
+        from ctypes import wintypes as W
+        from local_agent.native_editor import TAKEOVER_ID
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder:
+            app=create_app(Path(folder));base="/api/computer-fixture"
+            with TestClient(app) as c:
+                c.headers["Authorization"]="Bearer "+app.state.engine.token
+                body={"application_id":"owned_scratch_note"}
+                preview=c.post(base+"/launch/preview",json=body)
+                self.assertEqual(preview.status_code,200)
+                opened=c.post(base+"/launch/approve",json={**body,"approval_token":preview.json()["approval_token"]})
+                self.assertEqual(opened.status_code,200,opened.text[:220])
+                initial=opened.json();path=base+"/"+initial["session_id"]
+                proof=initial["proof"];self.assertTrue(initial["dedicated_process"]);self.assertNotEqual(proof["process_id"],os.getpid())
+                u=ctypes.WinDLL("user32",use_last_error=True)
+                def bind(name,result,*args):
+                    fn=getattr(u,name);fn.restype=result;fn.argtypes=args;return fn
+                hwnd=int(proof["window_handle"],16);edit=int(proof["control_handle"],16)
+                child=bind("GetDlgItem",W.HWND,W.HWND,ctypes.c_int)(hwnd,TAKEOVER_ID)
+                thread=bind("GetWindowThreadProcessId",W.DWORD,W.HWND,ctypes.POINTER(W.DWORD))
+                is_child=bind("IsChild",W.BOOL,W.HWND,W.HWND)
+                post=bind("PostMessageW",W.BOOL,W.HWND,W.UINT,W.WPARAM,W.LPARAM)
+                style=bind("GetWindowLongW",ctypes.c_long,W.HWND,ctypes.c_int)
+                for handle in (hwnd,edit,child):
+                    pid=W.DWORD()
+                    self.assertEqual(thread(handle,ctypes.byref(pid)),proof["ui_thread_id"])
+                    self.assertEqual(pid.value,proof["process_id"])
+                self.assertTrue(is_child(hwnd,edit) and is_child(hwnd,child))
+                evidence_dir=os.getenv("PERSONAL_AGENT_NATIVE_EVIDENCE_DIR")
+                records=[]
+                def record(name,obs):
+                    png=base64.b64decode(obs["screenshot_png_base64"],validate=True)
+                    self.assertEqual(hashlib.sha256(png).hexdigest(),obs["screenshot_sha256"])
+                    self.assertEqual({v["accessibility"]["provider"] for v in obs["control_tree"]},{"windows_msaa"})
+                    records.append({"label":name,"screenshot_sha256":obs["screenshot_sha256"],"tree":obs["control_tree"],"proof":obs["proof"],"receipt":obs.get("receipt")})
+                    if evidence_dir:
+                        (Path(evidence_dir)/(name+".png")).write_bytes(png)
+                record("initial",initial)
+                def act(obs,action,target,**fields):
+                    p=c.post(path+"/plan",json={"observation_nonce":obs["observation_nonce"],"action":action,"target":target,**fields})
+                    self.assertEqual(p.status_code,200,p.text[:200])
+                    d=c.post(path+"/execute",json={"approval_token":p.json()["approval_token"]})
+                    self.assertEqual(d.status_code,200,d.text[:200])
+                    return d.json()
+                clicked=act(initial,"click","checkbox")
+                self.assertTrue(clicked["checked"])
+                self.assertTrue(clicked["control_tree"][1]["accessibility"]["state_bits"]&0x10)
+                self.assertEqual(clicked["receipt"]["input_transport"],"win32_owned_BM_CLICK")
+                record("clicked",clicked)
+                sample="Synthetic Windows keyboard नमस्ते"
+                typed=act(clicked,"type","editor",text=sample)
+                self.assertEqual(typed["text"].splitlines()[0],sample)
+                self.assertEqual(typed["receipt"]["input_transport"],"win32_owned_WM_CHAR")
+                self.assertTrue(typed["control_tree"][0]["accessibility"]["state_bits"]&0x40)
+                record("typed",typed)
+                scrolled=act(typed,"scroll","editor",lines=3)
+                self.assertGreater(scrolled["first_visible_line"],typed["first_visible_line"])
+                record("scrolled",scrolled)
+                pending=c.post(path+"/plan",json={"observation_nonce":scrolled["observation_nonce"],"action":"click","target":"checkbox"}).json()
+                # BM_CLICK is queued to the verified owned takeover button.
+                self.assertTrue(post(child,0x00F5,0,0))
+                deadline=time.monotonic()+8
+                while time.monotonic()<deadline:
+                    denied=c.post(path+"/observe",json={})
+                    if denied.status_code==423:break
+                    time.sleep(.08)
+                else:self.fail("Owned native manual button did not revoke agent observation")
+                self.assertFalse(style(edit,-16)&0x800)
+                self.assertNotIn("screenshot_png_base64",denied.text)
+                self.assertEqual(c.post(path+"/execute",json={"approval_token":pending["approval_token"]}).status_code,423)
+                # The fixture is writable exclusively in its manual lease;
+                # put a synthetic text marker only in its exact own edit.
+                current=bind("IsWindow",W.BOOL,W.HWND)
+                self.assertTrue(current(edit),"Exact owned edit closed while manual lease active")
+                # A bounded synchronous native control message proves the exact
+                # disposable editor can change during lease without global input.
+                result=ctypes.c_size_t()
+                send=bind("SendMessageTimeoutW",W.LPARAM,W.HWND,W.UINT,W.WPARAM,W.LPARAM,W.UINT,W.UINT,ctypes.POINTER(ctypes.c_size_t))
+                marker=ctypes.create_unicode_buffer("Synthetic manual fixture marker")
+                ctypes.set_last_error(0)
+                self.assertTrue(send(edit,0x000c,0,ctypes.addressof(marker),2,1500,ctypes.byref(result)),f"Manual edit native message failed: {ctypes.get_last_error()}")
+                self.assertTrue(result.value)
+                owner=c.post(path+"/takeover",json={})
+                self.assertEqual(owner.status_code,200)
+                lease=owner.json()
+                self.assertFalse(lease["agent_observation_enabled"])
+                self.assertFalse(lease["agent_input_enabled"])
+                self.assertNotIn("screenshot_png_base64",lease)
+                self.assertNotIn("text",lease)
+                returned=c.post(path+"/return",json={"lease_token":lease["lease_token"],"confirm_reset":True})
+                self.assertEqual(returned.status_code,200,returned.text[:210])
+                observed=returned.json();self.assertTrue(observed["text"].startswith("Owned fixture sample"))
+                self.assertFalse(observed["checked"])
+                self.assertTrue(style(edit,-16)&0x800)
+                self.assertEqual(c.post(path+"/execute",json={"approval_token":pending["approval_token"]}).status_code,403)
+                record("returned",observed)
+                self.assertEqual(c.post("/api/stop").status_code,200)
+                self.assertTrue(c.get(base+"/status").json()["closed"])
+                self.assertFalse(bind("IsWindow",W.BOOL,W.HWND)(hwnd))
+                if evidence_dir:
+                    (Path(evidence_dir)/"native-control-receipts.json").write_text(json.dumps({"status":"PASS","actual_os_provider":"windows_msaa","native_manual_button":True,"synthetic_manual_input":True,"human_physical_input":False,"scope":"exact owned dedicated fixture; no global keyboard/pointer or foreign HWND","records":records,"stop_destroyed_window":True},ensure_ascii=False,indent=2),encoding="utf8")
+
     def test_actual_wrong_owned_control_rejected(self):
         window=NativeComputerWindow("qa",lambda:None,lambda:None)
         original=window.checkbox
@@ -148,6 +277,7 @@ class ActualNativeComputer(unittest.TestCase):
                     self.assertTrue(obs["proof"]["active_input_desktop"])
                     self.assertEqual(obs["proof"]["process_id"],os.getpid())
                     self.assertEqual({v["id"] for v in obs["control_tree"]},{"editor","checkbox"})
+                    self.assertEqual({v["accessibility"]["role_id"] for v in obs["control_tree"]},{42,44})
                     self.assertFalse(obs["general_desktop_control"])
                 assert_observation(initial)
                 def plan(obs,action,target,**value):

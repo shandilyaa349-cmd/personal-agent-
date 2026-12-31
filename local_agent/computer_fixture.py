@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .desktop_editor import exact_text
-from .native_computer import NativeComputerWindow, NoChange
+from .native_computer import NativeComputerWindow, NoChange, ManualTakeover
 
 
 class Empty(BaseModel):
@@ -146,7 +146,7 @@ class Session:
                 "application_id":state["proof"].get("application_id","owned_fixture"),
                 "dedicated_process":state["proof"].get("dedicated_process",False),
                 "screen_semantics":{"checkbox_checked":state["checked"],"first_visible_line":state["first_visible_line"],
-                                    "source":"verified_native_control_tree_not_vision_ocr"},
+                                    "source":"verified_windows_msaa_and_native_control_readback_not_vision_ocr"},
                 "control_tree":state["controls"],"text":state["text"],"checked":state["checked"],
                 "first_visible_line":state["first_visible_line"],
                 "screenshot_png_base64":base64.b64encode(png).decode("ascii"),
@@ -264,7 +264,7 @@ class Session:
             self._active()
             after=self._observe(native)
             receipt={"id":secrets.token_urlsafe(20),"action":p[1],"target":p[2],"verified_readback":True,
-                     "scope":"app_owned_native_windows_fixture","before_sha256":p[5],
+                     "scope":"app_owned_native_windows_fixture","input_transport":{"click":"win32_owned_BM_CLICK","type":"win32_owned_WM_CHAR","scroll":"win32_owned_EM_LINESCROLL","navigate":"win32_owned_EM_LINESCROLL","export":"create_only_registered_workspace"}[p[1]],"before_sha256":p[5],
                      "after_sha256":after["screenshot_sha256"],"timestamp_unix":time.time(),
                      "proof":after["proof"]}
             if file_receipt is not None:
@@ -304,6 +304,8 @@ class Session:
                     response.put(self._dispatch(native,kind,payload))
                 except HTTPException as err:
                     response.put(err)
+                except ManualTakeover:
+                    response.put(HTTPException(423,"Exclusive manual takeover is active."))
                 except BaseException:
                     self.stop.set()
                     response.put(HTTPException(409,"Native fixture identity, capture or action could not be verified."))

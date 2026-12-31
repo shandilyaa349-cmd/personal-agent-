@@ -1,0 +1,16 @@
+C:\Users\shand\PersonalAgentOS-visible-browser-QA\.browser-qa-deps\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+test_actual_native_manual_button_exclusive_lease_and_screenshot_evidence (test_computer_fixture.ActualNativeComputer.test_actual_native_manual_button_exclusive_lease_and_screenshot_evidence) ... ok
+test_actual_wrong_owned_control_rejected (test_computer_fixture.ActualNativeComputer.test_actual_wrong_owned_control_rejected) ... ok
+test_observe_plan_execute_verify_takeover_stop (test_computer_fixture.ActualNativeComputer.test_observe_plan_execute_verify_takeover_stop) ... ok
+test_one_prompt_owned_workflow (test_computer_fixture.ActualNativeComputer.test_one_prompt_owned_workflow) ... ok
+test_owned_window_external_close_status_restart_and_replay (test_computer_fixture.ActualNativeComputer.test_owned_window_external_close_status_restart_and_replay) ... ok
+test_dedicated_manual_race_typed_reply_retains_child_and_revokes_once (test_computer_fixture.ComputerFixturePolicy.test_dedicated_manual_race_typed_reply_retains_child_and_revokes_once) ... ok
+test_requires_auth_and_declared_scope (test_computer_fixture.ComputerFixturePolicy.test_requires_auth_and_declared_scope) ... ok
+test_state_fingerprint_mismatch_consumes_approval_without_acting (test_computer_fixture.ComputerFixturePolicy.test_state_fingerprint_mismatch_consumes_approval_without_acting) ... ok
+test_unconfirmed_cleanup_and_superseded_approval_fail_closed (test_computer_fixture.ComputerFixturePolicy.test_unconfirmed_cleanup_and_superseded_approval_fail_closed) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 14.039s
+
+OK

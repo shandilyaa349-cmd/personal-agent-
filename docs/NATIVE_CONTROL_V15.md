@@ -1,0 +1,18 @@
+# V15 scoped native computer and device acceptance
+
+Baseline source: `c1f08d22117dfbbaa610ba83cff67b2c9008ed29`. All windows, data and phone test keys in this run are product-owned disposable fixtures. Existing applications, model and stable preview were not stopped.
+
+## Computer control
+
+- Native Windows MSAA IAccessible role and state are now read from exact app-owned visible child HWNDs whose process, UI thread and parent are independently validated. The provider returned role IDs 42 (text) and 44 (check button). Checked and readonly state are independently verified against native control readback. This is OS accessibility, not visual OCR/LLM screen interpretation.
+- The scoped editor uses targeted WM_CHAR with UTF-16 code units, verifies exact first-line replacement and restores readonly state. The test typed Hindi Unicode `Synthetic Windows keyboard नमस्ते`. A semantic BM_CLICK operates the approved scratch checkbox; EM_LINESCROLL verifies a native viewport change. No global mouse/keyboard injection or arbitrary third-party application permission is added.
+- Reproduced a real manual-takeover race twice: the physical-window takeover button's native message had been processed in the dedicated worker just before an already queued observe command. The worker's manual guard treated the queued operation as fatal and closed the app. First pre-fix test failed on target input after the window closed; second explicitly detected the unexpected missing HWND. The worker now returns typed manual takeover proof, does not execute a queued readback/input, and stays alive. The parent accepts the matching proof and revokes active approvals once. A deterministic policy regression also exercises this exact response.
+- Native test executes a Windows button message targeting the product-owned manual button, verifies API read and input denial, injects synthetic manual text only into that exact owned edit control, rejects stale approval, returns to automation through reset and verifies stop closes the real HWND. It is not physical human input.
+
+## Test evidence
+
+`qa-evidence/v15-native-control-complete/` holds five actual owned client-area PNG captures (initial, clicked, typed, scrolled, returned), corresponding screenshot SHA-256/readback receipts, and three test logs. Native Windows control suite: **9 passed**, 14.039s (includes 5 actual OS tests and 4 policy tests). Phone bridge suite: **17 passed**, 34.182s, including actual TLS loopback, encrypted scoped memory, replay rejection, certificate rotation, exact object grants, sync and revocation; one shutdown timeout log and two unclosed Proactor transport warnings were emitted even though assertions passed. Signed device policy suite: **8 passed**, 19.752s, including real loopback HTTP, atomic replay protection, expiry, revocation, restart behavior and scope boundaries. Total 34 passed; no failed final tests. These TLS clients use disposable synthetic keys; no real Android Keystore or network pairing claimed.
+
+## Capability limits and hardware blocker
+
+C03/C05 have genuine new bounded Windows accessibility/control evidence. Arbitrary desktop app selection, global pointer movement, vision-driven planning and physical takeover remain outside this scoped implementation. A09/C04/C09 remain partial or blocked according to their complete cross-device acceptance criteria: read-only `adb devices -l` from the installed Android SDK returned no authorized devices. Physical Android APK installation, microphone/voice, actual phone pairing and mobile controls cannot be verified; no device discovery beyond ADB, pairing attempt, or phone mutation was performed. Prior emulator results do not satisfy physical acceptance.

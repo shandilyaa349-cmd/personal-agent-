@@ -1,0 +1,15 @@
+C:\Users\shand\PersonalAgentOS-visible-browser-QA\.browser-qa-deps\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+test_atomic_one_use_and_bounded_outstanding_challenges (test_device_pairing.PairingTests.test_atomic_one_use_and_bounded_outstanding_challenges) ... ok
+test_cross_device_challenge_and_stop (test_device_pairing.PairingTests.test_cross_device_challenge_and_stop) ... ok
+test_expired_cancelled_and_revoked_proofs (test_device_pairing.PairingTests.test_expired_cancelled_and_revoked_proofs) ... ok
+test_key_bound_enrollment_and_request_replay_denied (test_device_pairing.PairingTests.test_key_bound_enrollment_and_request_replay_denied) ... ok
+test_real_loopback_http_transport (test_device_pairing.PairingTests.test_real_loopback_http_transport) ... ok
+test_requires_owner_and_same_loopback_origin (test_device_pairing.PairingTests.test_requires_owner_and_same_loopback_origin) ... ok
+test_restart_persists_grants_but_invalidates_pending (test_device_pairing.PairingTests.test_restart_persists_grants_but_invalidates_pending) ... ok
+test_scope_and_session_boundary (test_device_pairing.PairingTests.test_scope_and_session_boundary) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 19.752s
+
+OK
