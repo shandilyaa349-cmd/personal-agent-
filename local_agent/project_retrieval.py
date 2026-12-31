@@ -247,14 +247,14 @@ class ProjectRetrieval:
             token=None
             try:
                 if self.policy is not None:token=self.policy.try_model()
-                scores,provider=local_embedding.similarity(query,texts,check)
+                scores,provider=local_embedding.similarity(query,texts,check,minilm_root=self.engine.root.parent/"PersonalAgentOS-semantic-model")
             except ResourceDeferred as error:
                 check();raise HTTPException(503,str(error)) from error
             except (RuntimeError,ValueError,httpx.HTTPError) as error:
                 check();raise HTTPException(503,"Configured local embedding provider unavailable or unsupported") from error
             finally:
                 if token is not None:self.policy.release(token)
-            label="local_ollama_embeddings"
+            label="local_minilm_embeddings" if provider.get("provider")=="local_minilm" else "local_ollama_embeddings"
         else:
             scores=bm25(query,texts);label="lexical_bm25"
         # Recheck all exact source associations, digest and scope before

@@ -1,4 +1,4 @@
-"""Explicit opt-in local embedding provider. No fallback, downloads or remote URL."""
+"""Explicit local embedding providers. No automatic downloads, remote URL or heuristic vectors."""
 from __future__ import annotations
 import json
 import math
@@ -56,9 +56,12 @@ def _vectors(obj,count,model):
     return output
 
 
-def similarity(query,texts,check,*,transport=None):
+def similarity(query,texts,check,*,transport=None,minilm_root=None):
     model=configured_model()
-    if model is None:raise RuntimeError("Local embedding model not configured")
+    if model is None:
+        if transport is not None or minilm_root is None:raise RuntimeError("Local embedding model not configured")
+        from .minilm_embedding import similarity as local_similarity
+        return local_similarity(minilm_root,query,texts,check)
     if not 1<=len(texts)<=MAX_CHUNKS:raise RuntimeError("Semantic retrieval requires one to 64 indexed chunks")
     deadline=time.monotonic()+30
     with httpx.Client(trust_env=False,follow_redirects=False,transport=transport) as client:
