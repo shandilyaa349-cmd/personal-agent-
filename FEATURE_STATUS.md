@@ -99,8 +99,8 @@ Baseline v0.8 exact 3737ab52766500a81c4ecc58d56032f20b70cb91, hosted run 5279117
 
 | Scope | Verified | Partial | Blocked | Not started | Total |
 |---|---:|---:|---:|---:|---:|
-| Original 86 | 38 | 42 | 6 | 0 | 86 |
-| Including R01/R02 | 40 | 42 | 6 | 0 | 88 |
+| Original 86 | 48 | 32 | 6 | 0 | 86 |
+| Including R01/R02 | 50 | 32 | 6 | 0 | 88 |
 
 Each ID has an individual evidence note under qa-evidence/capabilities/. v0.10 separate branch retains v0.9 9964a0e / 6 of 6 green. Exact integrated hosted CI and packages remain pending until final evidence. Three definition-scoped local capabilities upgraded based on actual execution/readback; no generalized vendor parity claim. No 100% claim or production parity.
 

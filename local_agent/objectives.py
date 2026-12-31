@@ -450,7 +450,9 @@ class ObjectiveStore:
                 provider,model,_=choice
                 model_token=self.policy.try_model()
                 if not active():return
-                result=draft(role,args["question"],provider,model,active,self.policy.context_budget())
+                from .model_budget import budget_scope
+                with budget_scope(self.policy.model_limits(),cancelled=lambda:not active()):
+                    result=draft(role,args["question"],provider,model,active,self.policy.context_budget())
                 state="completed"
         except ResourceDeferred:
             # Admission pressure is not a failed inference and does not consume attempts.

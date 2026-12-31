@@ -31,7 +31,11 @@ class ObjectiveReasoningTests(unittest.TestCase):
 
     def test_two_separate_reviews_one_shared_model_slot_and_report(self):
         prompts=[]
+        self.policy.set_model_limits({"max_output_tokens":64,"max_seconds":10,"max_context_chars":1200})
         async def stream(provider,model,prompt):
+            from local_agent.model_budget import effective_budget
+            budget=effective_budget(provider,streaming=True,prompt=prompt)
+            self.assertEqual((budget.tokens,budget.seconds,budget.context_chars),(64,10,1200))
             prompts.append(prompt)
             self.assertEqual(self.policy.snapshot()["model_active"],1)
             self.assertEqual(self.policy.snapshot()["worker_active"],0)
