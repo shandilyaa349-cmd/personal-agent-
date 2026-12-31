@@ -70,6 +70,7 @@ class ConnectorAccess:
         self.pending = {}
         self.generation = 0
         self.router = APIRouter()
+        self.router.add_api_route("/api/connectors/health", self.health, methods=["GET"])
         self.router.add_api_route("/api/connectors/vault", self.metadata, methods=["GET"])
         self.router.add_api_route("/api/connectors/google/capabilities", self.google_capabilities, methods=["GET"])
         self.router.add_api_route("/api/connectors/google/preview", self.google_preview, methods=["POST"])
@@ -98,6 +99,31 @@ class ConnectorAccess:
                     "network_used": False, "account_verification": "not_established_by_local_grant"}
         except VaultError:
             raise HTTPException(503, "Local credential vault unavailable") from None
+
+    def health(self):
+        """Local configuration only, never remote account authentication."""
+        try:
+            grants = self.vault.metadata()["grants"]
+            vault_status = "local_metadata_available"
+        except VaultError:
+            grants = []
+            vault_status = "unavailable"
+        providers = [{"id": "github", "adapter": "fixed_https_read_only", "local_grants": sum(
+            g["connector"] == "github" and g["scopes"] == ["github.read"] for g in grants),
+            "operations": ["public_metadata", "public_issues", "public_pulls", "public_readme", "public_audit", "authorized_metadata"]}]
+        for provider, values in OPERATIONS.items():
+            providers.append({"id": provider, "adapter": "fixed_https_read_only", "local_grants": sum(
+                g["connector"] == provider and g["scopes"] == [values[0]] for g in grants),
+                "operations": ["authorized_account_metadata", "authorized_exact_resource_metadata"]})
+        providers.append({"id": "mastodon", "adapter": "fixed_public_profile", "local_grants": 0,
+                          "operations": ["public_account_metadata"]})
+        for provider in providers:
+            provider["remote_health"] = "not_checked"
+            provider["account_verified"] = False
+            provider["write_operations"] = False
+            provider["approval"] = "exact_single_use"
+        return {"vault_status": vault_status, "providers": providers, "network_used": False,
+                "credentials_exposed": False, "emergency_stop": self.engine.stopped()}
 
     @staticmethod
     def _scope(req):

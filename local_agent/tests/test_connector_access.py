@@ -84,6 +84,19 @@ class ConnectorAccessTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/connectors/github/preview",json=self.req).status_code,403)
         self.assertEqual(self.calls,[])
 
+    def test_health_never_claims_remote_account(self):
+        response=self.client.get("/api/connectors/health")
+        self.assertEqual(response.status_code,200)
+        result=response.json()
+        github=next(p for p in result["providers"] if p["id"]=="github")
+        self.assertEqual(github["local_grants"],1)
+        self.assertFalse(github["account_verified"])
+        self.assertEqual(github["remote_health"],"not_checked")
+        self.assertFalse(result["network_used"])
+        self.assertNotIn("synthetic-token", response.text)
+        self.assertNotIn(self.id, response.text)
+        self.assertEqual(self.calls,[])
+
     def test_no_credentials_in_metadata_or_http_schema(self):
         r = self.client.get("/api/connectors/vault")
         self.assertEqual(r.status_code,200)

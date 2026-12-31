@@ -6,9 +6,12 @@ from local_agent.engine import plan
 class RegistryTests(unittest.TestCase):
  def test_registry_truthful(self):
   result=registry()['connectors']; self.assertEqual(len({r['id'] for r in result}),len(result))
-  for n in ('gmail','mcp','tinyfish','whatsapp'):
+  for n in ('mcp','tinyfish','whatsapp'):
    row=next(r for r in result if r['id']==n)
    self.assertEqual(row['status'],'not_implemented');self.assertEqual(row['operations'],[])
+  for n in ('gmail','calendar','drive'):
+   row=next(r for r in result if r['id']==n)
+   self.assertEqual(row['status'],'adapter_present_account_unverified');self.assertTrue(row['operations']);self.assertNotIn('send',row['operations'])
   github=next(r for r in result if r['id']=='github')
   self.assertEqual(github['status'],'adapter_present_account_unverified')
   self.assertNotIn('send',github['operations'])

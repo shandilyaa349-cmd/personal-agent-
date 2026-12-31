@@ -1,6 +1,7 @@
 """Narrow MCP client over fixed stdio. No configured commands, URLs or arbitrary tools."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import queue
@@ -13,9 +14,15 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from .mcp_local_server import TOOLS, VERSION, MAX_FRAME, valid_args
+from .mcp_local_server import TOOLS, VERSION, MAX_FRAME, FIXTURES, valid_args
 
 SCOPE = "local-stdio:synthetic-fixtures.read"
+HASH_SCOPE = "local-stdio:text-integrity.compute"
+
+
+def tool_scope(name):
+    return HASH_SCOPE if name == "text_sha256" else SCOPE
+
 APPROVAL_TTL = 120
 MAX_PENDING = 16
 TIMEOUT = 12
@@ -189,20 +196,36 @@ class StdioClient:
         if listing != {"tools": TOOLS}:
             raise MCPError("Unreviewed MCP tool schema")
         return {"protocol_version": VERSION, "server": result["serverInfo"], "tools": listing["tools"],
-                "scope": SCOPE, "transport": "bundled_stdio", "synthetic": True}
+                "scope": SCOPE, "tool_scopes": {t["name"]: tool_scope(t["name"]) for t in TOOLS}, "transport": "bundled_stdio", "contains_synthetic_tools": True, "has_real_local_tools": True}
 
     def call(self, name, arguments):
         if not valid_args(name, arguments):
             raise MCPError("Invalid reviewed MCP tool input")
         self.discover()
         result = self.request("tools/call", {"name": name, "arguments": arguments})
-        if set(result) != {"content", "isError"} or result["isError"] is not False:
+        if set(result) != {"content", "structuredContent", "isError"} or result["isError"] is not False:
             raise MCPError("MCP tool failed")
         content = result["content"]
         if (type(content) is not list or len(content) != 1 or type(content[0]) is not dict or
                 set(content[0]) != {"type", "text"} or content[0]["type"] != "text" or
                 type(content[0]["text"]) is not str or len(content[0]["text"]) > 2048):
             raise MCPError("Unexpected MCP tool output")
+        data = result["structuredContent"]
+        try:
+            text_data = json.loads(content[0]["text"])
+        except (ValueError, UnicodeError) as error:
+            raise MCPError("Invalid MCP structured output") from error
+        if type(data) is not dict or type(text_data) is not dict or json.dumps(data, sort_keys=True) != json.dumps(text_data, sort_keys=True):
+            raise MCPError("MCP structured output is inconsistent")
+        if name == "workspace_fixture_list":
+            expected = {"fixture_ids": sorted(FIXTURES), "synthetic": True}
+        elif name == "workspace_fixture_read":
+            expected = {"fixture_id": arguments["fixture_id"], "text": FIXTURES[arguments["fixture_id"]], "synthetic": True}
+        else:
+            payload = arguments["text"].encode("utf-8")
+            expected = {"sha256": hashlib.sha256(payload).hexdigest(), "utf8_bytes": len(payload), "synthetic": False}
+        if json.dumps(data, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise MCPError("MCP tool result failed independent verification")
         # Model instructions in tool output are never executed. This is a read result only.
         self.check()
         return result
@@ -246,22 +269,28 @@ def install_mcp(app, engine, owner_auth):
     def discover():
         return run(review.epoch(), lambda c: c.discover())
 
+    @router.get("/health")
+    def health():
+        data = run(review.epoch(), lambda c: c.discover())
+        return {"status": "live_local_discovery_passed", "server": data["server"], "tool_count": len(data["tools"]),
+                "transport": data["transport"], "external_server_checked": False, "network_used": False}
+
     @router.post("/preview")
     def preview(body: ToolInput):
         if not valid_args(body.name, body.arguments):
             raise HTTPException(400, "Unknown MCP tool or invalid schema")
         exact = {"name": body.name, "arguments": body.arguments}
-        return {"scope": SCOPE, "tool": exact, "approval_required": True, "executed": False,
-                **review.issue(SCOPE, exact)}
+        return {"scope": tool_scope(body.name), "tool": exact, "approval_required": True, "executed": False,
+                **review.issue(tool_scope(body.name), exact)}
 
     @router.post("/call")
     def call(body: ToolCall):
         if not valid_args(body.name, body.arguments):
             raise HTTPException(400, "Unknown MCP tool or invalid schema")
         exact = {"name": body.name, "arguments": body.arguments}
-        epoch = review.consume(body.approval_id, SCOPE, exact, body.confirm)
+        epoch = review.consume(body.approval_id, tool_scope(body.name), exact, body.confirm)
         result = run(epoch, lambda c: c.call(body.name, body.arguments))
-        return {"scope": SCOPE, "tool": body.name, "executed": True, "synthetic": True, "result": result}
+        return {"scope": tool_scope(body.name), "tool": body.name, "executed": True, "synthetic": result["structuredContent"]["synthetic"], "result": result}
 
     app.include_router(router)
     return review

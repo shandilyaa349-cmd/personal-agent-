@@ -1,8 +1,9 @@
-"""Bundled MCP 2025-11-25 stdio server; synthetic, read-only fixture catalog.
+"""Bundled MCP 2025-11-25 stdio server; synthetic fixture reads and local text checksum.
 
 No imports from the host application, no environment access, no dynamic paths,
 network, subprocess, credentials, tools registration or user-supplied scripts.
 """
+import hashlib
 import json
 import sys
 
@@ -18,7 +19,13 @@ TOOLS = [
     {"name": "workspace_fixture_read", "description": "Read one bundled synthetic workspace fixture by exact identifier.",
      "inputSchema": {"type": "object", "properties": {"fixture_id": {"type": "string", "enum": sorted(FIXTURES)}},
                      "required": ["fixture_id"], "additionalProperties": False}},
+    {"name": "text_sha256", "description": "Compute SHA-256 of exact owner-approved UTF-8 text locally.",
+     "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 512}},
+                     "required": ["text"], "additionalProperties": False}},
 ]
+TOOLS[0]["outputSchema"] = {"type": "object", "properties": {"fixture_ids": {"type": "array", "items": {"type": "string"}}, "synthetic": {"const": True}}, "required": ["fixture_ids", "synthetic"], "additionalProperties": False}
+TOOLS[1]["outputSchema"] = {"type": "object", "properties": {"fixture_id": {"type": "string"}, "text": {"type": "string"}, "synthetic": {"const": True}}, "required": ["fixture_id", "text", "synthetic"], "additionalProperties": False}
+TOOLS[2]["outputSchema"] = {"type": "object", "properties": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "utf8_bytes": {"type": "integer", "minimum": 1, "maximum": 2048}, "synthetic": {"const": False}}, "required": ["sha256", "utf8_bytes", "synthetic"], "additionalProperties": False}
 
 
 def valid_args(name, arguments):
@@ -28,6 +35,13 @@ def valid_args(name, arguments):
         return not arguments
     if name == "workspace_fixture_read":
         return set(arguments) == {"fixture_id"} and type(arguments["fixture_id"]) is str and arguments["fixture_id"] in FIXTURES
+    if name == "text_sha256":
+        if set(arguments) != {"text"} or type(arguments["text"]) is not str or not 1 <= len(arguments["text"]) <= 512:
+            return False
+        try:
+            return 1 <= len(arguments["text"].encode("utf-8")) <= 2048
+        except UnicodeEncodeError:
+            return False
     return False
 
 
@@ -35,10 +49,13 @@ def result_for(name, arguments):
     if not valid_args(name, arguments):
         raise ValueError("Invalid reviewed tool input")
     if name == "workspace_fixture_list":
-        text = json.dumps({"fixture_ids": sorted(FIXTURES), "synthetic": True})
+        data = {"fixture_ids": sorted(FIXTURES), "synthetic": True}
+    elif name == "workspace_fixture_read":
+        data = {"fixture_id": arguments["fixture_id"], "text": FIXTURES[arguments["fixture_id"]], "synthetic": True}
     else:
-        text = json.dumps({"fixture_id": arguments["fixture_id"], "text": FIXTURES[arguments["fixture_id"]], "synthetic": True})
-    return {"content": [{"type": "text", "text": text}], "isError": False}
+        payload = arguments["text"].encode("utf-8")
+        data = {"sha256": hashlib.sha256(payload).hexdigest(), "utf8_bytes": len(payload), "synthetic": False}
+    return {"content": [{"type": "text", "text": json.dumps(data)}], "structuredContent": data, "isError": False}
 
 
 def reply(identifier, result=None, error=None):
