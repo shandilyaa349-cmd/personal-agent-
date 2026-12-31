@@ -1,0 +1,28 @@
+{
+  "previous_green_source": "d2cf18f437cf794c7f829571f2336622fdf2074c",
+  "previous_ci_run": 52905054532,
+  "previous_hosted_jobs_passed": 6,
+  "previous_android_apk_sha256": "81a42ea8deb14c60ef19b9b0f0835f523f760faf84c7168d04293964423e3efd",
+  "previous_android_emulator": {
+    "tests": 13,
+    "passed": 11,
+    "skipped": 2,
+    "failed": 0
+  },
+  "new_verified_supported_scopes": 56,
+  "partial": 26,
+  "blocked": 6,
+  "not_started": 0,
+  "integrated_focused_tests": 23,
+  "integrated_focused_passes": 23,
+  "integrated_focused_failures": 0,
+  "separate_private_worker_tests": 2,
+  "separate_private_worker_passes": 2,
+  "browser_smoke_passed": [
+    "actual owner review to pinned TLS with schema-verified authenticated JSON; no credential in UI",
+    "actual device and skill exact review/cancel/revoke, backend denial, valid journal"
+  ],
+  "production_ui_build": "passed",
+  "full_new_backend_regression": "in_progress_at_report",
+  "scope": "actual bounded local workflows; no real third-party account, phone or external remote worker verification"
+}

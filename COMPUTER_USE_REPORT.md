@@ -23,3 +23,7 @@ C01 actual owner-granted nested Windows folder native handles, read/write/search
 ## Next live closure
 
 Actual owned Windows fixture MSAA native role/state, targeted WM_CHAR Unicode and exact readback, real screenshot hashes, manual takeover and STOP verified. Two reproduced race situations previously closed the fixture when manual control arrived between observation and command; typed lease receipt now preserves exclusive manual control and invalidates old approval. Nine native tests passed. Real phone host TLS 17/17 and signed device 8/8 passed; zero physical phones were authorized in ADB. General foreign app/global pointer/screen vision are not added. See docs/NATIVE_CONTROL_V15.md and sanitized native screenshots/receipts.
+
+## Further scoped live gap closure
+
+Actual real separately spawned classic Windows Notepad, not app fixture, owned client screenshot/MSAA/targeted Windows messages/Unicode/scroll/manual exclusive lease/STOP. Actual integrated native acceptance passed. No foreign app or global input.

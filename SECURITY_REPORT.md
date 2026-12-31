@@ -23,3 +23,7 @@ No credentials, raw user tokens, private files or real outreach shared. Exact SH
 ## Next live closure
 
 Authenticated API/event journal HMAC, detached checkpoint detects rollback, tamper, backup verification, metadata-only request logging; STOP available during fault. Model system boundary rejects structured tool outputs and split credential echo protocol fixtures; actual local Qwen hostile synthetic instruction could not create task/file (draft is explicitly untrusted). Actual Defender scanned exact bytes of approved file and owned scoped transfer, no malware-free guarantee. Portable reviewed encrypted export/import and disposable-only retention; no live user data erased. Native MiniLM readiness HTTP body caps and fail-closed cleanup, one-use exact gates, no arbitrary execution/network/credential scope widened. Physical and external service blockers retained.
+
+## Further scoped live gap closure
+
+Exact per-action reviewed local TLS certificate pin before credential dispatch, schemas, no redirect, credential echo denial; actual owner permissions UI revocation; native scoped app lease; synthetic challenge expiry/replay/attempt cap. No unrestricted execution, no real external account credential access.
