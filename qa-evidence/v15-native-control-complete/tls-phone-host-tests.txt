@@ -23,5 +23,5 @@ test_disabled_no_phone_server (test_phone_bridge.PhoneDisabledTests.test_disable
 Ran 17 tests in 34.182s
 
 OK
-C:\Users\shand\AppData\Local\Programs\Python\Python312\Lib\asyncio\proactor_events.py:116: ResourceWarning: unclosed transport <_ProactorSocketTransport fd=2004 read=<_OverlappedFuture cancelled>>
-C:\Users\shand\AppData\Local\Programs\Python\Python312\Lib\asyncio\proactor_events.py:116: ResourceWarning: unclosed transport <_ProactorSocketTransport fd=1904 read=<_OverlappedFuture cancelled>>
+<local-python>\Lib\asyncio\proactor_events.py:116: ResourceWarning: unclosed transport <_ProactorSocketTransport fd=2004 read=<_OverlappedFuture cancelled>>
+<local-python>\Lib\asyncio\proactor_events.py:116: ResourceWarning: unclosed transport <_ProactorSocketTransport fd=1904 read=<_OverlappedFuture cancelled>>
