@@ -593,6 +593,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .mcp_local import install_mcp
     from .custom_skills import install_custom_skills
     local_review=install_mcp(app,engine,auth)
+    from .mcp_manifest import install_mcp_manifests
+    install_mcp_manifests(app,engine,auth,local_review)
     install_custom_skills(app,engine,auth,local_review)
     from .connector_builder import install_connector_builder
     install_connector_builder(app,engine,auth,local_review)

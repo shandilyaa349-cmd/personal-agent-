@@ -48,6 +48,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
 _TABLES.update({"public_research_watches","public_research_checks","audit_journal","audit_journal_head"})
 _TABLES.update({"notification_state","proactive_deadline_state"})
 _TABLES.add("personal_fact_versions")
+_TABLES.add("mcp_manifests")
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
@@ -305,6 +306,7 @@ def _disable(db):
     _disable_research_watches(db,tables)
     if "event_watches" in tables:db.execute("UPDATE event_watches SET state='disabled'")
     if "connector_manifests" in tables:db.execute("UPDATE connector_manifests SET enabled=0,state_revision=state_revision+1")
+    if "mcp_manifests" in tables:db.execute("UPDATE mcp_manifests SET enabled=0,state_revision=state_revision+1,tested_revision=NULL")
     if "generated_tools" in tables:db.execute("UPDATE generated_tools SET enabled=0,state_revision=state_revision+1")
     if "local_review_epoch" in tables:
         db.execute("UPDATE local_review_epoch SET epoch=epoch+1")

@@ -119,9 +119,12 @@ class StdioClient:
         if time.monotonic() >= self.deadline:
             raise MCPError("Local MCP operation timed out")
 
+    def _server_script(self):
+        return Path(__file__).resolve().with_name("mcp_local_server.py")
+
     def __enter__(self):
         self.check()
-        script = Path(__file__).resolve().with_name("mcp_local_server.py")
+        script = self._server_script()
         if not script.is_file():
             raise MCPError("Bundled MCP server unavailable")
         # The child receives neither credential-vault environment nor app token,
@@ -256,6 +259,7 @@ def install_mcp(app, engine, owner_auth):
     app.state.local_review = review
     router = APIRouter(prefix="/api/mcp", dependencies=[Depends(owner_auth)])
     slots = threading.BoundedSemaphore(2)
+    app.state.mcp_slots = slots
 
     def run(epoch, callback):
         if not slots.acquire(blocking=False):
