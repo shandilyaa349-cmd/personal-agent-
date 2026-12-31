@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -66,19 +67,24 @@ class CompanionActionsUiDeviceTest {
         compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().performClick()
     }
     private fun status(phrase:String) {
-        scroll("companion-status")
+        // StatusPanel is always the first LazyColumn item. Scroll to index zero
+        // instead of searching a previously composed but clipped status node.
+        compose.onNodeWithTag("companion-list").performScrollToIndex(0)
         compose.waitUntil(5000) {
             compose.onAllNodes(hasTestTag("companion-status") and hasText(phrase,substring=true))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithTag("companion-status").assertTextContains(phrase,substring=true)
+        compose.onNodeWithTag("companion-status").assertIsDisplayed().assertTextContains(phrase,substring=true)
     }
     private fun systemDeny(device:UiDevice):UiObject2 {
         // Runtime permission controller can overlay the app without replacing its
         // top-level package. Require the actual system-owned deny control.
         for(pkg in permissionControllers) {
             device.wait(Until.findObject(By.res(pkg,"permission_deny_button")),3000)?.let {
-                assertEquals(pkg,it.applicationPackage)
+                // Google permissioncontroller legitimately uses AOSP resource
+                // namespaces on Google APIs images. Verify actual owner instead.
+                assertTrue("Deny control must be owned by a real permission controller",
+                    it.applicationPackage in permissionControllers)
                 return it
             }
         }
@@ -88,6 +94,40 @@ class CompanionActionsUiDeviceTest {
             if(node!=null && owner!=null && owner in permissionControllers) return node
         }
         throw AssertionError("Actual Android permission controller denial control missing")
+    }
+
+    private fun roleDeniedVisible():Boolean = runCatching {
+        compose.onAllNodes(hasTestTag("companion-status") and
+            hasText("Call-screening role not granted",substring=true)).fetchSemanticsNodes().isNotEmpty()
+    }.getOrDefault(false)
+
+    private fun finishRoleRequest(device:UiDevice,scenario:ActivityScenario<MainActivity>) {
+        // Some devices return denial immediately; otherwise cancel an observed,
+        // actual system-owned role chooser. Do not press Back in candidate/launcher.
+        val deadline=SystemClock.elapsedRealtime()+10_000
+        var cancelled=false
+        while(SystemClock.elapsedRealtime()<deadline) {
+            if(scenario.state==Lifecycle.State.RESUMED && roleDeniedVisible()) break
+            if(!cancelled) {
+                val dismiss=listOf("Cancel","Don't allow","Don\u2019t allow","No thanks","Not now")
+                    .asSequence().mapNotNull { device.findObject(By.text(it)) }
+                    .firstOrNull { it.applicationPackage in permissionControllers }
+                if(dismiss!=null) { dismiss.click();cancelled=true }
+                else {
+                    val current=device.currentPackageName
+                    if(current!=null && current in permissionControllers &&
+                        device.hasObject(By.pkg(current))) {
+                        device.pressBack();cancelled=true
+                    }
+                }
+            }
+            SystemClock.sleep(150)
+        }
+        // ActivityScenario provides actual lifecycle state, not the UiAutomator
+        // package cache which can be null after a system modal closes.
+        assertEquals("Candidate Activity must actually resume after role request",
+            Lifecycle.State.RESUMED,scenario.state)
+        status("Call-screening role not granted")
     }
 
     @Test fun reviewedSettingsCancellationAndActualOsHandoff() {
@@ -151,20 +191,12 @@ class CompanionActionsUiDeviceTest {
         val device=UiDevice.getInstance(inst)
         val role=context.getSystemService(RoleManager::class.java)
         val available=role?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)==true
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             awaitCandidate(device)
             action("companion-nav-Setup")
             scroll("companion-screening-request").assertIsEnabled().performClick()
-            if(available) {
-                // System role chooser might overlay the candidate. Cancel only
-                // when its actual permission-controller package is observed.
-                val controller=permissionControllers.firstOrNull { pkg ->
-                    device.wait(Until.hasObject(By.pkg(pkg)),2500)
-                }
-                if(controller!=null) device.pressBack()
-                awaitCandidate(device)
-                status("Call-screening role not granted")
-            } else status("Screening role unavailable")
+            if(available) finishRoleRequest(device,scenario)
+            else status("Screening role unavailable")
             assertFalse(CallBridge.hasRole(context))
             assertFalse(CallBridge.isEnabled(context))
             assertTrue(CallBridge.events.value.isEmpty())
