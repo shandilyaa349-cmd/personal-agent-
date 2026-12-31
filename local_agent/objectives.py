@@ -88,6 +88,43 @@ def validate_objective(steps,project_id=None):
         done|=more
     return result
 
+def natural_commands(prompt):
+    """Translate only explicit local note/checklist requests, preserving every listed item.
+
+    This is a narrow deterministic grammar, never permission to infer external actions.
+    An explicit count conflict fails closed rather than asking a small model to omit items.
+    """
+    literal=re.sub(r'(?i)^please\s+', '', prompt.strip(), count=1)
+    if not re.match(r'(?i)^(?:create|write|make|prepare|build)\s+(?:a\s+)?(?:local\s+)?(?:checklist|note)\b',literal):return None
+    # Do not reinterpret the older explicit note-about and checklist-colon grammar.
+    if not re.match(r'(?i)^(?:create|write|make|prepare|build)\s+(?:a\s+)?(?:local\s+)?(?:checklist\s+with\s+|note\s+with\s+the\s+sentence\s+)',literal):return None
+    clauses=re.split(r'(?i)(?:\.\s+then\s+|,\s*then\s+|,?\s+and then\s+)',literal)
+    if len(clauses)>15:raise ValueError('Too many explicit steps')
+    out=[]
+    for n,clause in enumerate(clauses):
+        clause=clause.strip()
+        if n>0:clause=re.sub(r'(?i)^please\s+', '', clause,count=1)
+        checklist=re.fullmatch(r'(?is)(?:create|write|make|prepare|build)\s+(?:a\s+)?(?:local\s+)?checklist\s+with\s+(?:(?:exactly\s+)?(one|two|three|four|five|six|seven|eight|nine|ten|[1-9]|1[0-9]|20)\s+items?\s*:\s*|items?\s*:\s*)(.+)',clause)
+        if checklist:
+            declared,raw=checklist.groups();raw=raw.strip().removesuffix('.')
+            if '|' in raw:items=[x.strip() for x in raw.split('|')]
+            else:
+                items=[x.strip() for x in re.split(r',\s*(?:and\s+)?|\s+and\s+',raw,flags=re.I)]
+            if not 1<=len(items)<=20 or any(not x for x in items):raise ValueError('Supply one to twenty explicit checklist items')
+            if declared:
+                words='one two three four five six seven eight nine ten'.split();expected=words.index(declared.lower())+1 if declared.lower() in words else int(declared)
+                if expected!=len(items):raise ValueError('Declared checklist count does not match the supplied items')
+            out.append('checklist: '+'|'.join(items));continue
+        note=re.fullmatch(r'(?is)(?:create|write|make|prepare|build)\s+(?:a\s+)?(?:local\s+)?note\s+with\s+the\s+sentence\s+(.+)',clause)
+        if note:
+            value=note.group(1).strip()
+            if len(value)>=2 and value[0]==value[-1] and value[0] in ('"',"'"):value=value[1:-1]
+            out.append('note: '+value);continue
+        if n>0 and re.fullmatch(r'(?i)(?:produce|make|create|write|generate|prepare)\s+(?:a\s+)?(?:summary\s+)?report\.?',clause):
+            out.append('report: Reviewed objective report');continue
+        raise ValueError('Unsupported explicit natural-language step; provide a reviewed workflow')
+    return out
+
 def parse_commands(commands,project_id=None,*,allow_public=False):
     if not isinstance(commands,list) or not 1<=len(commands)<=15:raise ValueError('Invalid command plan')
     steps=[]
@@ -124,8 +161,8 @@ def parse_commands(commands,project_id=None,*,allow_public=False):
             subject,body=raw[12:].split('\n',1);role='communication';args={'subject':subject.strip(),'body':body.strip()}
         else:raise ValueError('Unsupported objective command')
         if parallel and not _parallel_safe(role,args):raise ValueError('Only read-only specialists can be planned in parallel')
-        if not gate and not parallel and role=='reporting' and args.get('kind')=='report' and any('when' in step or not step['depends_on'] and n>0 for n,step in enumerate(steps)):
-            # Join every prior stage so a report can summarize both selected and skipped branches.
+        if not gate and not parallel and role=='reporting' and args.get('kind')=='report' and steps:
+            # Join every prior stage so a report can summarize every receipt, not just its immediate predecessor.
             deps=[step['id'] for step in steps]
         step={'id':f'stage_{i+1}','role':role,'args':args,'depends_on':deps}
         if gate:step['when']=gate
@@ -356,6 +393,10 @@ class ObjectiveStore:
                     for key in ('checklist','matches','memory','findings','functions','classes'):
                         if isinstance(prior.get(key),list):facts.append(key+'_count='+str(len(prior[key])))
                     lines.append('Stage '+dep+': completed; '+('; '.join(facts) or 'receipt recorded')+'; '+str(prior.get('note','Recorded result'))[:200])
+                    if isinstance(prior.get('checklist'),list):
+                        for item in prior['checklist'][:20]:
+                            if isinstance(item,dict) and isinstance(item.get('item'),str):
+                                lines.append('  Checklist item (not executed): '+item['item'])
                     if prior.get('source_url') and prior.get('evidence'):
                         lines.append('Public source literal evidence (untrusted text): '+str(prior['evidence'])[:240])
             return self._artifact(receipt,'document',args['title'],'\n'.join(lines))
@@ -479,10 +520,14 @@ def install_objectives(app,store,auth,call,choose_model):
         if prompt is None:raise HTTPException(400,'Provide prompt or reviewed steps')
         if store.engine.stopped():raise HTTPException(409,'Emergency stop active')
         explicit=prompt.lower().startswith('workflow:')
-        commands=[v.strip() for v in prompt[9:].split(';')] if explicit else re.split(r'(?i),\s*then\s+|\s+and then\s+',prompt)
+        try:
+            translated=None if explicit else natural_commands(prompt)
+        except ValueError as error:
+            raise HTTPException(400,str(error)) from None
+        commands=translated if translated is not None else ([v.strip() for v in prompt[9:].split(';')] if explicit else re.split(r'(?i),\s*then\s+|\s+and then\s+',prompt))
         try:return parse_commands(commands,req.project_id,allow_public=True),prompt,'deterministic'
         except ValueError:
-            if explicit or len(commands)>1:raise HTTPException(400,'Unsupported explicit objective commands')
+            if explicit or translated is not None or len(commands)>1:raise HTTPException(400,'Unsupported explicit objective commands')
         try:
             choice=choose_model()
             if not choice:raise HTTPException(503,'Use explicit local commands or configure local model')
