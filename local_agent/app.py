@@ -195,12 +195,11 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         return JSONResponse(status_code=400,content={"detail":"Invalid request fields or text"})
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
     app.add_middleware(CORSMiddleware,allow_origins=["http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"],allow_credentials=False,allow_methods=["GET","POST","PUT","DELETE"],allow_headers=["Authorization","Content-Type"])
+    from .auth_monitor import OwnerAuthMonitor, install_security_monitor
+    owner_auth_monitor=OwnerAuthMonitor(engine)
+    app.state.owner_auth_monitor=owner_auth_monitor
     def auth(request: Request,authorization: str | None=Header(default=None),origin: str | None=Header(default=None)):
-        local_origin="http://"+request.headers.get("host","")
-        if origin is not None and origin not in {local_origin,"http://127.0.0.1:3000","http://localhost:3000","http://tauri.localhost","https://tauri.localhost"}:
-            raise HTTPException(403,"Untrusted origin")
-        if not authorization or not secrets.compare_digest(authorization.encode("utf-8"),("Bearer "+engine.token).encode("utf-8")):
-            raise HTTPException(401,"Invalid local access token")
+        owner_auth_monitor.require(authorization,origin,request.headers.get("host",""))
     def call(fn,*args):
         try: return fn(*args)
         except ValueError as e: raise HTTPException(400,str(e))
@@ -557,6 +556,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     install_research_reports(app,engine,auth,local_review)
     install_phone_owner(app,phone_bridge,auth)
     install_speech(app,speech,auth,call)
+    install_security_monitor(app,owner_auth_monitor,auth,connector_access,phone_bridge)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
         app.mount("/",StaticFiles(directory=web_root,html=True),name="dashboard")
