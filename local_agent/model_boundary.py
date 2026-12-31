@@ -55,14 +55,21 @@ def reject_secret(value,secret):
     _reject(value,_secret_variants(secret))
 
 class SecretStreamGuard:
-    """Hold any known credential prefix across frames, including encodings."""
+    """Hold whole provider chunks intersecting a possible credential suffix.
+
+    Complete earlier chunks can be released independently. Pending text is at
+    most the matching prefix plus one crossing provider chunk; no arbitrary
+    response buffering or changed provider chunk boundaries.
+    """
     def __init__(self,secret):
         self.variants=_secret_variants(secret)
-        self.pending=""
+        self.pending=[]
     def feed(self,part):
-        if not self.variants:return part
-        data=self.pending+part
+        if not part:return []
+        if not self.variants:return [part]
+        data="".join(self.pending)+part
         _reject(data,self.variants)
+        self.pending.append(part)
         keep=0
         for candidate in self.variants:
             size=min(len(data),len(candidate)-1)
@@ -71,12 +78,18 @@ class SecretStreamGuard:
                     keep=size
                     break
                 size-=1
-        self.pending=data[-keep:] if keep else ""
-        return data[:-keep] if keep else data
+        safe=len(data)-keep
+        release=[]
+        while self.pending and len(self.pending[0])<=safe:
+            chunk=self.pending.pop(0)
+            release.append(chunk)
+            safe-=len(chunk)
+        return release
     def finish(self):
-        part=self.pending;self.pending=""
-        # Incomplete long prefixes are sensitive even if the provider stops early.
-        # Short coincidental prefixes must not prevent an ordinary response.
-        if len(part)>=16:
-            raise RuntimeError("Local model private credential prefix rejected")
-        return part
+        # The terminal marker establishes that coincidental short prefixes are
+        # not followed by more text. Recheck against full/long-prefix variants;
+        # pending may be a long ordinary chunk, so length alone is not evidence.
+        _reject("".join(self.pending),self.variants)
+        chunks=self.pending
+        self.pending=[]
+        return chunks
