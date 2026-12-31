@@ -58,7 +58,9 @@ class OwnerSecurityTests(unittest.TestCase):
             bad = {'Authorization': 'Bearer synthetic-rejected-marker'}
             marker_origin = 'https://synthetic-secret-origin.invalid'
             monitor = app.state.owner_auth_monitor
-            test_clock = [monitor.clock()]
+            # Freeze at the exact beginning of the monitored window, not after app startup.
+            # Slow integrated initialization can legitimately reduce Retry-After by a second.
+            test_clock = [monitor.window_start]
             monitor.clock = lambda: test_clock[0]
             with loopback(app) as client:
                 # Existing origin rejection semantics preserved. Origin and token
