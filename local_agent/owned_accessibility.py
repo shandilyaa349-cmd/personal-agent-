@@ -50,6 +50,11 @@ def read_owned_client(window,parent):
             raise OSError("MSAA ownership verification failed.")
     if not _bind(user,"IsChild",W.BOOL,W.HWND,W.HWND)(parent,window):
         raise OSError("MSAA child relationship not verified.")
+    return _client_properties(window)
+
+
+def _client_properties(window):
+    """Internal provider read; caller must independently pin permitted HWND identity."""
     oleacc=ctypes.WinDLL("oleacc")
     ole32=ctypes.WinDLL("ole32")
     oleaut=ctypes.WinDLL("oleaut32")

@@ -1,0 +1,143 @@
+{
+  "scope": "fresh owned classic Notepad, synthetic data",
+  "records": [
+    {
+      "first_visible_line": 0,
+      "selection": 0,
+      "control_tree": [
+        {
+          "id": "editor",
+          "role": "edit",
+          "native_class": "Edit",
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 42,
+            "state_bits": 1048576
+          },
+          "bounds_screen": [
+            108,
+            171,
+            732,
+            449
+          ]
+        }
+      ],
+      "screenshot_sha256": "0181fef57218af86d17c10fe3acf24be522588cca462305d6de3f72286bd318c",
+      "scope": "owned_new_classic_notepad_process",
+      "text_first_line": "Disposable Notepad line 1",
+      "label": "notepad-initial"
+    },
+    {
+      "first_visible_line": 0,
+      "selection": 65537,
+      "control_tree": [
+        {
+          "id": "editor",
+          "role": "edit",
+          "native_class": "Edit",
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 42,
+            "state_bits": 1048580
+          },
+          "bounds_screen": [
+            108,
+            171,
+            732,
+            449
+          ]
+        }
+      ],
+      "screenshot_sha256": "af6c08396cb1bbc49d1eeea28862c0c43ab03a276d4d1a976bd73b90d2565fbd",
+      "scope": "owned_new_classic_notepad_process",
+      "verified_readback": true,
+      "action": "click",
+      "text_first_line": "Disposable Notepad line 1",
+      "label": "notepad-click"
+    },
+    {
+      "first_visible_line": 0,
+      "selection": 1572888,
+      "control_tree": [
+        {
+          "id": "editor",
+          "role": "edit",
+          "native_class": "Edit",
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 42,
+            "state_bits": 1048580
+          },
+          "bounds_screen": [
+            108,
+            171,
+            732,
+            449
+          ]
+        }
+      ],
+      "screenshot_sha256": "f17bf8601b75eb4be23fa11d561cce60ff51d5047da1bfd9aba0a881f92c7178",
+      "scope": "owned_new_classic_notepad_process",
+      "verified_readback": true,
+      "action": "type",
+      "text_first_line": "Synthetic Notepad \u0928\u092e\u0938\u094d\u0924\u0947",
+      "label": "notepad-type"
+    },
+    {
+      "first_visible_line": 4,
+      "selection": 1572888,
+      "control_tree": [
+        {
+          "id": "editor",
+          "role": "edit",
+          "native_class": "Edit",
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 42,
+            "state_bits": 1048580
+          },
+          "bounds_screen": [
+            108,
+            171,
+            732,
+            449
+          ]
+        }
+      ],
+      "screenshot_sha256": "d45fb9b3d0ff9fde23466e635f21b594f8fe3df364f195571b9b0fb0a4b6ef79",
+      "scope": "owned_new_classic_notepad_process",
+      "verified_readback": true,
+      "action": "scroll",
+      "text_first_line": "Synthetic Notepad \u0928\u092e\u0938\u094d\u0924\u0947",
+      "label": "notepad-scroll"
+    },
+    {
+      "first_visible_line": 0,
+      "selection": 0,
+      "control_tree": [
+        {
+          "id": "editor",
+          "role": "edit",
+          "native_class": "Edit",
+          "accessibility": {
+            "provider": "windows_msaa",
+            "role_id": 42,
+            "state_bits": 1048580
+          },
+          "bounds_screen": [
+            108,
+            171,
+            732,
+            449
+          ]
+        }
+      ],
+      "screenshot_sha256": "d9e907406142976c290f20dab52aba246b21e6a6d815ad2d28856ff236b870a3",
+      "scope": "owned_new_classic_notepad_process",
+      "text_first_line": "Disposable Notepad line 1",
+      "label": "notepad-return"
+    }
+  ],
+  "manual_lease": true,
+  "physical_human_input": false
+}

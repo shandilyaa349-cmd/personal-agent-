@@ -171,6 +171,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             if phone_bridge is not None: await asyncio.to_thread(phone_bridge.stop)
             await asyncio.to_thread(desktop_editor.stop)
             await asyncio.to_thread(computer_fixture.stop)
+            await asyncio.to_thread(native_notepad.stop)
             await asyncio.to_thread(coding_workbench.stop)
             local_image.invalidate()
             speech.invalidate()
@@ -531,6 +532,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("goal_insights", insights.stop),
                 ("owned_desktop_editor", desktop_editor.stop),
                 ("owned_computer_fixture", computer_fixture.stop),
+                ("owned_native_notepad", native_notepad.stop),
                 ("coding_workbench", coding_workbench.stop),
                 ("connector_approval", connector_access.invalidate),
                 ("local_image_approval", local_image.invalidate),
@@ -570,6 +572,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     install_projects(app,engine,auth,call)
     from .computer_fixture import install_computer
     computer_fixture=install_computer(app,engine,auth)
+    from .native_notepad import install_notepad
+    native_notepad=install_notepad(app,engine,auth)
     from .coding_workbench import install_workbench
     coding_workbench=install_workbench(app,engine,auth)
     from .device_pairing import install_pairing

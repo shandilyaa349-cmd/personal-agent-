@@ -1,0 +1,8 @@
+<isolated-test-dependencies>/fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+test_live_new_notepad_pointer_unicode_scroll_lease_stop (test_native_notepad.ActualNotepad.test_live_new_notepad_pointer_unicode_scroll_lease_stop) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 4.204s
+
+OK
