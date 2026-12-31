@@ -5,6 +5,7 @@ import json
 import re
 import uuid
 from .engine import safe_text, now
+from . import project_template_history as history
 
 ALLOWED_TEMPLATES={'note','document','email_draft','reminder'}
 class ProjectStore:
@@ -16,6 +17,7 @@ class ProjectStore:
             c.execute('''CREATE TABLE IF NOT EXISTS project_memories(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,text BLOB NOT NULL,source TEXT NOT NULL,session_id TEXT,message_id TEXT,created_at TEXT NOT NULL,UNIQUE(project_id,message_id))''')
             c.execute('''CREATE TABLE IF NOT EXISTS project_templates(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,title BLOB NOT NULL,steps BLOB NOT NULL,revision INTEGER NOT NULL,enabled INTEGER NOT NULL,updated_at TEXT NOT NULL)''')
             c.execute('''CREATE TABLE IF NOT EXISTS project_template_runs(task_id TEXT PRIMARY KEY,project_id TEXT NOT NULL,template_id TEXT NOT NULL,revision INTEGER NOT NULL,created_at TEXT NOT NULL)''')
+            history.initialize(c,engine)
     def _project(self,c,pid):
         row=c.execute('SELECT * FROM projects WHERE id=?',(pid,)).fetchone()
         if not row:raise KeyError(pid)
@@ -95,26 +97,31 @@ class ProjectStore:
             self._project(c,pid)
             if c.execute('SELECT COUNT(*) FROM project_templates WHERE project_id=?',(pid,)).fetchone()[0]>=50:raise RuntimeError('Template cap reached')
             tid=uuid.uuid4().hex;c.execute('INSERT INTO project_templates VALUES(?,?,?,?,1,1,?)',(tid,pid,self.engine.enc(title),self.engine.enc(json.dumps([p[0] for p in prepared])),now()))
-            return self._template(self._find_template(c,pid,tid))
+            row=self._find_template(c,pid,tid);history.save(c,self.engine,row,"created");return self._template(row)
     def revise(self,pid,tid,revision,title,steps):
         title=safe_text(title)
         if len(title)>120:raise ValueError('Template title too long')
         prepared=self._prepare(steps)
         with self.engine.tx() as c:
             row=self._find_template(c,pid,tid)
+            history.assert_current(c,self.engine,row)
             if row['revision']!=revision or not row['enabled']:raise RuntimeError('Template revision changed or disabled')
             c.execute('UPDATE project_templates SET title=?,steps=?,revision=revision+1,updated_at=? WHERE project_id=? AND id=?',(self.engine.enc(title),self.engine.enc(json.dumps([p[0] for p in prepared])),now(),pid,tid))
-            return self._template(self._find_template(c,pid,tid))
+            updated=self._find_template(c,pid,tid);history.save(c,self.engine,updated,"revised");return self._template(updated)
     def disable(self,pid,tid,revision):
         with self.engine.tx() as c:
             row=self._find_template(c,pid,tid)
+            history.assert_current(c,self.engine,row)
             if row['revision']!=revision or not row['enabled']:raise RuntimeError('Template revision changed or disabled')
             c.execute('UPDATE project_templates SET enabled=0,revision=revision+1,updated_at=? WHERE project_id=? AND id=?',(now(),pid,tid))
-            return self._template(self._find_template(c,pid,tid))
+            updated=self._find_template(c,pid,tid);history.save(c,self.engine,updated,"disabled");return self._template(updated)
+    def template_history(self,pid,tid):
+        with self.engine.tx() as c:return history.listing(c,self.engine,self._find_template(c,pid,tid))
     def run(self,pid,tid,revision,idem):
         if idem is not None and not re.fullmatch('[A-Za-z0-9_-]{1,100}',idem):raise ValueError('Invalid idempotency key')
         with self.engine.tx() as c:
             row=self._find_template(c,pid,tid)
+            history.assert_current(c,self.engine,row)
             if row['revision']!=revision or not row['enabled']:raise RuntimeError('Template revision changed or disabled')
             if self.engine._stopped(c):raise RuntimeError('Emergency stop active')
             texts=json.loads(self.engine.dec(row['steps']));prepared=self._prepare(texts)
@@ -192,6 +199,8 @@ def install_projects(app,engine,auth,call):
     def revise(pid:str,tid:str,req:ReviseInput):return call(store.revise,pid,tid,req.expected_revision,req.title,[s.text for s in req.steps])
     @app.post('/api/projects/{pid}/templates/{tid}/disable',dependencies=guard)
     def disable(pid:str,tid:str,req:RevisionInput):return call(store.disable,pid,tid,req.expected_revision)
+    @app.get('/api/projects/{pid}/templates/{tid}/versions',dependencies=guard)
+    def versions(pid:str,tid:str):return call(store.template_history,pid,tid)
     @app.post('/api/projects/{pid}/templates/{tid}/run',dependencies=guard)
     def run(pid:str,tid:str,req:RunInput):return call(store.run,pid,tid,req.expected_revision,req.idempotency_key)
     @app.get('/api/projects/{pid}/notifications',dependencies=guard)

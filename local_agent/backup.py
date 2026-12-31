@@ -43,7 +43,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "goals","goal_runs","chat_sessions","chat_messages","chat_profile","local_review_epoch",
            "chat_session_meta","chat_attachments","chat_message_attachments",
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
-           "projects","project_sessions","project_memories","project_templates","project_template_runs","project_board_resources",
+           "projects","project_sessions","project_memories","project_templates","project_template_runs","project_board_resources","project_template_versions",
            "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","project_source_discoveries","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","generated_websites","connector_manifests","generated_tools","objective_runs","objective_steps","external_downloads","project_imports"}
 _TABLES.update({"public_research_watches","public_research_checks"})
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
