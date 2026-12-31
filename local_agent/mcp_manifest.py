@@ -14,6 +14,7 @@ SERVER_SHA256 = "ed98197476734e058c960b92cbcd64beb4fc7ef217a078011d42d8cb5fdbed1
 MANIFEST_SCOPE = "local:mcp.manifest"
 HEALTH_SCOPE = "local:mcp.health.read"
 ENABLE_SCOPE = "local:mcp.enable"
+DISABLE_SCOPE = "local:mcp.disable"
 CALL_SCOPE = "local:mcp.tool.read"
 ToolName = Literal["record_list", "record_metadata", "record_read"]
 
@@ -207,6 +208,11 @@ def install_mcp_manifests(app, engine, auth, review):
                 if r["enabled"] or not h or r["tested_revision"] != r["state_revision"]:
                     raise HTTPException(409, "Run a fresh approved live connector test before enable")
                 exact["operation"] = "enable"
+            elif kind == "disable":
+                if not exact["enabled"]:
+                    raise HTTPException(409, "Reviewed MCP connector is already disabled")
+                exact.update({"operation":"disable", "tool_names":m["config"]["allowed_tools"],
+                              "record_ids":[r["id"] for r in m["config"]["records"]], "scope":m["scope"]})
             elif kind == "call":
                 if not exact["enabled"]:
                     raise HTTPException(403, "Enable the tested MCP connector before calling")
@@ -328,13 +334,32 @@ def install_mcp_manifests(app, engine, auth, review):
                       (engine.enc(canonical(proof).decode("ascii")), cid))
         return {"receipt": proof, "structuredContent": output, "untrusted_content": True, "executed": True}
 
+    def disable_current(c, cid):
+        row(c, cid)
+        c.execute("UPDATE mcp_manifests SET enabled=0,state_revision=state_revision+1,tested_revision=NULL WHERE id=?", (cid,))
+        return view(c, cid)
+
+    @router.post("/{cid}/disable/preview")
+    def disable_preview(cid: str):
+        exact, _ = exact_for(cid, "disable")
+        return {"exact":exact, "executed":False, **review.issue(DISABLE_SCOPE, exact)}
+
+    @router.post("/{cid}/disable/reviewed")
+    def disable_reviewed(cid: str, body: Approval):
+        exact, _ = exact_for(cid, "disable")
+        epoch = review.consume(body.approval_id, DISABLE_SCOPE, exact, body.confirm)
+        with engine.tx() as c:
+            if not still_current(c, exact, epoch):
+                raise HTTPException(409, "MCP disable review cancelled")
+            return disable_current(c, cid)
+
     @router.post("/{cid}/disable")
     def disable(cid: str, body: Disable):
+        # Immediate owner revocation stays available during STOP: this can
+        # only reduce permissions and cannot issue or extend authorization.
         if body.confirm is not True:
             raise HTTPException(409, "Explicit disable confirmation required")
         with engine.tx() as c:
-            row(c, cid)
-            c.execute("UPDATE mcp_manifests SET enabled=0,state_revision=state_revision+1,tested_revision=NULL WHERE id=?", (cid,))
-            return view(c, cid)
+            return disable_current(c, cid)
 
     app.include_router(router)

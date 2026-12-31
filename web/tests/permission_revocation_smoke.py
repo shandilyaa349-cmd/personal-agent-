@@ -46,6 +46,17 @@ with tempfile.TemporaryDirectory(prefix="permission-ui-") as temporary:
         skill={"schema_version":1,"skill_id":"qa-local-skill","version":"1.0.0","title":"Synthetic skill","description":"Local note","steps":["note"]}
         review=client.post("/api/custom-skills/review",headers=h,json=skill).json()
         client.post("/api/custom-skills/import",headers=h,json={"manifest":skill,"approval_id":review["approval_id"],"confirm":True}).raise_for_status()
+        mcp={"connector_id":"qa-permission-mcp","server_profile":"local_records_v1",
+             "records":[{"id":"alpha","text":"Synthetic local record"}],"allowed_tools":["record_read"]}
+        mcp_base="/api/mcp-connectors"
+        proof=client.post(mcp_base+"/review",headers=h,json=mcp)
+        proof.raise_for_status()
+        client.post(mcp_base+"/install",headers=h,json={"draft":mcp,"approval_id":proof.json()["approval_id"],"confirm":True}).raise_for_status()
+        mcp_path=mcp_base+"/qa-permission-mcp"
+        for operation in ("health","enable"):
+            proof=client.post(mcp_path+"/"+operation+"/preview",headers=h)
+            proof.raise_for_status()
+            client.post(mcp_path+"/"+operation,headers=h,json={"approval_id":proof.json()["approval_id"],"confirm":True}).raise_for_status()
         base=str(client.base_url).rstrip("/")
         with sync_playwright() as pw:
             browser=pw.chromium.launch(executable_path=os.environ["CHROMIUM_PATH"],headless=True,args=["--disable-background-networking","--no-first-run"])
@@ -59,10 +70,13 @@ with tempfile.TemporaryDirectory(prefix="permission-ui-") as temporary:
             page.get_by_role("button",name="Connect securely").click()
             page.get_by_role("button",name="Settings",exact=True).click()
             panel=page.get_by_label("Permission controls",exact=True)
-            for heading in ("Loopback device: "+device,"Skill: qa-local-skill @ 1.0.0"):
+            for heading in ("Loopback device: "+device,"Skill: qa-local-skill @ 1.0.0","Reviewed MCP connector: qa-permission-mcp"):
                 row=panel.locator("article").filter(has=page.get_by_role("heading",name=heading,exact=True))
                 row.get_by_role("button",name="Review permission revocation",exact=True).click()
                 expect(panel.get_by_role("heading",name="Review exact revocation")).to_be_visible()
+                if heading.startswith("Reviewed MCP"):
+                    expect(panel.get_by_text("Reviewed record IDs",exact=True)).to_be_visible()
+                    expect(panel.get_by_text("Payload SHA-256",exact=True)).to_be_visible()
                 # Cancel is non-mutating, then confirm against the exact target.
                 panel.get_by_role("button",name="Cancel",exact=True).click()
                 expect(row.get_by_role("button",name="Review permission revocation")).to_be_visible()
@@ -72,9 +86,11 @@ with tempfile.TemporaryDirectory(prefix="permission-ui-") as temporary:
                 expect(panel.get_by_role("status")).to_contain_text("Confirmed by local service")
             assert client.post("/api/device/challenge",json={"device_id":device,"operation":"status.read"}).status_code==401
             assert not client.get("/api/custom-skills",headers=h).json()["skills"][0]["enabled"]
+            assert not client.get(mcp_base,headers=h).json()["connectors"][0]["enabled"]
+            assert client.post(mcp_path+"/call/preview",headers=h,json={"name":"record_read","arguments":{"id":"alpha"}}).status_code==403
             assert client.get("/api/audit/journal",headers=h).json()["valid"]
             if os.getenv("ARTIFACT_SCREENSHOT_DIR"):
                 panel.scroll_into_view_if_needed();page.screenshot(path=str(Path(os.environ["ARTIFACT_SCREENSHOT_DIR"])/"permission-revocation.png"))
             assert not external,external
             browser.close()
-print("PASS: actual browser exact device and skill review, cancel, revoke, backend denial and valid audit journal.")
+print("PASS: actual browser exact device, skill and MCP review, cancel, revoke, backend denial and valid audit journal.")
