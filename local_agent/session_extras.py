@@ -11,7 +11,7 @@ import time
 import uuid
 from threading import Lock
 from .engine import safe_text,now
-from .workspace_files import validate_path,read_file
+from . import attachment_sources as sources
 
 STATUSES={"open","follow_up","done"}
 STYLES={"concise","balanced","detailed"}
@@ -87,6 +87,9 @@ class ConversationExtras:
             if len(branch_title)>120:raise ValueError("Session title too long")
             new_id=uuid.uuid4().hex;stamp=now()
             c.execute("INSERT INTO chat_sessions VALUES (?,?,0,?,?)",(new_id,self.engine.enc(branch_title),stamp,stamp))
+            original_project=sources.project(c,sid)
+            if original_project:
+                c.execute("INSERT INTO project_sessions VALUES(?,?,?)",(original_project,new_id,stamp))
             rows=c.execute("SELECT role,text,created_at,status FROM chat_messages WHERE session_id=? AND rowid<? ORDER BY rowid DESC LIMIT ?",
                            (sid,source["rowid"],MAX_BRANCH_HISTORY)).fetchall()
             for row in reversed(rows):
@@ -126,25 +129,30 @@ class ConversationExtras:
     def attachment_options(self,sid):
         with self.engine.tx() as c:
             self._session(c,sid)
-            return {"files":[dict(row) for row in c.execute(
-                "SELECT path,size FROM workspace_files WHERE size<=8192 ORDER BY path LIMIT 100")],
-                "maximum_characters":MAX_ATTACHMENT_CHARS}
+            options=[]
+            selectors=[r["path"] for r in c.execute("SELECT path FROM workspace_files WHERE size<=8192 ORDER BY path LIMIT 100")]
+            selectors+=["artifact:"+r["id"] for r in c.execute(
+                "SELECT id FROM artifacts WHERE name LIKE '%.docx' OR name LIKE '%.pdf' ORDER BY created_at DESC LIMIT 100")]
+            for selector in selectors:
+                try:row,fmt,_,label=sources.source(c,sid,selector)
+                except (KeyError,ValueError,RuntimeError):continue
+                options.append({"path":selector,"size":row["size"],"format":fmt,"name":label})
+            return {"files":options[:100],"maximum_characters":MAX_ATTACHMENT_CHARS}
 
     def preview_attachment(self,sid,path):
-        path=validate_path(path)
+        path=sources.validate_selector(path)
         with self.engine.tx() as c:
             if self.engine._stopped(c):raise RuntimeError("Emergency stop active")
             if self._session(c,sid)["archived"]:raise RuntimeError("Session is archived")
-            row=c.execute("SELECT path,size,digest FROM workspace_files WHERE path=?",(path,)).fetchone()
-            if not row or row["path"]!=path:raise KeyError(path)
-            result={"path":path,"size":row["size"],"sha256":row["digest"],"session_id":sid,"expires_seconds":90,"read":False}
+            row,fmt,pid,label=sources.source(c,sid,path)
+            result={"path":path,"name":label,"format":fmt,"size":row["size"],"sha256":row["digest"],"session_id":sid,"project_id":pid,"expires_seconds":90,"read":False}
             token=secrets.token_urlsafe(32);expires=time.monotonic()+90
             epoch=c.execute("SELECT epoch FROM local_review_epoch WHERE id=1").fetchone()[0]
         with self._attachment_lock:
             moment=time.monotonic()
             self._pending_attachments={key:value for key,value in self._pending_attachments.items() if value[0]>moment}
             if len(self._pending_attachments)>=64:self._pending_attachments.pop(next(iter(self._pending_attachments)))
-            self._pending_attachments[token]=(expires,sid,path,result["size"],result["sha256"],epoch)
+            self._pending_attachments[token]=(expires,sid,path,result["size"],result["sha256"],epoch,pid)
         # STOP may have occurred between DB read and token issue. Deny and erase in that case.
         if self.engine.stopped():
             with self._attachment_lock:self._pending_attachments.pop(token,None)
@@ -157,7 +165,7 @@ class ConversationExtras:
             else:self._pending_attachments={k:v for k,v in self._pending_attachments.items() if v[1]!=sid}
 
     def attach(self,sid,path,token):
-        path=validate_path(path)
+        path=sources.validate_selector(path)
         # Consume exact one-time grant before reading. Lock is never held while entering the DB.
         with self._attachment_lock:
             grant=self._pending_attachments.get(token)
@@ -171,24 +179,32 @@ class ConversationExtras:
             if self._session(c,sid)["archived"]:raise RuntimeError("Session is archived")
             if c.execute("SELECT COUNT(*) FROM chat_attachments WHERE session_id=?",(sid,)).fetchone()[0]>=MAX_ATTACHMENTS:
                 raise RuntimeError("Session attachment limit reached")
-            row=c.execute("SELECT path,size,digest FROM workspace_files WHERE path=?",(path,)).fetchone()
-            if not row or row["path"]!=path or (row["size"],row["digest"])!=(grant[3],grant[4]):
-                raise RuntimeError("Registered file changed; preview the current version")
-            content=read_file(self.engine.file_root,path,row["size"],row["digest"])
+            row,fmt,pid,label=sources.source(c,sid,path)
+            if (row["size"],row["digest"],pid)!=(grant[3],grant[4],grant[6]):
+                raise RuntimeError("Registered source or project changed; review again")
+            content=sources.read(self.engine,row,fmt,path)
             # Reject, never truncate or silently normalize, a sensitive/oversized attachment.
             if len(content)>MAX_ATTACHMENT_CHARS or any(ord(ch)<32 and ch not in "\r\n\t" for ch in content):
                 raise ValueError("Attachment exceeds safe local context limit")
             safe_text(content)
             ident=uuid.uuid4().hex
             c.execute("INSERT INTO chat_attachments VALUES(?,?,?,?,?,?,?)",
-                      (ident,sid,self.engine.enc(path),row["digest"],row["size"],self.engine.enc(content),now()))
+                      (ident,sid,self.engine.enc(sources.packed_path(path,pid)),row["digest"],row["size"],self.engine.enc(content),now()))
             return self._attachment(c,sid,ident)
 
     def _attachment(self,c,sid,ident):
         row=c.execute("SELECT * FROM chat_attachments WHERE id=? AND session_id=?",(ident,sid)).fetchone()
         if not row:raise KeyError(ident)
-        return {"id":row["id"],"path":self.engine.dec(row["path"]),"content":self.engine.dec(row["content"]),
-                "sha256":row["digest"],"size":row["size"],"created_at":row["created_at"],"content_trust":"untrusted"}
+        selector,pinned_scope,scoped=sources.unpacked_path(self.engine.dec(row["path"]))
+        _,fmt,current_scope,label=sources.source(c,sid,selector)
+        if (scoped and current_scope!=pinned_scope) or (not scoped and current_scope):raise RuntimeError("Attachment scope changed or predates project scope binding; review again")
+        return {"id":row["id"],"path":selector,"name":label,"format":fmt,"project_id":current_scope,
+                "content":self.engine.dec(row["content"]),"sha256":row["digest"],"size":row["size"],
+                "created_at":row["created_at"],"content_trust":"untrusted"}
 
     def _session_attachments(self,c,sid):
-        return [self._attachment(c,sid,row["id"]) for row in c.execute("SELECT id FROM chat_attachments WHERE session_id=? ORDER BY rowid",(sid,))]
+        visible=[]
+        for row in c.execute("SELECT id FROM chat_attachments WHERE session_id=? ORDER BY rowid",(sid,)):
+            try:visible.append(self._attachment(c,sid,row["id"]))
+            except (KeyError,ValueError,RuntimeError):continue
+        return visible
