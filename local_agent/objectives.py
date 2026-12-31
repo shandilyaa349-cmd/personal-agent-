@@ -371,6 +371,20 @@ class ObjectiveStore:
     def _verify_artifact(self,artifact_id):
         data,name,mime=self.engine.artifact_download(artifact_id)
         return {'artifact_id':artifact_id,'name':name,'mime_type':mime,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'note':'Registered local artifact integrity verified; claims not fact checked'}
+    def _verify_scoped_artifact(self,artifact_id,pid,*,require_index):
+        from .attachment_sources import _owners
+        # Hold the same engine lock across scope validation and actual byte read.
+        # The owner-only download endpoint remains separate from this objective.
+        with self.engine.lock:
+            with self.engine.tx() as c:
+                row=c.execute("SELECT task_id FROM artifacts WHERE id=?",(artifact_id,)).fetchone()
+                if not row:raise KeyError(artifact_id)
+                owners=_owners(c,"artifact:"+artifact_id,row["task_id"],artifact_id)
+                if owners!=({pid} if pid else set()):
+                    raise ValueError("Artifact outside reviewed objective project scope")
+                if pid and require_index and not c.execute("SELECT 1 FROM project_documents WHERE project_id=? AND kind='artifact' AND reference=?",(pid,artifact_id)).fetchone():
+                    raise ValueError("Artifact not linked to this project")
+            return self._verify_artifact(artifact_id)
     def _dependency(self,c,rid,sid,dep):
         current=c.execute('SELECT deps FROM objective_steps WHERE run_id=? AND step_id=?',(rid,sid)).fetchone()
         if dep not in json.loads(self.engine.dec(current['deps'])):raise ValueError('Not an approved direct dependency')
@@ -412,13 +426,10 @@ class ObjectiveStore:
         if role in ('verification','recovery'):
             if 'artifact_id' in args:
                 artifact_id=args['artifact_id']
-                if pid:
-                    with self.engine.tx() as c:
-                        if not c.execute("SELECT 1 FROM project_documents WHERE project_id=? AND kind='artifact' AND reference=?",(pid,artifact_id)).fetchone():raise ValueError('Artifact not linked to this project')
-                return self._verify_artifact(artifact_id)
+                return self._verify_scoped_artifact(artifact_id,pid,require_index=True)
             with self.engine.tx() as c:prior=self._dependency(c,rid,sid,args['stage_id'])
             if 'artifact_id' in prior:
-                result=self._verify_artifact(prior['artifact_id'])
+                result=self._verify_scoped_artifact(prior['artifact_id'],pid,require_index=False)
                 if result['sha256']!=prior['sha256']:raise RuntimeError('Receipt changed')
             elif 'path' in prior and re.fullmatch(r'notes/[a-f0-9]{32}\.txt',prior['path']):
                 read_file(self.engine.workspace,prior['path'][6:],prior['bytes'],prior['sha256']);result={k:prior[k] for k in ('path','bytes','sha256')}

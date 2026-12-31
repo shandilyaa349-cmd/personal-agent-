@@ -7,6 +7,7 @@ import uuid
 from .engine import now
 from .sessions import MAX_MESSAGES
 from .text_policy import safe_text
+from .attachment_sources import _owners
 
 
 def initialize(c):
@@ -54,8 +55,11 @@ def summary(engine,c,row):
         result=json.loads(engine.dec(stage["result"]))
         artifact=result.get("artifact_id")
         if isinstance(artifact,str) and re.fullmatch(r"[a-f0-9]{32}",artifact) and artifact not in ids:
-            registered=c.execute("SELECT digest,size FROM artifacts WHERE id=?",(artifact,)).fetchone()
-            if registered and result.get("sha256")==registered["digest"] and result.get("bytes")==registered["size"]:
+            registered=c.execute("SELECT digest,size,task_id FROM artifacts WHERE id=?",(artifact,)).fetchone()
+            # Scope may change while delivery waits for an idle conversation,
+            # so check the current provenance before releasing the artifact ID.
+            if (registered and _owners(c,"artifact:"+artifact,registered["task_id"],artifact)==({row["project_id"]} if row["project_id"] else set())
+                    and result.get("sha256")==registered["digest"] and result.get("bytes")==registered["size"]):
                 parts.append(f"Registered artifact: {artifact} ({registered['size']} bytes).")
                 ids.add(artifact)
         args=json.loads(engine.dec(stage["args"]))
