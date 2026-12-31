@@ -1,0 +1,31 @@
+{
+  "baseline_installed_source": "3ec83f78140afff1dcefcd38ce8317496c3dad0e",
+  "baseline_same_branch_ci_source": "c1f08d22117dfbbaa610ba83cff67b2c9008ed29",
+  "baseline_ci_run": 52900341257,
+  "baseline_ci_passed_jobs": 6,
+  "scope": "actual previously installed preview and current Windows source candidate separately tested",
+  "elapsed_sec": 1200.03,
+  "health_pass": 21,
+  "resources_pass": 21,
+  "model_draft_exact": 5,
+  "model_draft_count": 5,
+  "draft_latency_sec": [
+    0.944,
+    0.444,
+    0.152,
+    0.222,
+    0.179
+  ],
+  "health_latency_ms_min": 4.0,
+  "health_latency_ms_max": 26.0,
+  "available_ram_min_bytes": 1245966336,
+  "available_ram_max_bytes": 2231549952,
+  "native_package_source": "5ed59921324d50f9b97bb289d6eb3f640260a609",
+  "native_package_sha256": "266d9557e52ff346a4d54ac7c5b67b4a54ba8b3a843e7000db890dc3d2e45709",
+  "native_package_bytes": 21539573,
+  "native_package_acceptance": "PASS",
+  "verified_scoped": 50,
+  "partial": 32,
+  "blocked": 6,
+  "not_started": 0
+}

@@ -1,0 +1,159 @@
+[
+  {
+    "prompt": "Please prepare a local checklist with exactly three items: inspect requirements, verify results, and write release notes. Then produce a summary report.",
+    "http": 200,
+    "latency_sec": 2.115,
+    "source": "llama.cpp",
+    "steps": [
+      {
+        "id": "stage_1",
+        "role": "reporting",
+        "args": {
+          "kind": "checklist",
+          "items": [
+            "Inspect requirements"
+          ]
+        },
+        "depends_on": []
+      },
+      {
+        "id": "stage_2",
+        "role": "reporting",
+        "args": {
+          "kind": "checklist",
+          "items": [
+            "Verify results"
+          ]
+        },
+        "depends_on": [
+          "stage_1"
+        ]
+      },
+      {
+        "id": "stage_3",
+        "role": "reporting",
+        "args": {
+          "kind": "report",
+          "title": "Summary report"
+        },
+        "depends_on": [
+          "stage_2"
+        ]
+      }
+    ],
+    "detail": null,
+    "executed": false
+  },
+  {
+    "prompt": "Create a local note with the sentence QA diagnostic only, and then make a report.",
+    "http": 400,
+    "latency_sec": 0.007,
+    "source": null,
+    "steps": null,
+    "detail": "Unsupported explicit objective commands",
+    "executed": null
+  },
+  {
+    "prompt": "workflow: parallel: independent inspect code: value = 42; parallel: independent check syntax: value = 42; report: QA live acceptance",
+    "http": 200,
+    "latency_sec": 0.007,
+    "source": "deterministic",
+    "steps": [
+      {
+        "id": "stage_1",
+        "role": "software_development",
+        "args": {
+          "source": "value = 42"
+        },
+        "depends_on": [],
+        "execution_mode": "isolated_process"
+      },
+      {
+        "id": "stage_2",
+        "role": "testing",
+        "args": {
+          "source": "value = 42"
+        },
+        "depends_on": [],
+        "execution_mode": "isolated_process"
+      },
+      {
+        "id": "stage_3",
+        "role": "reporting",
+        "args": {
+          "kind": "report",
+          "title": "QA live acceptance"
+        },
+        "depends_on": [
+          "stage_1",
+          "stage_2"
+        ]
+      }
+    ],
+    "detail": null,
+    "executed": false
+  },
+  {
+    "execution": "completed",
+    "approve_http": 200,
+    "elapsed_sec": 2.05,
+    "stages": [
+      {
+        "role": "software_development",
+        "state": "completed",
+        "result": {
+          "functions": [],
+          "classes": [],
+          "executed_code": false,
+          "note": "Static structure inspection; no edits or execution",
+          "execution_mode": "isolated_process",
+          "worker_receipt": {
+            "pid": 4912,
+            "independent_process": true,
+            "exact_readback": true,
+            "exit_code": 0,
+            "attempts_this_lease": 1,
+            "receipt_scope": "local_child_only"
+          }
+        }
+      },
+      {
+        "role": "testing",
+        "state": "completed",
+        "result": {
+          "passed": true,
+          "checks": [
+            "Python AST syntax parsed"
+          ],
+          "executed_code": false,
+          "note": "Syntax check only, not behavioral tests",
+          "execution_mode": "isolated_process",
+          "worker_receipt": {
+            "pid": 13416,
+            "independent_process": true,
+            "exact_readback": true,
+            "exit_code": 0,
+            "attempts_this_lease": 1,
+            "receipt_scope": "local_child_only"
+          }
+        }
+      },
+      {
+        "role": "reporting",
+        "state": "completed",
+        "result": {
+          "artifact_id": "ea31d3751f4f4c989aae679d341e4ed8",
+          "name": "ea31d3751f4f4c989aae679d341e4ed8.docx",
+          "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "bytes": 1112,
+          "sha256": "a746680164afa582c2a0476372bf5a3e5ff9a1df072cd0a84fefe9bfd3c6312f",
+          "note": "Registered local artifact integrity verified; claims not fact checked"
+        }
+      }
+    ],
+    "download_http": 200,
+    "download_sha_matches": true,
+    "report_contains_stage_1": true,
+    "report_contains_stage_2": true
+  }
+]
