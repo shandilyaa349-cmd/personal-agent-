@@ -60,9 +60,12 @@ class Portal:
         self.cookie_hash = None
         self.lock = threading.Lock()
         self.counts = {"successful_logins": 0, "failed_logins": 0, "authenticated_reads": 0,
-                       "blocked_network": 0}
+                       "blocked_network": 0, "mock_reservations": 0, "mock_receipt_reads": 0}
         self.lease = True
         self.origin = None
+        self.permit = None
+        self.quote = None
+        self.receipt = None
 
     def _record(self, key):
         with self.lock:
@@ -75,8 +78,34 @@ class Portal:
     def allowed(self, method, target):
         return not self.stopped() and (
             (method == "GET" and target == "/account") or
+            (not self.lease and self.permit == (method, target)) or
             (self.lease and (method, target) in {("GET", "/login"), ("POST", "/signin")})
         )
+
+    def make_quote(self, quantity, scope):
+        quote = {"item": "Synthetic lab crate", "quantity": quantity, "currency": "USD",
+                 "unit_price_cents": 1250, "total_cents": quantity * 1250,
+                 "scope_id": scope, "mock_only": True}
+        digest = hashlib.sha256(json.dumps(quote, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.quote = {"quote": quote, "digest": digest, "nonce": secrets.token_hex(8),
+                      "until": time.monotonic() + 60}
+        return quote, digest
+
+    def quote_html(self):
+        item = self.quote
+        q = item["quote"]
+        return (f"<h1>Disposable synthetic quote</h1><p id='item'>{q['item']}</p>"
+                f"<p id='quantity'>{q['quantity']}</p><p id='unit'>{q['unit_price_cents']}</p>"
+                f"<p id='total'>{q['total_cents']}</p><p id='currency'>{q['currency']}</p>"
+                "<p>No actual order, payment or merchant.</p><form action='/mock-reserve' method='post'>"
+                f"<input type='hidden' name='digest' value='{item['digest']}'>"
+                f"<input type='hidden' name='nonce' value='{item['nonce']}'>"
+                "<button>Record disposable mock reservation</button></form>").encode()
+
+    def receipt_html(self):
+        item = self.receipt
+        return (f"<h1>Disposable mock reservation recorded</h1><p id='receipt'>{item['id']}</p>"
+                f"<p id='digest'>{item['digest']}</p><p>No payment or external order.</p>").encode()
 
     def handler(self):
         portal = self
@@ -97,17 +126,28 @@ class Portal:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def authenticated(self):
+                cookie = self.headers.get("Cookie", "")
+                raw = cookie.removeprefix("lab_session=")
+                return (cookie.startswith("lab_session=") and len(raw) == 43 and portal.cookie_hash
+                        and hmac.compare_digest(hashlib.sha256(raw.encode()).digest(), portal.cookie_hash))
+
             def do_GET(self):
                 if not portal.allowed("GET", self.path):
                     return self.answer(403, b"Not allowed")
                 if self.path == "/login":
                     return self.answer(200, LOGIN)
-                cookie = self.headers.get("Cookie", "")
-                raw = cookie.removeprefix("lab_session=")
-                valid = (cookie.startswith("lab_session=") and len(raw) == 43 and portal.cookie_hash
-                         and hmac.compare_digest(hashlib.sha256(raw.encode()).digest(), portal.cookie_hash))
-                if not valid:
+                if not self.authenticated():
                     return self.answer(401, b"<h1>Authentication required</h1>")
+                if self.path.startswith("/quote?"):
+                    if not portal.quote or portal.quote["until"] <= time.monotonic():
+                        return self.answer(403, b"Quote expired")
+                    return self.answer(200, portal.quote_html())
+                if self.path == "/mock-receipt":
+                    if not portal.receipt:
+                        return self.answer(403, b"No mock receipt")
+                    portal._record("mock_receipt_reads")
+                    return self.answer(200, portal.receipt_html())
                 portal._record("authenticated_reads")
                 return self.answer(200, ACCOUNT)
 
@@ -122,9 +162,25 @@ class Portal:
                         raise ValueError()
                     fields = parse_qs(self.rfile.read(size).decode("ascii"), strict_parsing=True,
                                       max_num_fields=2)
+                    if self.path == "/mock-reserve":
+                        if not self.authenticated():
+                            return self.answer(401, b"Authentication required")
+                        with portal.lock:
+                            item = portal.quote
+                            if (not item or portal.permit != ("POST", "/mock-reserve")
+                                    or item["until"] <= time.monotonic()
+                                    or fields != {"digest": [item["digest"]], "nonce": [item["nonce"]]}):
+                                return self.answer(403, b"Mock quote approval mismatch")
+                            portal.permit = None
+                            portal.quote = None
+                            portal.receipt = {"id": secrets.token_hex(16), "digest": item["digest"]}
+                            portal.counts["mock_reservations"] += 1
+                        return self.answer(200, portal.receipt_html())
                     if fields != {"account": [LAB_ACCOUNT], "secret": [LAB_PASSWORD]}:
                         raise ValueError()
                 except (ValueError, UnicodeError):
+                    if self.path == "/mock-reserve":
+                        return self.answer(403, b"Mock request rejected")
                     portal._record("failed_logins")
                     return self.answer(403, b"<h1>Synthetic credential rejected</h1><a href='/login'>Try again</a>")
                 raw = secrets.token_urlsafe(32)
@@ -202,6 +258,14 @@ class Session(Approval):
     scope_id: str = Field(min_length=32, max_length=32)
 
 
+class QuoteRequest(Session):
+    quantity: int = Field(strict=True, ge=1, le=5)
+
+
+class MockApproval(Session):
+    quote_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class AuthBrowser:
     def __init__(self, engine, policy):
         self.engine, self.policy = engine, policy
@@ -260,7 +324,7 @@ class AuthBrowser:
             session = self.current
             if not session or not hmac.compare_digest(req.scope_id, session.id):
                 raise ValueError("Browser scope mismatch")
-        return session.call(action)
+        return session.call(action, req)
 
     def stop(self):
         with self.lock:
@@ -300,12 +364,12 @@ class BrowserRun:
                 "browser_restart_verified": self.restart_verified, "receipts": self.portal.snapshot(),
                 "real_account": False, "expires_seconds": max(0, int(self.until - time.monotonic()))}
 
-    def call(self, action):
+    def call(self, action, payload):
         if self.stopped() or self.done.is_set():
             raise RuntimeError("Browser scope stopped or expired")
         output = queue.Queue(maxsize=1)
         try:
-            self.jobs.put_nowait((action, output))
+            self.jobs.put_nowait((action, payload, output))
             value = output.get(timeout=17)
         except (queue.Full, queue.Empty):
             self.revoked.set()
@@ -388,7 +452,7 @@ class BrowserRun:
                                 if ctx is not None:
                                     page.wait_for_timeout(100)
                                 try:
-                                    action, reply = self.jobs.get(timeout=.1)
+                                    action, payload, reply = self.jobs.get(timeout=.1)
                                 except queue.Empty:
                                     continue
                                 try:
@@ -403,6 +467,8 @@ class BrowserRun:
                                             raise RuntimeError("No synthetic authenticated session; sign in manually")
                                         self.state = "authenticated"
                                     elif action == "pause" and self.state == "authenticated":
+                                        self.portal.quote = None
+                                        self.portal.permit = None
                                         close_browser()
                                         self.state = "paused"
                                     elif action == "restart" and self.state == "paused":
@@ -412,6 +478,43 @@ class BrowserRun:
                                             raise RuntimeError("Persisted browser cookie did not authenticate")
                                         self.restart_verified = True
                                         self.state = "authenticated"
+                                    elif action == "quote" and self.state == "authenticated":
+                                        quote, digest = self.portal.make_quote(payload.quantity, self.id)
+                                        path = "/quote?quantity=" + str(payload.quantity)
+                                        self.portal.permit = ("GET", path)
+                                        try:
+                                            res = page.goto(self.origin + path, wait_until="domcontentloaded")
+                                            actual = {k: page.locator("#"+node).inner_text() for k, node in
+                                                      (("item","item"),("quantity","quantity"),("unit_price_cents","unit"),
+                                                       ("total_cents","total"),("currency","currency"))}
+                                            if not res or res.status != 200 or actual != {k:str(quote[k]) for k in actual}:
+                                                self.portal.quote = None
+                                                raise RuntimeError("Actual displayed mock quote differs from review")
+                                        finally:
+                                            self.portal.permit = None
+                                        reply.put({**self.status(), "quote": quote, "quote_digest": digest, "expires_seconds": 60})
+                                        continue
+                                    elif action == "mock_commit" and self.state == "authenticated":
+                                        item = self.portal.quote
+                                        if not item or item["until"] <= time.monotonic() or not hmac.compare_digest(item["digest"], payload.quote_digest):
+                                            raise ValueError("Exact mock quote missing, expired or mismatched")
+                                        self.portal.permit = ("POST", "/mock-reserve")
+                                        try:
+                                            with page.expect_navigation(wait_until="domcontentloaded"):
+                                                page.get_by_role("button", name="Record disposable mock reservation").click()
+                                            receipt = self.portal.receipt
+                                            if (not receipt or receipt["digest"] != payload.quote_digest
+                                                    or page.locator("#receipt").inner_text() != receipt["id"]):
+                                                raise RuntimeError("Mock receipt not verified")
+                                            self.portal.permit = ("GET", "/mock-receipt")
+                                            res = page.goto(self.origin + "/mock-receipt", wait_until="domcontentloaded")
+                                            if not res or res.status != 200 or page.locator("#digest").inner_text() != payload.quote_digest:
+                                                raise RuntimeError("Independent mock receipt read failed")
+                                        finally:
+                                            self.portal.permit = None
+                                            self.portal.quote = None
+                                        reply.put({**self.status(), "receipt": receipt, "mock_only": True, "payment_made": False, "external_order": False})
+                                        continue
                                     else:
                                         raise ValueError("Action not permitted in this owner/browser phase")
                                     reply.put(self.status())
@@ -460,6 +563,14 @@ def install_auth_browser(app, engine, policy, auth, call):
     @app.post(base + "/restart", dependencies=[Depends(auth)])
     def restart(req: Session):
         return call(service.action, req, "restart")
+
+    @app.post(base + "/quote", dependencies=[Depends(auth)])
+    def quote(req: QuoteRequest):
+        return call(service.action, req, "quote")
+
+    @app.post(base + "/mock-commit", dependencies=[Depends(auth)])
+    def mock_commit(req: MockApproval):
+        return call(service.action, req, "mock_commit")
 
     @app.post(base + "/revoke", dependencies=[Depends(auth)])
     def revoke(req: Approval):
