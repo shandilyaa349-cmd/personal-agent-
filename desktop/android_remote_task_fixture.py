@@ -1,6 +1,6 @@
 """Two-phase actual Android remote memory task on a disposable emulator only.
 
-Requires already-installed v1.0 candidate and instrumentation APK and an explicitly
+Requires already-installed v1.2 candidate and instrumentation APK and an explicitly
 selected disposable emulator. The host owner token stays within the Python process.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from local_agent.app import create_app
 
-PACKAGE="com.aman.personalagent.candidate.v11"
+PACKAGE="com.aman.personalagent.candidate.v13"
 RUNNER=PACKAGE+".test/androidx.test.runner.AndroidJUnitRunner"
 CLASS="com.aman.personalagent.pairing.RemoteTaskFixtureDeviceTest"
 TEXT="Synthetic Android emulator remote memory"

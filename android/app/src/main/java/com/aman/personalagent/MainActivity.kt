@@ -71,6 +71,93 @@ class MainActivity : ComponentActivity() {
     private var voice: OfflineVoice? = null
     private var voiceMuted by mutableStateOf(true)
     private var voicePhase by mutableStateOf(VoicePhase.IDLE)
+    private var voiceReview by mutableStateOf<String?>(null)
+    private val conversationGate=VoiceConversationGate()
+    private val conversationHandler=android.os.Handler(android.os.Looper.getMainLooper())
+    private var conversationActive by mutableStateOf(false)
+    private var conversationCount by mutableIntStateOf(0)
+    private var conversationText by mutableStateOf<String?>(null)
+    private var conversationLastReply: String?=null
+    private fun cancelConversation() {
+        conversationGate.cancel()
+        conversationHandler.removeCallbacksAndMessages(null)
+        conversationActive=false
+        conversationText=null
+        conversationLastReply=null
+    }
+    private fun conversationAllowed(ticket: Long): Boolean =
+        conversationActive && conversationGate.current(ticket,android.os.SystemClock.elapsedRealtime()) &&
+        voiceAllowed() && checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
+
+    private fun startConversation(language: ReplyLanguage,onStop: () -> Unit,notify: (String) -> Unit) {
+        if(!voiceAllowed() || voicePhase!=VoicePhase.IDLE || conversationActive ||
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
+            notify("Foreground voice and microphone permission are required; tap Start again after review.")
+            return
+        }
+        discardVoiceReview()
+        val ticket=conversationGate.begin(android.os.SystemClock.elapsedRealtime(),true) ?: return
+        conversationActive=true
+        conversationCount=0
+        conversationText=null
+        conversationLastReply=null
+        conversationHandler.postDelayed({
+            if(conversationGate.owns(ticket)) { releaseVoice();notify("Conversation ended at its ninety-second limit.") }
+        },VoiceConversationGate.MAX_MILLIS)
+        notify("Limited conversation active. Use End, Cancel, Mute or Stop at any time.")
+        conversationListen(ticket,language,onStop,notify)
+    }
+
+    private fun conversationListen(ticket: Long,language: ReplyLanguage,onStop: () -> Unit,notify: (String) -> Unit) {
+        if(!conversationAllowed(ticket)) { if(conversationGate.owns(ticket)) releaseVoice();return }
+        val instance=voiceInstance()
+        val accepted=instance.listen(onText={ text ->
+            if(!conversationAllowed(ticket) || voice!==instance ||
+                !conversationGate.acceptInput(ticket,android.os.SystemClock.elapsedRealtime())) return@listen
+            conversationCount=conversationGate.turns
+            if(CommandRouter.parse(text)==LocalCommand.Stop || parseVoiceCommand(text)==VoiceCommand.STOP) {
+                onStop()
+                return@listen
+            }
+            val response=LocalVoiceConversation.reply(text,language,Date(),conversationLastReply)
+            if(response==null) {
+                // Unknown input or any task is a manual-review handoff, not an execution.
+                releaseVoice()
+                if(DraftAssistant.isSensitive(text)) { notify("Sensitive input rejected.");return@listen }
+                command=text.take(500)
+                voiceOrigin=command
+                voiceReview=VoiceReview.reply(language,CommandRouter.parse(text)!=LocalCommand.Unsupported || DeviceActionRouter.parse(text)!=null)
+                notify("Conversation ended. Review this draft on screen before running; no action executed.")
+                return@listen
+            }
+            conversationText=response
+            conversationLastReply=response
+            instance.speak(response,language){spoken->
+                if(!conversationAllowed(ticket) || voice!==instance) return@speak
+                if(!conversationGate.speechDone(ticket,android.os.SystemClock.elapsedRealtime(),spoken)) {
+                    releaseVoice()
+                    notify(if(spoken) "Limited conversation finished." else "Offline speech unavailable. Conversation ended.")
+                } else {
+                    conversationHandler.postDelayed({
+                        if(conversationAllowed(ticket) && conversationGate.next(ticket,android.os.SystemClock.elapsedRealtime())) {
+                            conversationListen(ticket,language,onStop,notify)
+                        } else if(conversationGate.owns(ticket)) { releaseVoice();notify("Conversation ended before the next turn.") }
+                    },500L)
+                }
+            }
+        },onError={ error ->
+            if(conversationAllowed(ticket) && voice===instance) { releaseVoice();notify(error+" Conversation ended.") }
+        },language=language)
+        if(!accepted && conversationActive) { releaseVoice();notify("On-device recognition unavailable. Conversation ended.") }
+    }
+
+    private var command by mutableStateOf("")
+    private var voiceOrigin: String?=null
+    private fun discardVoiceReview() {
+        if(voiceOrigin!=null && voiceOrigin==command) command=""
+        voiceOrigin=null
+        voiceReview=null
+    }
     private var transcriptDraft by mutableStateOf<TranscriptDraft?>(null)
     private var transcriptStatus by mutableStateOf("No transcript selected.")
     private var transcriptSaving by mutableStateOf(false)
@@ -169,6 +256,8 @@ class MainActivity : ComponentActivity() {
     private fun releaseVoice() {
         val previous=voice
         voice=null
+        cancelConversation()
+        discardVoiceReview()
         previous?.close()
         voicePhase=VoicePhase.IDLE
     }
@@ -189,15 +278,19 @@ class MainActivity : ComponentActivity() {
     private fun voiceStateLabel(): String = if (voiceMuted) "VOICE MUTED" else when(voicePhase) {
         VoicePhase.IDLE, VoicePhase.CLOSED -> "VOICE READY (not listening)"
         VoicePhase.LISTEN_REQUESTED -> "ON-DEVICE LISTEN REQUEST ACTIVE"
+        VoicePhase.LISTEN_READY -> "ON-DEVICE PROVIDER READY"
+        VoicePhase.SPEECH_DETECTED -> "SPEECH DETECTED BY PROVIDER"
+        VoicePhase.RESULT_PENDING -> "WAITING FOR FINAL RECOGNITION"
         VoicePhase.SPEECH_PREPARING -> "PREPARING OFFLINE SPEECH"
         VoicePhase.SPEAKING -> "OFFLINE SPEECH ACTIVE"
     }
     private fun voiceInstance(): OfflineVoice {
         voice?.let { return it }
         lateinit var instance: OfflineVoice
-        instance=OfflineVoice(this,foregroundConsent=::voiceAllowed,onPhase={ phase ->
+        instance=OfflineVoice(this,foregroundConsent={voiceAllowed() && (!conversationActive ||
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)},onPhase={ phase ->
             if(voice===instance) {
-                if(phase==VoicePhase.CLOSED) { voice=null;voiceMuted=true;voicePhase=VoicePhase.IDLE }
+                if(phase==VoicePhase.CLOSED) { voice=null;cancelConversation();discardVoiceReview();voiceMuted=true;voicePhase=VoicePhase.IDLE }
                 else voicePhase=phase
             }
         })
@@ -270,7 +363,6 @@ class MainActivity : ComponentActivity() {
         var summaryScheduling by remember { mutableStateOf(false) }
         var tab by remember { mutableIntStateOf(4) }
         val entries by LocalMemory.dao(this).entries().collectAsStateWithLifecycle(initialValue=emptyList())
-        var command by remember { mutableStateOf("") }
         var recordFilter by remember { mutableStateOf("All") }
         var deviceAction by remember { mutableStateOf<DeviceAction?>(null) }
         val agentPrefs = remember { getSharedPreferences("agent_control", MODE_PRIVATE) }
@@ -420,7 +512,7 @@ class MainActivity : ComponentActivity() {
             NavigationBar(containerColor = Panel) {
                 listOf(4,0,1,2,3).forEach { i ->
                     val label=listOf("Inbox","History","Calls","Setup","Agent")[i]
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = {
+                    NavigationBarItem(selected = tab == i, onClick = { if(tab!=i && conversationActive) releaseVoice(); tab = i }, icon = {
                         Text(listOf("✉", "◷", "☎", "⚙", "◈")[i], fontSize = 22.sp)
                     }, label = { Text(label) })
                 }
@@ -437,22 +529,57 @@ class MainActivity : ComponentActivity() {
                             Text("How can I help?", fontSize=22.sp,fontWeight=FontWeight.Bold)
                             Text("Local command engine • no cloud or account needed", color=Muted)
                             if(stopped) Button(onClick={agentPrefs.edit().putBoolean("stopped",false).commit(); stopped=false; status="Agent resumed. Other permissions stay disabled."}) { Text("Resume agent") }
-                            OutlinedTextField(command,{command=it.take(500)},label={Text("Task, note, reminder or device action")},modifier=Modifier.fillMaxWidth())
+                            OutlinedTextField(command,{if(conversationActive) releaseVoice();command=it.take(500); voiceOrigin=null; voiceReview=null},label={Text("Task, note, reminder or device action")},modifier=Modifier.fillMaxWidth())
                             Text("Try the shortcuts below, then edit the example and review. Sensitive actions are never automatic.",color=Muted,fontSize=12.sp)
-                            OutlinedButton(enabled=!stopped&&!voiceMuted&&voicePhase==VoicePhase.IDLE,onClick={
+                            Text("Optional local voice conversation: up to 3 turns or 90 seconds, with the microphone restarting only after offline playback. Ask time, date, help, status or repeat. Tasks end the session for manual review.",color=Muted,fontSize=12.sp)
+                            OutlinedButton(enabled=!stopped&&!voiceMuted&&!conversationActive&&voicePhase==VoicePhase.IDLE,onClick={
+                                if(!voiceAllowed()) status="Unmute in the foreground first."
+                                else if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+                                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                                else startConversation(language,stopAll){status=it}
+                            }) { Text("Start limited voice conversation") }
+                            if(conversationActive) {
+                                Text("CONVERSATION ACTIVE "+conversationCount.toString()+" / 3",color=Mint,fontWeight=FontWeight.Bold)
+                                conversationText?.let { Text(it,color=Muted) }
+                                Button(onClick={releaseVoice();status="Conversation cancelled; microphone and output released."}) { Text("End conversation") }
+                            }
+                            OutlinedButton(enabled=!stopped&&!voiceMuted&&!conversationActive&&voicePhase==VoicePhase.IDLE,onClick={
                                 if(!voiceAllowed()) status = "Voice requires a resumed, active agent."
                                 else if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                                 else {
+                                    discardVoiceReview()
                                     val v=voiceInstance()
                                     v.listen(onText={ text ->
                                         if(!voiceAllowed() || voice !== v) return@listen
                                         if(CommandRouter.parse(text)==LocalCommand.Stop) stopAll()
-                                        else { command=text.take(500); status="Voice recognized. Review before running." }
+                                        else {
+                                            command=text.take(500)
+                                            voiceOrigin=command
+                                            voiceReview=VoiceReview.reply(language,CommandRouter.parse(text)!=LocalCommand.Unsupported || DeviceActionRouter.parse(text)!=null)
+                                            status="Final voice input recognized. Review before running; no command was executed."
+                                        }
                                     },onError={ if (voiceAllowed() && voice === v) status=it },language=language)
                                 }
                             }) { Text("Speak command offline") }
-                            TextButton(enabled=!stopped,onClick={ releaseVoice(); status="Voice cancelled." }) { Text("Cancel voice") }
-                            Button(enabled=!stopped && command.isNotBlank(), onClick={
+                            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                                TextButton(enabled=!stopped&&!voiceMuted&&InputTurn.canFinish(voicePhase),onClick={
+                                    status=if(voice?.finishInput()==true) "Finishing this input turn; waiting for the final result." else "No input turn could be finished."
+                                }) { Text("Finish input") }
+                                TextButton(enabled=!stopped,onClick={ releaseVoice(); status="Voice cancelled." }) { Text("Cancel voice") }
+                            }
+                            voiceReview?.let { response ->
+                                Text(response,color=Muted,fontSize=13.sp)
+                                OutlinedButton(enabled=!stopped&&!voiceMuted&&!conversationActive&&voicePhase==VoicePhase.IDLE,onClick={
+                                    if(voiceAllowed()) {
+                                        val v=voiceInstance()
+                                        v.speak(response,language){ok->if(voiceAllowed()&&voice===v)status=if(ok) "Offline review response spoken." else "Offline speech unavailable."}
+                                    }
+                                }) { Text("Speak review response") }
+                                Text("Local scripted acknowledgment only, not an AI answer or executed task.",color=Muted,fontSize=12.sp)
+                            }
+                            Button(enabled=!stopped && !conversationActive && command.isNotBlank(), onClick={
+                                // Explicit owner execution retires the voice acknowledgment.
+                                voiceOrigin=null;voiceReview=null
                                 val action=DeviceActionRouter.parse(command)
                                 if(action!=null) deviceAction=action
                                 else {
@@ -714,7 +841,7 @@ class MainActivity : ComponentActivity() {
                             SettingCard("5 · Voice • on device only", "Muted when the app starts, loses focus or stops. Unmute does not start the mic; press a separate one-shot action. Device speech model must be installed.") {
                                 Text(voiceStateLabel())
                                 OutlinedButton(enabled=!stopped,onClick={status=toggleVoice()}) { Text(if(voiceMuted) "Enable one-shot voice controls" else "Mute and release voice") }
-                                Button(enabled = !stopped && !voiceMuted && voicePhase==VoicePhase.IDLE, onClick = {
+                                Button(enabled = !stopped && !voiceMuted && !conversationActive && voicePhase==VoicePhase.IDLE, onClick = {
                                     if (!voiceAllowed()) status = "Voice requires a resumed, active agent."
                                     else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                                         microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
@@ -731,7 +858,7 @@ class MainActivity : ComponentActivity() {
                                         }, onError = { if (voiceAllowed() && voice === v) status = it }, language = language)
                                     }
                                 }) { Text("Start offline voice command") }
-                                OutlinedButton(enabled = !stopped && !voiceMuted && voicePhase==VoicePhase.IDLE, onClick = {
+                                OutlinedButton(enabled = !stopped && !voiceMuted && !conversationActive && voicePhase==VoicePhase.IDLE, onClick = {
                                     if (!voiceAllowed()) status = "Voice requires a resumed, active agent."
                                     else {
                                         val v = voiceInstance()
@@ -740,6 +867,9 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }) { Text("Test offline TTS") }
+                                TextButton(enabled=!stopped&&!voiceMuted&&InputTurn.canFinish(voicePhase),onClick={
+                                    status=if(voice?.finishInput()==true) "Finishing input; waiting for final recognition." else "No active input to finish."
+                                }) { Text("Finish input") }
                                 TextButton(enabled = !stopped, onClick = { releaseVoice(); status = "Voice cancelled." }) { Text("Cancel voice") }
                             }
                         }
@@ -752,7 +882,7 @@ class MainActivity : ComponentActivity() {
                                 Text(transcriptStatus)
                                 if(transcriptImporting) TextButton(onClick={discardTranscript()}) { Text("Cancel import") }
                                 OutlinedButton(enabled=transcriptConsent&&!stopped&&!transcriptSaving&&!transcriptImporting,onClick={chooseTranscript(transcriptConsent)}) { Text("Choose existing text transcript") }
-                                OutlinedButton(enabled=transcriptConsent&&!stopped&&!transcriptSaving&&!transcriptImporting&&!voiceMuted&&voicePhase==VoicePhase.IDLE,onClick={
+                                OutlinedButton(enabled=transcriptConsent&&!stopped&&!transcriptSaving&&!transcriptImporting&&!voiceMuted&&!conversationActive&&voicePhase==VoicePhase.IDLE,onClick={
                                     if(!voiceAllowed()) transcriptStatus="Unmute in the foreground before speaking."
                                     else if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                                     else {

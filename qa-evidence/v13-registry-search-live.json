@@ -1,0 +1,23 @@
+{
+  "search_status": "fetched",
+  "actual_seed": {
+    "url": "https://find-and-update.company-information.service.gov.uk/search/companies?q=HSBC+HOLDINGS",
+    "title": "Company search results - Find and update company information - GOV.UK",
+    "fetched_at_utc": "2026-12-30T19:36:08.551045+00:00",
+    "raw_body_sha256": "bfcda001e91664f6c055f195c0b906809ba1366d5804bb03eb4f54904c854ea4",
+    "excerpt_sha256": "9e05361bfd1a5a2fa5666517ac3127a13280dd93c48b3451bc9d845a208bf5cb"
+  },
+  "candidate_count": 20,
+  "selected": {
+    "url": "https://find-and-update.company-information.service.gov.uk/company/00617987",
+    "label": "HSBC HOLDINGS PLC",
+    "href": "/company/00617987",
+    "seed_url": "https://find-and-update.company-information.service.gov.uk/search/companies?q=HSBC+HOLDINGS",
+    "status": "unfetched",
+    "needs_new_approval": true,
+    "untrusted_content": true
+  },
+  "followed_links": false,
+  "separate_approved_source_fetched": 1,
+  "xlsx_verified": true
+}

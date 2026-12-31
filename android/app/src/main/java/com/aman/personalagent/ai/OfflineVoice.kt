@@ -33,6 +33,8 @@ class OfflineVoice(
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var recognitionTimeout: Runnable? = null
+    private var audioWatchdog: Runnable? = null
+    private val inputTurn=InputTurn()
     private var speechTimeout: Runnable? = null
     private val audioManager=app.getSystemService(AudioManager::class.java)
     private var focusRequest: AudioFocusRequest?=null
@@ -45,6 +47,45 @@ class OfflineVoice(
         foregroundConsent() && audioManager?.mode == AudioManager.MODE_NORMAL
     }.getOrDefault(false)
     private fun phase(value: VoicePhase) { onPhase(value) }
+    private fun microphoneGranted(): Boolean =
+        app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
+
+    // Focus, call mode, and permission can change while a provider is active,
+    // without another Activity lifecycle event. Fail closed rather than wait for
+    // the full turn deadline. This does not request access to call audio.
+    private fun watchAudio() {
+        audioWatchdog?.let(main::removeCallbacks)
+        val watcher=object: Runnable {
+            override fun run() {
+                if(closed || audioWatchdog!==this) return
+                if(!allowed() || (recognizer!=null && !microphoneGranted())) {
+                    release()
+                    return
+                }
+                if(recognizer!=null || pendingTts!=null) main.postDelayed(this,200L)
+                else audioWatchdog=null
+            }
+        }
+        audioWatchdog=watcher
+        main.post(watcher)
+    }
+    private fun stopWatchdogIfIdle() {
+        if(recognizer==null && pendingTts==null) {
+            audioWatchdog?.let(main::removeCallbacks)
+            audioWatchdog=null
+        }
+    }
+
+    /** User tap only; final recognition may arrive, but no new recognition starts. */
+    fun finishInput(): Boolean {
+        if(Looper.myLooper()!=Looper.getMainLooper() || closed) return false
+        val engine=recognizer ?: return false
+        if(!allowed() || !microphoneGranted()) { release();return false }
+        if(!inputTurn.end()) return false
+        phase(inputTurn.phase)
+        return try { engine.stopListening(); true }
+        catch (_: Exception) { stopListening(); false }
+    }
 
     fun isRecognitionAvailable(): Boolean =
         Build.VERSION.SDK_INT >= 31 &&
@@ -78,24 +119,33 @@ class OfflineVoice(
         return try {
             val engine = SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
             recognizer = engine
+            check(inputTurn.start())
             engine.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if(recognizer===engine && allowed() && microphoneGranted()) { inputTurn.ready();phase(inputTurn.phase) }
+                }
+                override fun onBeginningOfSpeech() {
+                    if(recognizer===engine && allowed() && microphoneGranted()) { inputTurn.speech();phase(inputTurn.phase) }
+                }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
+                override fun onEndOfSpeech() {
+                    if(recognizer===engine && allowed() && microphoneGranted() && inputTurn.end()) phase(inputTurn.phase)
+                }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
                 override fun onError(error: Int) {
                     if (recognizer === engine) {
-                        val permitted = allowed()
-                        stopListening()
-                        if (permitted) onError("On-device recognition failed (code $error). No online fallback used.")
+                        val permitted = allowed() && microphoneGranted()
+                        if(permitted) {
+                            stopListening()
+                            onError("On-device recognition failed (code $error). No online fallback used.")
+                        } else release()
                     }
                 }
                 override fun onResults(results: Bundle?) {
                     if (recognizer !== engine) return
-                    if (!allowed() || app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) { stopListening(); return }
+                    if (!allowed() || !microphoneGranted()) { release(); return }
                     val result = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     stopListening()
                     if (result.isNullOrBlank() || result.length > 500 || DraftAssistant.isSensitive(result)) {
@@ -112,13 +162,14 @@ class OfflineVoice(
             }
             recognitionTimeout = Runnable {
                 if (recognizer === engine) {
-                    val permitted=allowed()
-                    stopListening()
-                    if(permitted) onError("Voice command timed out; microphone released.")
+                    val permitted=allowed() && microphoneGranted()
+                    if(permitted) { stopListening();onError("Voice command timed out; microphone released.") }
+                    else release()
                 }
             }.also { main.postDelayed(it, 15_000L) }
             if(!allowed()) { stopListening(); return false }
-            phase(VoicePhase.LISTEN_REQUESTED)
+            phase(inputTurn.phase)
+            watchAudio()
             engine.startListening(intent)
             true
         } catch (_: Exception) {
@@ -133,6 +184,8 @@ class OfflineVoice(
         recognitionTimeout = null
         val engine = recognizer
         recognizer = null
+        inputTurn.reset()
+        stopWatchdogIfIdle()
         runCatching { engine?.cancel() }
         runCatching { engine?.destroy() }
         if(!closed && pendingTts==null) phase(VoicePhase.IDLE)
@@ -149,6 +202,7 @@ class OfflineVoice(
                 return@post
             }
             pendingTts = onResult
+            watchAudio()
             phase(VoicePhase.SPEECH_PREPARING)
             val request = speechEpoch.begin()
             speechTimeout = Runnable {
@@ -258,6 +312,7 @@ class OfflineVoice(
         speechEpoch.invalidate()
         val callback = pendingTts
         pendingTts = null
+        stopWatchdogIfIdle()
         if(!closed) phase(VoicePhase.IDLE)
         if(allowed()) callback?.invoke(success)
     }
@@ -271,6 +326,7 @@ class OfflineVoice(
         speechTimeout = null
         // Never invoke a stale UI completion on cancellation/foreground loss/STOP.
         pendingTts = null
+        stopWatchdogIfIdle()
         abandonFocus()
         runCatching { tts?.stop() }
         runCatching { tts?.shutdown() }

@@ -59,7 +59,7 @@ def validated(value,pattern):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir",required=True,type=Path,help="exact owner-started preview data directory")
-    parser.add_argument("--port",type=int,default=8781)
+    parser.add_argument("--port",type=int,default=8783)
     sub=parser.add_subparsers(dest="action",required=True)
     for name in ("health","list","resources"):sub.add_parser(name)
     for name in ("inspect","cancel"):

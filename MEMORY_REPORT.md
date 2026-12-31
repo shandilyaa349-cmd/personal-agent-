@@ -6,3 +6,9 @@ Encrypted explicit memory and project fact/retrieval retained. Durable objective
 ## v1.0 autonomous workspace candidate update
 
 Previously tested selective cached memory redaction retained. Exact phone objective lifecycle/count + artifact MIME/size/time read scopes only; no artifact path/title/content/digest or private text. Generated tool input/output not retained, only bounded result digest and counts.
+
+## v1.2 Full Power update
+
+Owner-confirmed persistent automatic saved-memory personalization default OFF. Explicit memory inspection, edit, delete, per-item disable and project retrieval unaffected. Relevance limited enabled global facts to non-project chat, excluding objective planning; restore and memory reset OFF. Actual provider boundary fixture and DB persistence; integrated owner UI test separately.
+
+Integrated browser acceptance: actual privacy opt-in/off and Full Power owner confirmation, live Companies House registry search + separately approved Excel batch, live IANA preview screenshot with approved next navigation, generated PDF canvas/CSV editing, original website actual approval/download all passed. B04/E06 now verified for defined scopes, total 26 verified / 56 partial / 6 blocked.

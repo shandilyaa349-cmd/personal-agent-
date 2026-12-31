@@ -31,6 +31,7 @@ export function ObjectivePanel({token,request,stopped,selectedObjectiveId}:{toke
    <label htmlFor="objective-title">Objective title (optional)</label><input id="objective-title" maxLength={120} value={title} onChange={e=>{setTitle(e.target.value);idempotency.current=""}} disabled={busy||stopped}/>
    <label htmlFor="objective-prompt">What should the agent do?</label><textarea id="objective-prompt" value={prompt} maxLength={1500} onChange={e=>{setPrompt(e.target.value);idempotency.current=""}} rows={4} disabled={busy||stopped} placeholder="Describe the requested local workflow"/>
    <button type="button" className="btn secondary" disabled={busy||stopped} onClick={()=>{setPrompt("workflow: note: Prepare report; checklist: Review|Check evidence");idempotency.current=""}}>Use bounded local workflow example</button>
+   <button type="button" className="btn secondary" disabled={busy||stopped} onClick={()=>{setPrompt("Research https://www.iana.org/domains/reserved | Explain reserved domains and then make a report");idempotency.current=""}}>Use public source-to-report example (select project)</button>
    <label className="fine"><input type="checkbox" checked={notifyTerminal} disabled={busy||stopped} onChange={e=>{setNotifyTerminal(e.target.checked);idempotency.current=""}}/> Notify me in the local suggestions feed when this objective completes or fails (no external notifications).</label>
    <button className="btn primary" disabled={busy||stopped||!prompt.trim()}>Preview objective plan</button>
   </form>

@@ -28,6 +28,39 @@ class VoicePlatformBoundaryTest {
         assertFalse(spoken.get())
     }
 
+    @Test fun finishInputNeverStartsOrRevivesMutedOrClosedVoice() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val phases=mutableListOf<VoicePhase>()
+            val voice=OfflineVoice(instrumentation.targetContext,foregroundConsent={false},onPhase={phases.add(it)})
+            assertFalse(voice.finishInput())
+            assertFalse(voice.listen(onText={fail("Muted recognition should not start")},onError={}))
+            assertFalse(voice.finishInput())
+            voice.close()
+            assertFalse(voice.finishInput())
+            assertEquals(listOf(VoicePhase.CLOSED),phases)
+        }
+    }
+
+    @Test fun sessionCancellationCannotReviveMutedAndroidAudioProvider() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val spoken=AtomicBoolean(true)
+        instrumentation.runOnMainSync {
+            val gate=VoiceConversationGate()
+            val ticket=requireNotNull(gate.begin(0,true))
+            assertTrue(gate.acceptInput(ticket,1))
+            gate.cancel()
+            val voice=OfflineVoice(instrumentation.targetContext,foregroundConsent={gate.current(ticket,2)})
+            assertFalse(voice.listen(onText={fail("Cancelled session started recognition")},onError={}))
+            voice.speak("Synthetic session response",ReplyLanguage.ENGLISH){spoken.set(it)}
+            assertFalse(gate.speechDone(ticket,2,true))
+            assertFalse(gate.next(ticket,2))
+            voice.close()
+        }
+        instrumentation.waitForIdleSync()
+        assertFalse(spoken.get())
+    }
+
     @Test fun dialerIntentNeverPlacesCall() {
         val number = "+919876543210"
         val intent = CallBridge.dialerIntent(number)

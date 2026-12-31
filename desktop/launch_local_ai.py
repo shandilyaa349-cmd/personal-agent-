@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import launch
 
 PORT = 8081
-PREVIEW_MODEL_PORT = 18085
+PREVIEW_MODEL_PORT = 18087
 ALIAS = "qwen-local"
 RUNTIME = (
     "https://github.com/ggml-org/llama.cpp/releases/download/b13815/llama-b13815-bin-win-cpu-x64.zip",
@@ -31,7 +31,7 @@ RUNTIME = (
 )
 MODEL = (
     "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-    "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+    "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687834e7b93d7a9db",
     491400032,
 )
 
@@ -105,6 +105,19 @@ def wait_for_model(proc, key, timeout=120, port=PORT):
     return False
 
 
+def model_budget(memory=None):
+    """Conservative pre-launch physical RAM decision; no process started here."""
+    if memory is None:
+        from local_agent.resource_report import system_memory
+        memory=system_memory()
+    available=memory.get("available_bytes")
+    if type(available) is not int or available<1536*1024**2:
+        raise RuntimeError("Local model deferred: at least 1.5 GiB available physical RAM is required. Use the standard model-free launcher.")
+    return {"threads":2 if available<3*1024**3 else 4,
+            "context":768 if available<3*1024**3 else 1024,
+            "available_bytes":available}
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--preview",action="store_true",help="Use isolated candidate data and backend port.")
@@ -127,6 +140,7 @@ def main():
             raise RuntimeError("Run desktop Setup_Personal_Agent.cmd first, or use portable package.")
         if not launch.port_free(model_port) or not launch.port_free(backend_port):
             raise RuntimeError("Local model or selected backend port is occupied. No other process was stopped.")
+        model_budget()  # refuse even model setup/download under critical memory
         cache = cache_root / "models"
         cache.mkdir(parents=True, exist_ok=True)
         archive = cache / "llama-b13815-bin-win-cpu-x64.zip"
@@ -151,9 +165,10 @@ def main():
                 f.write(key + "\n")
             if not launch.port_free(model_port) or not launch.port_free(backend_port):
                 raise RuntimeError("Port conflict detected before launch.")
+            budget=model_budget()  # re-sample immediately before process launch
             proc = subprocess.Popen([str(exe), "--host", "127.0.0.1", "--port", str(model_port),
-                                     "--model", str(model), "--alias", ALIAS, "--ctx-size", "1024",
-                                     "--threads", "4", "--api-key-file", str(key_file)], cwd=exe.parent, env=os.environ.copy())
+                                     "--model", str(model), "--alias", ALIAS, "--ctx-size", str(budget["context"]),
+                                     "--threads", str(budget["threads"]), "--api-key-file", str(key_file)], cwd=exe.parent, env=os.environ.copy())
             try:
                 print("Waiting for local CPU model to load...")
                 if not wait_for_model(proc, key, port=model_port):

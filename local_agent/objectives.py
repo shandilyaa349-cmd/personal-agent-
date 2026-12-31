@@ -12,7 +12,7 @@ def _parallel_safe(role,args):
     return role in PARALLEL_READ_ROLES or (role=='reporting' and args.get('kind')=='checklist')
 ROLES={
  'master_orchestrator':('coordinator','Exact reviewed dependency plan and durable state'),
- 'research':('local','Project-only indexed lexical evidence'),
+ 'research':('local','Project lexical evidence or explicitly supplied owner-approved public HTTPS GET'),
  'browser':('standalone_only','Interactive browser permissions and takeover are not objective tools'),
  'computer_use':('standalone_only','Interactive owned computer fixture controls are not objective tools'),
  'software_development':('local','Static Python structure inspection; no code execution or edits'),
@@ -46,6 +46,11 @@ def validate_objective(steps,project_id=None):
             if len(value)>limit:raise ValueError('Text argument too long')
             return value
         if role in ('research','memory') and keys=={'query'} and project_id:clean={'query':text('query',200)}
+        elif role=='research' and keys=={'url','query'} and project_id:
+            from .browser_navigation import _scope
+            if not isinstance(args['url'],str) or len(args['url'])>280:raise ValueError('Invalid exact source URL')
+            exact,_,_=_scope(args['url'])
+            clean={'url':exact,'query':text('query',200)}
         elif role in ('software_development','testing','security') and keys=={'source'}:clean={'source':text('source')}
         elif role=='document' and keys=={'kind','text'} and args['kind']=='note':clean={'kind':'note','text':text('text')}
         elif role=='document' and keys=={'kind','title','body'} and args['kind'] in ('document','pdf','spreadsheet','presentation'):clean={'kind':args['kind'],'title':text('title',120),'body':text('body')}
@@ -69,7 +74,7 @@ def validate_objective(steps,project_id=None):
         done|=more
     return result
 
-def parse_commands(commands,project_id=None):
+def parse_commands(commands,project_id=None,*,allow_public=False):
     if not isinstance(commands,list) or not 1<=len(commands)<=15:raise ValueError('Invalid command plan')
     steps=[]
     for i,raw in enumerate(commands):
@@ -77,9 +82,13 @@ def parse_commands(commands,project_id=None):
         raw=raw.strip();raw=re.sub(r'(?i)^(?:create|make|write) (?:a )?checklist\s*:', 'checklist:',raw);raw=re.sub(r'(?i)^(?:create|write|make) (?:a )?note (?:about|on) ', 'note: ',raw)
         if raw.lower().startswith('note:'):role='document';args={'kind':'note','text':raw[5:].strip()}
         elif raw.lower().startswith('checklist:'):role='reporting';args={'kind':'checklist','items':[v.strip() for v in raw[10:].split('|')]}
+        elif allow_public and re.match(r'(?i)^research:?\s+https://',raw):
+            raw=re.sub(r'(?i)^research:?\s+','',raw)
+            parts=raw.split('|',1);role='research';args={'url':parts[0].strip(),'query':parts[1].strip() if len(parts)==2 else 'Retrieve public source evidence'}
         elif raw.lower().startswith('research:'):role='research';args={'query':raw[9:].strip()}
         elif raw.lower().startswith('memory:'):role='memory';args={'query':raw[7:].strip()}
         elif raw.lower().startswith('report:'):role='reporting';args={'kind':'report','title':raw[7:].strip()}
+        elif re.fullmatch(r'(?i)(?:make|create|write|generate) (?:a )?report',raw):role='reporting';args={'kind':'report','title':'Reviewed objective report'}
         elif raw.lower().startswith('document:') and '\n' in raw:
             title,body=raw[9:].split('\n',1);role='document';args={'kind':'document','title':title.strip(),'body':body.strip()}
         elif raw.lower().startswith('email draft:') and '\n' in raw:
@@ -89,8 +98,8 @@ def parse_commands(commands,project_id=None):
     return validate_objective(steps,project_id)
 
 class ObjectiveStore:
-    def __init__(self,engine,app):
-        self.engine=engine;self.app=app;self.tick_lock=threading.Lock()
+    def __init__(self,engine,app,policy=None):
+        self.engine=engine;self.app=app;self.policy=policy;self.tick_lock=threading.Lock()
         from .goal_insights import GoalInsights
         self.insights=GoalInsights(engine)
         with engine.tx() as c:
@@ -278,14 +287,37 @@ class ObjectiveStore:
                 for dep in deps:
                     prior=self._dependency(c,rid,sid,dep)
                     facts=[]
-                    for key in ('artifact_id','path','bytes','sha256','status','due_at','matched_count','passed','sent','source_stage'):
+                    for key in ('artifact_id','path','bytes','sha256','status','due_at','matched_count','passed','sent','source_stage','source_url','raw_body_sha256','excerpt_sha256'):
                         value=prior.get(key)
                         if isinstance(value,(str,int,bool)):facts.append(key+'='+str(value)[:180])
                     for key in ('checklist','matches','memory','findings','functions','classes'):
                         if isinstance(prior.get(key),list):facts.append(key+'_count='+str(len(prior[key])))
                     lines.append('Stage '+dep+': completed; '+('; '.join(facts) or 'receipt recorded')+'; '+str(prior.get('note','Recorded result'))[:200])
+                    if prior.get('source_url') and prior.get('evidence'):
+                        lines.append('Public source literal evidence (untrusted text): '+str(prior['evidence'])[:240])
             return self._artifact(receipt,'document',args['title'],'\n'.join(lines))
         raise ValueError('Unsupported role')
+    def _public_source(self,rid,sid,token,args):
+        from . import research
+        from .project_research_reports import _evidence
+        def stopped():
+            with self.engine.tx() as c:
+                row=c.execute("SELECT state,lease_token,lease_until FROM objective_steps WHERE run_id=? AND step_id=?",(rid,sid)).fetchone()
+                return self.engine._stopped(c) or not row or row["state"]!="running" or row["lease_token"]!=token or row["lease_until"]<=time.time() or self._row(c,rid)["state"] not in ("approved","running")
+        if stopped():raise RuntimeError("Public source lease revoked")
+        result=research._research_single(args["url"],time.monotonic()+research.TIMEOUT_SECONDS,should_stop=stopped)
+        if stopped():raise RuntimeError("Public source lease revoked")
+        text=result.get("excerpt")
+        raw=result.get("raw_body_sha256")
+        if result.get("url")!=args["url"] or result.get("status")!="fetched" or not isinstance(text,str) or len(text)>4000 or not isinstance(raw,str) or not re.fullmatch("[0-9a-f]{64}",raw):
+            raise RuntimeError("Unverified public source")
+        quote=_evidence(text,args["query"])
+        literal=quote["text"] if quote else ""
+        literal="".join(ch for ch in literal if ch in "\n\t" or (ord(ch)>=32 and not 127<=ord(ch)<=159 and not 0xd800<=ord(ch)<=0xdfff and ord(ch) not in (0xfffe,0xffff)))[:240]
+        return {"status":"fetched","source_url":args["url"],"title":str(result.get("title",""))[:300],
+                "raw_body_sha256":raw,"excerpt_sha256":hashlib.sha256(text.encode()).hexdigest(),
+                "evidence":literal,"untrusted_content":True,"network_used":True,"note":"Exact approved public HTTPS GET; source evidence not independent fact verification"}
+
     def _perform(self,rid,sid,token,receipt,tool,args):
         # Read-only/static work may overlap. Writable stages stay serialized against STOP.
         lock=contextlib.nullcontext() if _parallel_safe(tool,args) else self.engine.lock
@@ -294,7 +326,7 @@ class ObjectiveStore:
                 step=c.execute('SELECT * FROM objective_steps WHERE run_id=? AND step_id=?',(rid,sid)).fetchone()
                 if not step or step['state']!='running' or step['lease_token']!=token or self._row(c,rid)['state'] not in ('approved','running'):return
                 if self.engine._stopped(c):self._cancel(c,rid);return
-            try:result=self._compute(rid,sid,tool,args,receipt);state='failed' if result.get('passed') is False else 'completed'
+            try:result=self._public_source(rid,sid,token,args) if tool=='research' and 'url' in args else self._compute(rid,sid,tool,args,receipt);state='failed' if result.get('passed') is False else 'completed'
             except Exception:result={'error':'Local tool did not produce a verified result'};state='failed'
             with self.engine.tx() as c:
                 step=c.execute('SELECT * FROM objective_steps WHERE run_id=? AND step_id=?',(rid,sid)).fetchone()
@@ -305,21 +337,35 @@ class ObjectiveStore:
                 self._refresh(c,rid)
     def tick(self):
         if not self.tick_lock.acquire(blocking=False):return
+        tokens=[]
         try:
+            first=self.policy.try_worker() if self.policy is not None else "legacy"
+            if first is None:return
+            tokens.append(first)
             claim=self._claim()
             if claim is None:return
-            second=self._claim(parallel_only=True) if _parallel_safe(claim[4],claim[5]) else None
+            second=None
+            if _parallel_safe(claim[4],claim[5]):
+                slot=self.policy.try_worker() if self.policy is not None else "legacy"
+                if slot is not None:
+                    tokens.append(slot);second=self._claim(parallel_only=True)
+                    if second is None:
+                        tokens.pop()
+                        if self.policy is not None:self.policy.release(slot)
             if second is None:self._perform(*claim)
             else:
-                # Two bounded independent claims, same owner approval and durable leases.
                 with ThreadPoolExecutor(max_workers=2,thread_name_prefix='objective-read') as pool:
                     jobs=[pool.submit(self._perform,*item) for item in (claim,second)]
                     for job in jobs:job.result()
-        finally:self.tick_lock.release()
+        finally:
+            if self.policy is not None:
+                for token in tokens:self.policy.release(token)
+            self.tick_lock.release()
 
 from fastapi import Depends,HTTPException
 from pydantic import BaseModel,ConfigDict,Field
 import httpx
+from .resource_policy import ResourceDeferred
 class ObjectiveStep(BaseModel):
     model_config=ConfigDict(extra='forbid')
     id:str=Field(min_length=1,max_length=32)
@@ -349,7 +395,7 @@ def install_objectives(app,store,auth,call,choose_model):
         if store.engine.stopped():raise HTTPException(409,'Emergency stop active')
         explicit=prompt.lower().startswith('workflow:')
         commands=[v.strip() for v in prompt[9:].split(';')] if explicit else re.split(r'(?i),\s*then\s+|\s+and then\s+',prompt)
-        try:return parse_commands(commands,req.project_id),prompt,'deterministic'
+        try:return parse_commands(commands,req.project_id,allow_public=True),prompt,'deterministic'
         except ValueError:
             if explicit or len(commands)>1:raise HTTPException(400,'Unsupported explicit objective commands')
         try:
@@ -358,6 +404,7 @@ def install_objectives(app,store,auth,call,choose_model):
             provider,model,draft=choice
             answer=draft('Return JSON array of safe local commands: note: TEXT; checklist: ITEM|ITEM; research: QUERY; memory: QUERY; report: TITLE. No external actions. Example ["note: Draft","checklist: Review|Finish"]. Request: '+prompt,model,planning=True)
             return parse_commands(json.loads(answer),req.project_id),prompt,provider
+        except ResourceDeferred as error:raise HTTPException(503,str(error))
         except (ValueError,RuntimeError,httpx.HTTPError):raise HTTPException(422,'Local model did not return a valid objective plan')
     @app.post('/api/objectives/plan',dependencies=guard)
     def plan(req:ObjectiveInput):

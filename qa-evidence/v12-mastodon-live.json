@@ -1,0 +1,12 @@
+{
+  "provider": "mastodon",
+  "source": "https://mastodon.social/api/v1/accounts/lookup",
+  "account": "Mastodon",
+  "profile_url": "https://mastodon.social/@Mastodon",
+  "locked": false,
+  "bot": false,
+  "status": "fetched",
+  "network_used": true,
+  "authenticated": false,
+  "write_performed": false
+}

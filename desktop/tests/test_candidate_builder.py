@@ -14,6 +14,7 @@ class CandidateBuilderTests(unittest.TestCase):
         for name in ("local_agent/access.token","web/out/secret.key","local_agent/data.sqlite","local_agent/.env","local_agent/models/a.gguf"):
             self.assertTrue(builder.private_path(name))
         self.assertTrue(builder.tracked_source("local_agent/app.py"))
+        self.assertTrue(builder.tracked_source("web/scripts/prepare-pdf-worker.mjs"))
         self.assertFalse(builder.tracked_source("local_agent/tests/test_private.py"))
     def test_prior_wrong_hash_fails_before_read(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -29,7 +30,7 @@ class CandidateBuilderTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):builder.validate_zip(path,{"web/out/index.html":b"changed"})
     def test_preview_directory_and_environment(self):
         with tempfile.TemporaryDirectory() as temporary,patch.dict("os.environ",{"LOCALAPPDATA":temporary,"PERSONAL_AGENT_OLLAMA_MODEL":"private","PERSONAL_AGENT_DATA_DIR":"stable","ANSU_CHROMIUM_PATH":"unapproved"}):
-            self.assertEqual(launch.preview_data_dir().name,"PersonalAgentOS-preview-v11")
+            self.assertEqual(launch.preview_data_dir().name,"PersonalAgentOS-preview-v13")
             self.assertNotIn("PERSONAL_AGENT_DATA_DIR",launch.environment())
             self.assertNotIn("PERSONAL_AGENT_OLLAMA_MODEL",launch.environment())
             self.assertNotIn("ANSU_CHROMIUM_PATH",launch.environment())

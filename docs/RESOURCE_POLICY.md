@@ -1,0 +1,19 @@
+# Measured local resource admission (v1.1)
+
+`ResourcePolicy` samples available physical/visible RAM from existing OS counters, cached at most one second. No OS quota, model size measurement, process kill or GPU control is claimed. Unknown or below 512 MiB available defers new model requests. Below 2 GiB available (including unknown/critical) permits at most one shared scheduled worker/model admission; at or above 2 GiB, at most two. Only one model inference may be admitted at once, using one slot from this shared ceiling. The policy coordinates specialist, autonomous and objective worker claims plus configured local text/semantic embedding inference; the existing deterministic core workflow scheduler and interactive system operations remain independently bounded and are not counted as worker slots. Already-running work is not killed when memory drops; new admissions wait/defer, and STOP retains its existing durable cancellation semantics. Acquired reservations release in finally, including stream disconnect, worker exception or unstarted cancelled future.
+
+Model routing preserves the owner's explicitly configured local Ollama or llama.cpp provider; conflicting configuration remains rejected, no automatic model download, provider switching, cloud fallback or fake completion. Deterministic commands bypass model admission. Resource pressure yields explicit HTTP 503 or `resource_deferred` session status, with no invented assistant reply. Semantic retrieval requested explicitly shares the same gate; lexical retrieval does not need inference. Under low/unknown memory, optional prior chat history uses a 1,200-character budget versus 2,000 normally. Current message and selected attachment remain intact within the existing maximum 2,000-character context, even when that alone exceeds the lower history budget. Existing provider token and network limits remain unchanged.
+
+Authenticated `/api/resources` includes `policy` with OS-reported `available_bytes`, source, sample time, tier, `worker_limit`, `worker_active`, `model_active`, `context_limit`, `model_allowed`, and `model_admission_reason` (available, memory_unknown, critical_memory, model_busy, worker_pressure). The worker limit is a shared application admission ceiling, not per-pool allocation or hard RAM guarantee. Public health reports configured model `resource_deferred` if RAM disallows admission; resources gives detailed reason. No secret, process ID or personal file contents are exposed by this policy.
+
+## Measured local benchmark (Windows, 2026-12-30)
+
+Identical synthetic workload: 15 independent actual Python AST structure/syntax specialist stages, same inputs, three fixed-two baseline trials versus three measured-policy trials, manual scheduler ticks, no artificial sleep or model calls. Every trial produced all 15 receipts. OS source `Windows GlobalMemoryStatusEx`.
+
+| Trial | Fixed-two elapsed (s) | Policy elapsed (s) | Fixed / policy ticks | Fixed / policy peak claimed | Policy available RAM (bytes) |
+|---|---:|---:|---:|---:|---:|
+| 1 | 0.4924 | 0.4553 | 8 / 15 | 2 / 1 | 775774208 |
+| 2 | 0.4938 | 0.4962 | 8 / 15 | 2 / 1 | 1421819904 |
+| 3 | 0.4290 | 0.7684 | 8 / 15 | 2 / 1 | 1301090304 |
+
+Median elapsed 0.4924s baseline vs 0.4962s policy. Initial available RAM 381218816 bytes; measured policy samples were all low tier. This demonstrates reduced concurrent admissions on the same workload, not a speedup, memory-usage reduction measurement, or latency guarantee. Actual service scheduler cadence may make serial work take longer. Separate actual HTTP test: Windows reported 776642560 available bytes (low, one worker, context 1200), actual specialist checklist plus two objective receipts completed, worker/model slots returned to zero. Model admission/deferral and context behavior tested with deterministic threshold/adapter fixtures; no additional live model started for this phase.

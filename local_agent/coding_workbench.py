@@ -249,6 +249,7 @@ class Workbench:
         self.lock=threading.RLock()
         self.pending={}
         self.intent_routes=None
+        self.website_routes=None
         self.abort=threading.Event()
         self.runner=Runner(lambda:self.abort.is_set() or engine.stopped())
         with engine.tx() as c:
@@ -266,6 +267,7 @@ class Workbench:
             self.pending.clear()
             if self.intent_routes is not None:
                 self.intent_routes.invalidate()
+            if self.website_routes is not None:self.website_routes.invalidate()
 
     def resume(self):
         with self.lock:
@@ -501,4 +503,6 @@ def install_workbench(app,engine,auth):
     def approve(payload:Approve): return checked(worker.approve,payload.approval_token)
     from .coding_intent import install_intent_routes
     worker.intent_routes=install_intent_routes(app,worker,auth)
+    from .website_workbench import install_website_routes
+    worker.website_routes=install_website_routes(app,worker,auth)
     return worker

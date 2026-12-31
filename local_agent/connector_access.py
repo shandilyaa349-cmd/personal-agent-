@@ -14,6 +14,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from .credential_vault import CredentialVault, VaultError
 from .github_readonly import GitHubRepositoryReader, GitHubReadError, repository_target
+from .google_metadata import GoogleMetadataReader, GoogleMetadataError, OPERATIONS, account_identifier
+from .google_resource import GoogleResourceReader, RESOURCE, resource_target
 
 
 class RepoScope(BaseModel):
@@ -28,19 +30,55 @@ class ApprovedRead(RepoScope):
     approval_token: str = Field(min_length=32, max_length=80)
 
 
+class GoogleScope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: Literal["gmail", "calendar", "drive"]
+    grant_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    account: str = Field(min_length=3, max_length=256)
+
+
+class GoogleApprovedRead(GoogleScope):
+    approval_token: str = Field(min_length=32, max_length=80)
+
+
+class GoogleResourceScope(GoogleScope):
+    resource_id: str = Field(min_length=1,max_length=200)
+
+
+class GoogleResourceApproved(GoogleResourceScope):
+    approval_token: str = Field(min_length=32,max_length=80)
+
+
+class MastodonScope(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    account: str = Field(min_length=1,max_length=30)
+
+class MastodonApproved(MastodonScope):
+    approval_token: str = Field(min_length=32,max_length=80)
+
 class ConnectorAccess:
     """Local owner authorization and STOP latch, independent of the model."""
 
-    def __init__(self, engine, *, vault=None, reader=None, clock=time.monotonic):
+    def __init__(self, engine, *, vault=None, reader=None, google_reader=None, google_resource_reader=None, clock=time.monotonic):
         self.engine = engine
         self.vault = vault if vault is not None else CredentialVault(engine.root)
         self.reader = reader if reader is not None else GitHubRepositoryReader(self.vault)
+        self.google_reader = google_reader if google_reader is not None else GoogleMetadataReader(self.vault)
+        self.google_resource_reader = google_resource_reader if google_resource_reader is not None else GoogleResourceReader(self.vault)
         self.clock = clock
         self.lock = threading.RLock()
         self.pending = {}
         self.generation = 0
         self.router = APIRouter()
         self.router.add_api_route("/api/connectors/vault", self.metadata, methods=["GET"])
+        self.router.add_api_route("/api/connectors/google/capabilities", self.google_capabilities, methods=["GET"])
+        self.router.add_api_route("/api/connectors/google/preview", self.google_preview, methods=["POST"])
+        self.router.add_api_route("/api/connectors/google/read", self.google_read, methods=["POST"])
+        self.router.add_api_route("/api/connectors/google/resources/health", self.google_resource_health, methods=["GET"])
+        self.router.add_api_route("/api/connectors/google/resources/preview", self.google_resource_preview, methods=["POST"])
+        self.router.add_api_route("/api/connectors/google/resources/read", self.google_resource_read, methods=["POST"])
+        self.router.add_api_route("/api/connectors/mastodon/preview", self.mastodon_preview, methods=["POST"])
+        self.router.add_api_route("/api/connectors/mastodon/read", self.mastodon_read, methods=["POST"])
         self.router.add_api_route("/api/connectors/github/preview", self.preview, methods=["POST"])
         self.router.add_api_route("/api/connectors/github/read", self.read, methods=["POST"])
         self.router.add_api_route("/api/connectors/vault/{grant_id}/revoke", self.revoke, methods=["POST"])
@@ -127,6 +165,123 @@ class ConnectorAccess:
                 raise HTTPException(409, "STOP or revocation observed; response discarded")
         return {**result, "status": "fetched", "credential_exposed": False}
 
+    def google_capabilities(self):
+        return {"providers": [{"provider": provider, "local_scope": values[0],
+                "destination": values[1], "oauth_scope_recommended": values[3],
+                "operation": "account_metadata", "status": "requires_owner_oauth_access_token"}
+                for provider, values in OPERATIONS.items()],
+                "network_used": False, "social": "mastodon_public_metadata_only", "oauth_provisioning": "manual_local_vault_only",
+                "write_operations": False}
+
+    @staticmethod
+    def _google_scope(req):
+        try:
+            return ("google", req.provider, req.grant_id, account_identifier(req.account))
+        except GoogleMetadataError:
+            raise HTTPException(400, "Invalid exact account identifier") from None
+
+    def google_preview(self, req: GoogleScope):
+        scope = self._google_scope(req)
+        local_scope, endpoint, fields, recommended = OPERATIONS[req.provider]
+        with self.lock:
+            self._running()
+            if not any(r["grant_id"] == req.grant_id and r["connector"] == req.provider
+                       and r["scopes"] == [local_scope] for r in self.metadata()["grants"]):
+                raise HTTPException(403, "Exact read-only provider grant required")
+            try:
+                self.vault._read_for_adapter(req.grant_id, req.provider, req.account, local_scope)
+            except VaultError:
+                raise HTTPException(403, "Exact local account grant required") from None
+            now = self.clock()
+            self.pending = {k: v for k,v in self.pending.items() if v[1] > now}
+            if len(self.pending) >= 32:
+                raise HTTPException(429, "Too many pending approvals")
+            token = secrets.token_urlsafe(32)
+            self.pending[token] = (scope, now + 90, self.generation)
+        return {"provider": req.provider, "grant_id": req.grant_id, "account": req.account,
+                "operation": "GET account metadata", "destination": endpoint, "fields": fields,
+                "oauth_scope_recommended": recommended,
+                "approval_token": token, "expires_seconds": 90, "network_used": False,
+                "authorization_note": "Only exact account identity is compared; no messages, files or events fetched."}
+
+    def google_read(self, req: GoogleApprovedRead):
+        scope = self._google_scope(req)
+        with self.lock:
+            self._running()
+            value = self.pending.pop(req.approval_token, None)
+            if value is None or value[0] != scope or value[1] <= self.clock() or value[2] != self.generation:
+                raise HTTPException(403, "Missing, expired or mismatched approval")
+            generation = self.generation
+        def aborted():
+            with self.lock:
+                return self.generation != generation or self.engine.stopped()
+        try:
+            result = self.google_reader.read(req.provider, req.grant_id, req.account, should_abort=aborted)
+        except VaultError:
+            raise HTTPException(403, "Exact local grant unavailable") from None
+        except GoogleMetadataError:
+            if aborted():
+                raise HTTPException(409, "STOP or revocation observed; response discarded") from None
+            raise HTTPException(502, "Provider metadata unavailable, denied or mismatched") from None
+        with self.lock:
+            if aborted():
+                raise HTTPException(409, "STOP or revocation observed; response discarded")
+        return result
+
+    def google_resource_health(self):
+        grants=self.metadata()["grants"]
+        return {"providers": [{"provider":p,"local_read_grants":sum(g["connector"]==p and g["scopes"]==[OPERATIONS[p][0]] for g in grants),
+                               "remote_health":"not_checked","operation":"exact_resource_metadata","oauth_scopes_recommended":list(r[2])}
+                              for p,r in RESOURCE.items()],
+                "network_used":False,"credentials_exposed":False,"writes_supported":False}
+
+    def google_resource_preview(self, req: GoogleResourceScope):
+        try:
+            endpoint,params,scopes=resource_target(req.provider,req.resource_id)
+        except GoogleMetadataError:
+            raise HTTPException(400,"Invalid exact resource ID") from None
+        # Existing owner/account grant validation and expiry mechanism.
+        base=self.google_preview(req)
+        token=base["approval_token"]
+        with self.lock:
+            original=self.pending.get(token)
+            if not original:
+                raise HTTPException(409,"Approval cancelled")
+            bound=(*original[0],req.resource_id)
+            self.pending[token]=(bound,original[1],original[2])
+        return {**base,"operation":"GET exact resource metadata","resource_id":req.resource_id,
+                "identity_destination":base["destination"],"destination":endpoint,"query":params,
+                "oauth_scopes_recommended":scopes,
+                "authorization_note":"Verify identity, then read only approved resource metadata. No bodies, attachments, downloads, events lists or writes."}
+
+    def google_resource_read(self, req: GoogleResourceApproved):
+        try:
+            resource_target(req.provider,req.resource_id)
+        except GoogleMetadataError:
+            raise HTTPException(400,"Invalid exact resource ID") from None
+        scope=(*self._google_scope(req),req.resource_id)
+        with self.lock:
+            self._running()
+            pending=self.pending.pop(req.approval_token,None)
+            if not pending or pending[0]!=scope or pending[1]<=self.clock() or pending[2]!=self.generation:
+                raise HTTPException(403,"Missing, expired or mismatched approval")
+            generation=self.generation
+        def aborted():
+            with self.lock:
+                return self.generation!=generation or self.engine.stopped()
+        try:
+            result=self.google_resource_reader.read_resource(req.provider,req.grant_id,req.account,req.resource_id,should_abort=aborted)
+        except VaultError:
+            raise HTTPException(403,"Exact local grant unavailable") from None
+        except GoogleMetadataError:
+            if aborted():
+                raise HTTPException(409,"STOP or revocation observed; response discarded") from None
+            raise HTTPException(502,"Provider resource unavailable, denied or mismatched") from None
+        with self.lock:
+            if aborted():
+                raise HTTPException(409,"STOP or revocation observed; response discarded")
+        return result
+
     def revoke(self, grant_id: str):
         if len(grant_id) != 32 or any(c not in "0123456789abcdef" for c in grant_id):
             raise HTTPException(400, "Invalid grant ID")
@@ -137,3 +292,33 @@ class ConnectorAccess:
                 raise HTTPException(503, "Local credential vault unavailable") from None
             self.invalidate()
         return {"revoked": revoked, "grant_id": grant_id, "network_used": False}
+
+
+    def mastodon_preview(self,req:MastodonScope):
+        from .social_public import handle,URL
+        try:account=handle(req.account)
+        except ValueError:raise HTTPException(422,"Use one exact local social username") from None
+        with self.lock:
+            self._running();now=self.clock()
+            self.pending={k:v for k,v in self.pending.items() if v[1]>now}
+            if len(self.pending)>=32:raise HTTPException(429,"Too many pending approvals")
+            approval=secrets.token_urlsafe(32);self.pending[approval]=(("mastodon_public",account),now+90,self.generation)
+        return {"account":account,"destination":URL,"operation":"GET public account metadata","approval_token":approval,"network_used":False,"write_performed":False}
+
+    def mastodon_read(self,req:MastodonApproved):
+        import httpx
+        from .social_public import handle,read_public_account
+        try:account=handle(req.account)
+        except ValueError:raise HTTPException(422,"Use one exact local social username") from None
+        with self.lock:
+            self._running();entry=self.pending.get(req.approval_token)
+            if not entry or entry[0]!=("mastodon_public",account) or entry[1]<=self.clock() or entry[2]!=self.generation:
+                raise HTTPException(403,"Exact fresh social read approval required")
+            self.pending.pop(req.approval_token);generation=self.generation
+        def aborted():return self.generation!=generation or self.engine.stopped()
+        try:
+            result=read_public_account(account,aborted)
+            if aborted():raise RuntimeError("Cancelled")
+            return result
+        except (ValueError,RuntimeError,httpx.HTTPError):
+            raise HTTPException(503,"Public profile unavailable, invalid, or cancelled") from None

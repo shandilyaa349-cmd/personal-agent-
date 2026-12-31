@@ -46,6 +46,10 @@ class SessionTitle(BaseModel):
 class SessionArchive(BaseModel):
     model_config = ConfigDict(extra="forbid")
     archived: bool
+class MemoryPersonalization(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+    confirm: bool = Field(strict=True)
 class MemoryEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1,max_length=2000)
@@ -93,6 +97,11 @@ class ProfilePreferences(BaseModel):
     tone: Literal["neutral","friendly","professional"]
     working_hours: WorkingHours | None = None
 
+class ResourceProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    profile: Literal["balanced","full_power"]
+    confirm: bool = Field(strict=True)
+
 class SpecialistRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: str = Field(max_length=40)
@@ -101,23 +110,28 @@ class SpecialistRequest(BaseModel):
     delay_seconds: int = Field(default=0,ge=0,le=86400)
     interval_seconds: int | None = Field(default=None,ge=60,le=86400)
     max_runs: int = Field(default=1,ge=1,le=10)
+    execution_mode: Literal["in_process","isolated_process"] = "in_process"
     idempotency_key: str | None = Field(default=None,max_length=100)
 
 def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -> FastAPI:
     engine=Engine(root or Path(os.getenv("PERSONAL_AGENT_DATA_DIR",str(Path.home()/".personal-agent-os"))))
-    sessions=SessionStore(engine)
+    from .resource_policy import ResourcePolicy, ResourceDeferred, owner_profile, save_owner_profile
+    policy=ResourcePolicy(profile=owner_profile(engine))
+    sessions=SessionStore(engine,policy)
     from .phone_bridge import PhoneBridge, install_phone_owner
     phone_bridge=PhoneBridge(engine,sessions) if enable_phone_bridge else None
     control_lock=threading.RLock()
     stop_incomplete=False
     from .specialists import Specialists
-    specialists=Specialists(engine)
+    specialists=Specialists(engine,policy)
     from .autonomous import AutonomousRuns, install_autonomous
-    autonomous=AutonomousRuns(engine)
+    autonomous=AutonomousRuns(engine,policy)
     from .goal_insights import GoalInsights, install_insights
     insights=GoalInsights(engine)
     from .connector_access import ConnectorAccess
     connector_access=ConnectorAccess(engine)
+    from .local_image import LocalImageService
+    local_image=LocalImageService(engine,policy=policy)
     @contextlib.asynccontextmanager
     async def lifespan(application):
         async def scheduler():
@@ -145,17 +159,31 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             await asyncio.to_thread(desktop_editor.stop)
             await asyncio.to_thread(computer_fixture.stop)
             await asyncio.to_thread(coding_workbench.stop)
+            local_image.invalidate()
             runner.cancel()
             specialist_runner.cancel()
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
             specialists.close()
             with contextlib.suppress(asyncio.CancelledError): await runner
             from .browser_session import invalidate_sessions
-            invalidate_sessions(application)
+            from .browser_transaction import invalidate_transaction_sessions
+            from .browser_public_render import invalidate_public_render
+            from .external_downloads import invalidate_external_files
+            try:
+                invalidate_external_files(application)
+            finally:
+                try:
+                    invalidate_public_render(application)
+                finally:
+                    try:
+                        invalidate_transaction_sessions(application)
+                    finally:
+                        invalidate_sessions(application)
     app=FastAPI(title="Personal Agent",lifespan=lifespan)
     app.state.engine=engine
     app.state.phone_bridge=phone_bridge
     app.state.connector_access=connector_access
+    app.state.local_image=local_image
     from .security_headers import PrivateAPIHeaders
     app.add_middleware(PrivateAPIHeaders)
     @app.exception_handler(RequestValidationError)
@@ -176,7 +204,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         except KeyError: raise HTTPException(404,"Task not found")
         except RuntimeError as e: raise HTTPException(409,str(e))
     model_state={}
-    def choose_model():
+    def configured_model_choice():
         ollama_model=ollama.configured_model()
         llama_model=llama.configured_model()
         if ollama_model and llama_model:
@@ -184,10 +212,19 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         if ollama_model: return ("ollama",ollama_model,ollama.draft)
         if llama_model: return ("llama.cpp",llama_model,llama.draft)
         return None
+    def choose_model():
+        choice=configured_model_choice()
+        if choice is None:return None
+        provider,model,draft=choice
+        def guarded_draft(*args,**kwargs):
+            token=policy.try_model()
+            try:return draft(*args,**kwargs)
+            finally:policy.release(token)
+        return provider,model,guarded_draft
     @app.get("/api/specialists/jobs",dependencies=[Depends(auth)])
     def specialist_list(): return call(specialists.list)
     @app.post("/api/specialists/jobs",dependencies=[Depends(auth)])
-    def specialist_create(req:SpecialistRequest): return call(specialists.create,req.role,req.items,req.artifact_id,req.delay_seconds,req.interval_seconds,req.max_runs,req.idempotency_key)
+    def specialist_create(req:SpecialistRequest): return call(specialists.create,req.role,req.items,req.artifact_id,req.delay_seconds,req.interval_seconds,req.max_runs,req.idempotency_key,req.execution_mode)
     @app.get("/api/specialists/jobs/{jid}",dependencies=[Depends(auth)])
     def specialist_get(jid:str): return call(specialists.get,jid)
     @app.post("/api/specialists/jobs/{jid}/cancel",dependencies=[Depends(auth)])
@@ -237,12 +274,13 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
         mid,prompt=await asyncio.to_thread(call,sessions.begin,sid,req.text,req.attachment_id)
         def event(name,value): return "event: "+name+"\ndata: "+json.dumps(value,ensure_ascii=True)+"\n\n"
         async def generate():
-            stream=None;pending=None;finished=False;answer="";status="model_unavailable";deadline=time.monotonic()+45
+            stream=None;pending=None;finished=False;answer="";status="model_unavailable";model_token=None;deadline=time.monotonic()+45
             try:
                 yield event("start",{"session_id":sid,"user_id":mid})
                 choice=choose_model()
                 if choice:
                     provider,model,_=choice
+                    model_token=policy.try_model()
                     stream=model_stream(provider,model,prompt)
                     while True:
                         if not await asyncio.to_thread(sessions.active,sid,mid) or await request.is_disconnected():
@@ -260,20 +298,26 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 result=await asyncio.to_thread(sessions.finish,sid,mid,answer if status=="completed" else None,status)
                 finished=True
                 yield event("done",result)
+            except ResourceDeferred:
+                result=await asyncio.to_thread(sessions.finish,sid,mid,None,"resource_deferred")
+                finished=True;yield event("done",result)
             except (ValueError,httpx.HTTPError,RuntimeError,TimeoutError):
                 result=await asyncio.to_thread(sessions.finish,sid,mid,None,"model_unavailable")
                 finished=True;yield event("done",result)
             except KeyError:
                 finished=True;yield event("error",{"detail":"Session no longer exists"})
             finally:
-                if pending and not pending.done():
-                    pending.cancel()
-                    with contextlib.suppress(asyncio.CancelledError,Exception):await pending
-                if stream is not None:
-                    with contextlib.suppress(Exception):await stream.aclose()
-                if not finished:
-                    # Synchronous bounded transaction survives ASGI cancellation scope.
-                    with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
+                try:
+                    if pending and not pending.done():
+                        pending.cancel()
+                        with contextlib.suppress(asyncio.CancelledError,Exception):await pending
+                    if stream is not None:
+                        with contextlib.suppress(asyncio.CancelledError,Exception):await stream.aclose()
+                finally:
+                    if model_token is not None:policy.release(model_token)
+                    if not finished:
+                        # Synchronous bounded transaction survives ASGI cancellation scope.
+                        with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
         def cleanup():
             if sessions.active(sid,mid):
                 with contextlib.suppress(Exception):sessions.finish(sid,mid,None,"interrupted")
@@ -289,21 +333,25 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 answer=draft_fn(prompt,model)
                 status="completed"
                 model_state[(provider,model)]="responded"
+        except ResourceDeferred:
+            status="resource_deferred"
         except (ValueError,httpx.HTTPError,RuntimeError):
             status="model_unavailable"
         return call(sessions.finish,sid,mid,answer,status)
     @app.post("/api/chat",dependencies=[Depends(auth)])
     @app.post("/api/ai/draft",dependencies=[Depends(auth)])
-    def ai_draft(req:TaskRequest):
+    def ai_draft(req:TaskRequest,request:Request):
         if engine.stopped(): raise HTTPException(409,"Emergency stop active")
         try:
             choice=choose_model()
             if not choice: raise HTTPException(503,"Local model not configured")
             provider,model,draft_fn=choice
-            answer=draft_fn(req.text,model)
+            prompt=engine.personalized_chat_prompt(req.text,policy.context_budget()) if request.url.path=="/api/chat" else req.text
+            answer=draft_fn(prompt,model)
             model_state[(provider,model)]="responded"
             if engine.stopped(): raise HTTPException(409,"Emergency stop active; draft discarded")
             return {"draft":answer,"model":model,"executed":False,"provider":provider}
+        except ResourceDeferred as e: raise HTTPException(503,str(e))
         except ValueError as e: raise HTTPException(400,str(e))
         except (httpx.HTTPError,RuntimeError):
             model_state[(provider,model)]="unreachable_or_invalid"
@@ -335,6 +383,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 if any(p[1] not in ("remember","note","list_memory","reminder","document","email_draft","workspace_list","workspace_read","workspace_create") for p in prepared):
                     raise ValueError("Proposed action not allowed")
                 source=provider
+            except ResourceDeferred as e:
+                raise HTTPException(503,str(e))
             except (ValueError,RuntimeError,httpx.HTTPError):
                 raise HTTPException(422,"Local model did not produce a valid safe plan")
         if engine.stopped(): raise HTTPException(409,"Emergency stop active")
@@ -343,24 +393,31 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     def health():
         provider=None
         try:
-            choice=choose_model()
+            choice=configured_model_choice()
             if choice:
                 provider,model,_=choice
-                state=model_state.get((provider,model),"not_checked")
+                state=model_state.get((provider,model),"not_checked") if policy.snapshot()["model_allowed"] else "resource_deferred"
             else: state="disabled"
         except ValueError: state="invalid_configuration"
-        return {"status":"ok","version":"0.9.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
+        return {"status":"ok","version":"1.2.0-candidate","mode":"deterministic-local","stopped":engine.stopped(),"model_status":state,"model_provider":provider}
     @app.get("/api/resources",dependencies=[Depends(auth)])
     def resources():
         from .resource_report import collect_resources
         result=collect_resources(engine.root)
+        result["policy"]=policy.snapshot()
         with specialists.lock:
             result["workers"]={"specialist_running":sum(not f.done() for f in specialists.futures),
-                               "specialist_limit":2,"scheduler_process":"local only",
+                               "specialist_limit":result["policy"]["worker_limit"],"scheduler_process":"local only",
                                "always_on_cloud":False}
         result["workers"]["autonomous_run_states"]=autonomous.metrics()["run_states"]
         result["workers"]["autonomous_step_states"]=autonomous.metrics()["step_states"]
         return result
+    @app.get("/api/resources/profile",dependencies=[Depends(auth)])
+    def resource_profile(): return policy.snapshot()
+    @app.put("/api/resources/profile",dependencies=[Depends(auth)])
+    def update_resource_profile(req:ResourceProfileRequest):
+        if req.confirm is not True:raise HTTPException(400,"Explicit owner confirmation required")
+        with control_lock:return call(save_owner_profile,engine,policy,req.profile)
     @app.get("/api/dashboard",dependencies=[Depends(auth)])
     def dashboard(): return engine.dashboard()
     @app.post("/api/task",dependencies=[Depends(auth)])
@@ -391,6 +448,12 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     def approve(task_id:str): return call(engine.approve,task_id)
     @app.post("/api/tasks/{task_id}/cancel",dependencies=[Depends(auth)])
     def cancel(task_id:str): return call(engine.cancel,task_id)
+    @app.get("/api/memory/personalization",dependencies=[Depends(auth)])
+    def memory_personalization(): return call(engine.memory_personalization)
+    @app.put("/api/memory/personalization",dependencies=[Depends(auth)])
+    def update_memory_personalization(req:MemoryPersonalization):
+        if req.confirm is not True:raise HTTPException(400,"Explicit owner confirmation required")
+        return call(engine.set_memory_personalization,req.enabled)
     @app.get("/api/memory/search",dependencies=[Depends(auth)])
     def search(q:str=Query(min_length=1,max_length=200)): return call(engine.search_memory,q)
     @app.get("/api/memory/manage",dependencies=[Depends(auth)])
@@ -425,6 +488,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("owned_computer_fixture", computer_fixture.stop),
                 ("coding_workbench", coding_workbench.stop),
                 ("connector_approval", connector_access.invalidate),
+                ("local_image_approval", local_image.invalidate),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
                 ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
             ):
@@ -467,6 +531,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .audit_snapshot import install_audit_snapshot
     install_audit_snapshot(app,engine,auth)
     app.include_router(connector_access.router,dependencies=[Depends(auth)])
+    app.include_router(local_image.router,dependencies=[Depends(auth)])
     from .mcp_local import install_mcp
     from .custom_skills import install_custom_skills
     local_review=install_mcp(app,engine,auth)
@@ -479,10 +544,10 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     install_local_pages(app,engine,auth)
     from .project_retrieval import install_retrieval
     from .project_facts import install_facts
-    retrieval=install_retrieval(app,engine,auth,local_review)
+    retrieval=install_retrieval(app,engine,auth,local_review,policy)
     install_facts(app,engine,auth,retrieval)
     from .objectives import ObjectiveStore, install_objectives
-    objectives=ObjectiveStore(engine,app)
+    objectives=ObjectiveStore(engine,app,policy)
     install_objectives(app,objectives,auth,call,choose_model)
     from .project_research_reports import install_research_reports
     install_research_reports(app,engine,auth,local_review)

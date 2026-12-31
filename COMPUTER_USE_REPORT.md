@@ -6,3 +6,11 @@ Actual Windows owned Scratch Note one-prompt reviewed launch, click, keyboard ty
 ## v1.0 autonomous workspace candidate update
 
 Actual owned Scratch Note workflow review -> dedicated Windows launch -> checkbox/native keyboard -> exact registered export -> verified close. Externally closed exact HWND absence verified; replay denied and fresh session. STOP pending and resume denial until cleanup proof.
+
+## v1.1 production-hardening update
+
+Prior owned native keyboard/click/scroll/takeover preserved. Actual isolated child process not unrestricted desktop control. New package acceptance pending. Stable preserved.
+
+## v1.2 Full Power update
+
+Prior actual owned native fixture click/keyboard/export/cleanup retained. Actual external browser snapshot pinned source and shared resource safeguards. General arbitrary native app control not verified.

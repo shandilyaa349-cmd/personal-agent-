@@ -14,8 +14,8 @@ from . import launch
 
 ROOT=Path(__file__).resolve().parent.parent
 HOST="127.0.0.1"
-DEFAULT_PORT=8781
-PREVIEW_NAME="PersonalAgentOS-preview-v11"
+DEFAULT_PORT=8783
+PREVIEW_NAME="PersonalAgentOS-preview-v13"
 
 
 def preview_data_dir():
@@ -39,18 +39,27 @@ def test_data_dir(value):
     return target
 
 
-def environment(local_model=False):
+def environment(local_model=False,local_image=False):
     source=os.environ
     env={k:v for k,v in source.items() if not k.upper().startswith(("PERSONAL_AGENT_","ANSU_"))}
+    profile=source.get("PERSONAL_AGENT_RESOURCE_PROFILE")
+    if profile is not None:
+        if profile not in ("balanced","full_power"):raise RuntimeError("Invalid resource profile")
+        env["PERSONAL_AGENT_RESOURCE_PROFILE"]=profile
     if local_model:
         # Only the existing explicitly started loopback llama.cpp provider may be handed in.
         for name in ("PERSONAL_AGENT_LLAMA_MODEL","PERSONAL_AGENT_LLAMA_API_KEY_FILE"):
             value=source.get(name)
             if not value:raise RuntimeError("Optional local model launcher is not configured.")
             env[name]=value
-        port=source.get("PERSONAL_AGENT_STREAM_LLAMA_PORT","18085")
-        if port!="18085":raise RuntimeError("Preview model must use isolated loopback port 18085.")
+        port=source.get("PERSONAL_AGENT_STREAM_LLAMA_PORT","18087")
+        if port!="18087":raise RuntimeError("Preview model must use isolated loopback port 18087.")
         env["PERSONAL_AGENT_STREAM_LLAMA_PORT"]=port
+    if local_image:
+        for name in ('PERSONAL_AGENT_IMAGE_ENABLED','PERSONAL_AGENT_IMAGE_LICENSE_ACK','PERSONAL_AGENT_IMAGE_CHECKPOINT'):
+            value=source.get(name)
+            if not value:raise RuntimeError('Optional local image provider is not configured.')
+            env[name]=value
     return env
 
 
@@ -69,16 +78,17 @@ def ready(proc,url,timeout=25):
 
 
 def main():
-    parser=argparse.ArgumentParser(description="Start isolated Personal Agent v1.0 candidate")
+    parser=argparse.ArgumentParser(description="Start isolated Personal Agent v1.2 candidate")
     parser.add_argument("--no-browser",action="store_true")
     parser.add_argument("--port",type=int,default=DEFAULT_PORT)
     parser.add_argument("--test-data-dir",help="Disposable synthetic acceptance directory only")
     parser.add_argument("--local-model",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--phone-bridge",action="store_true",help="Explicitly enable pinned private USB-only localhost phone TLS service.")
+    parser.add_argument("--local-image",action="store_true",help="Explicit opt-in for preconfigured local licensed ComfyUI provider; no download.")
     args=parser.parse_args()
     try:
         if os.name!="nt":raise RuntimeError("Windows candidate requires Windows.")
-        if not 1024<=args.port<=65535 or args.port in (8765,8081,11434,18083,18084,18085,18787,8779,8780):
+        if not 1024<=args.port<=65535 or args.port in (8765,8081,11434,18083,18084,18087,18787,8779,8780,8781,18085,8782,18086):
             raise ValueError("Select an isolated preview port, not a stable/model port.")
         if args.test_data_dir and not args.no_browser:raise ValueError("Acceptance directory requires --no-browser.")
         directory=test_data_dir(args.test_data_dir) if args.test_data_dir else preview_data_dir()
@@ -89,7 +99,7 @@ def main():
             raise RuntimeError("Preview port occupied; no other process was stopped.")
         directory.mkdir(parents=True,exist_ok=True)
         url=f"http://{HOST}:{args.port}/"
-        proc=subprocess.Popen([str(runtime),"-m","local_agent","--data-dir",str(directory),"--port",str(args.port)]+(["--phone-bridge"] if args.phone_bridge else []),cwd=ROOT,env=environment(args.local_model))
+        proc=subprocess.Popen([str(runtime),"-m","local_agent","--data-dir",str(directory),"--port",str(args.port)]+(["--phone-bridge"] if args.phone_bridge else []),cwd=ROOT,env=environment(args.local_model,args.local_image))
         try:
             if not ready(proc,url):raise RuntimeError("Isolated preview was not ready.")
             print("Candidate dashboard: "+url,flush=True)

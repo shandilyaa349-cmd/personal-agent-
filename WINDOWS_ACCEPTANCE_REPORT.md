@@ -6,3 +6,11 @@ v0.9 native portable exact 9964a0e passed twice. New v0.10 separate 8780 and mod
 ## v1.0 autonomous workspace candidate update
 
 v1.0 isolated portable paths and preview ports 8781 / model 18085. Actual independent owned native/browser tests and visible generated tool UI passed; final exact-source package acceptance pending. v0.10 and stable untouched.
+
+## v1.1 production-hardening update
+
+New v1.1 isolated port 8782, data preview-v12, optional model port 18086, prior stable/feeds untouched. Actual independent scoped worker and headed Chrome per-component acceptance; exact final package and browser companion acceptance pending.
+
+## v1.2 Full Power update
+
+Isolated v1.2 preview 8783, preview-v13 private data, optional model port 18087, prior stable/current v1.1 untouched. Actual component Chromium and native child, full exact portable candidate final receipt.

@@ -92,7 +92,7 @@ jobs:
           test -n "$apk"
           test "$(printf '%s\n' "$apk" | wc -l)" -eq 1
           "$sdk_root/build-tools/36.0.0/aapt2" dump badging "$apk" > android/app/build/outputs/apk/debug/ci-apk-badging.txt
-          grep -F "package: name='com.aman.personalagent.candidate.v11'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
+          grep -F "package: name='com.aman.personalagent.candidate.v13'" android/app/build/outputs/apk/debug/ci-apk-badging.txt
           "$sdk_root/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" | tee android/app/build/outputs/apk/debug/ci-apk-signature.txt
           (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > ci-apk-sha256.txt)
           printf '%s\n' "$GITHUB_SHA" > android/app/build/outputs/apk/debug/ci-source-sha.txt
@@ -141,7 +141,7 @@ jobs:
         run: |
 
           test -x "$PERSONAL_AGENT_CHROMIUM_PATH"
-          python -m unittest local_agent.tests.test_browser_lab local_agent.tests.test_browser_session local_agent.tests.test_browser_journey -v
+          python -m unittest local_agent.tests.test_browser_lab local_agent.tests.test_browser_session local_agent.tests.test_browser_journey local_agent.tests.test_browser_transaction local_agent.tests.test_browser_public_render local_agent.tests.test_website_workbench -v
           export CHROMIUM_PATH="$PERSONAL_AGENT_CHROMIUM_PATH"
           python web/tests/stream_browser_smoke.py
           python web/tests/secure_controls_smoke.py
@@ -158,6 +158,12 @@ jobs:
           python web/tests/workspace_resize_smoke.py
           python web/tests/generated_tools_smoke.py
           python web/tests/interactive_download_smoke.py
+          python web/tests/workbench_experience_smoke.py
+          python web/tests/isolated_worker_ui_smoke.py
+          python web/tests/artifact_workspace_smoke.py
+          python web/tests/registry_batch_smoke.py
+          python web/tests/public_render_ui_smoke.py
+          python web/tests/website_workbench_ui_smoke.py
 
   android-emulator:
     if: github.event_name != 'schedule'
@@ -233,7 +239,7 @@ jobs:
           test -f "$app_apk" && test -f "$test_apk"
           "$sdk_root/build-tools/36.0.0/apksigner" verify "$app_apk"
           "$sdk_root/build-tools/36.0.0/apksigner" verify "$test_apk"
-          "$sdk_root/build-tools/36.0.0/aapt2" dump badging "$app_apk" | grep -F "package: name='com.aman.personalagent.candidate.v11'"
+          "$sdk_root/build-tools/36.0.0/aapt2" dump badging "$app_apk" | grep -F "package: name='com.aman.personalagent.candidate.v13'"
           "$adb" -s "$serial" install -r "$app_apk"
           "$adb" -s "$serial" install -r -t "$test_apk"
           python ../desktop/android_remote_task_fixture.py --serial "$serial" --confirm-disposable-fixture --evidence "$RUNNER_TEMP/android-remote-task-evidence.json"

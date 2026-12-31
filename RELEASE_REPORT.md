@@ -6,3 +6,15 @@ v0.10 candidate, branch development/v0.10-dot-workspace. Base exact 9964a0e5047a
 ## v1.0 autonomous workspace candidate update
 
 V1.0 staged candidate separate development/v1.0-autonomous-workspace; base actual v0.10 3bda85b hosted 6/6. Current definition-scoped ledger 19 verified, 57 partial, 6 not started, 6 blocked = 88; full vendor parity not claimed. Real test workstreams independent; exact final integrated CI/packaged native acceptance and APK hash pending. Stable and older green branches untouched.
+
+## v1.1 production-hardening update
+
+v1.1 branch development/v1.1-production-hardening from verified fbb11ac8ea917f5673373e57576367eafffb0d27, v1.0 CI 52814267156 green. All six missing bounded implementations, 19 verified/63 partial/6 blocked/0 missing. No full parity or production GO; final exact commit CI and package checksums in separate release receipt.
+
+Actual integrated local backend regression (including real browser transaction cases): 329 discovered, 318 passed, 11 skipped, zero failures in 271.789 seconds. Two additional public social tests passed independently and actual public endpoint read returned matching profile, after main discovery began. Exact hosted CI is the source of final release state.
+
+## v1.2 Full Power update
+
+Same authorized development/v1.1-production-hardening branch from 60612c8d1a03e6a32694fb2d51b37ebcdf81c4af CI 52819699283. Five definition-scoped verified additions at initial checkpoint. 24 verified, 58 partial, 6 blocked; later integrated UI checks may add verified scopes only if passed. No full parity or production GO. Exact final SHA/CI/artifacts in final receipt.
+
+Integrated browser acceptance: actual privacy opt-in/off and Full Power owner confirmation, live Companies House registry search + separately approved Excel batch, live IANA preview screenshot with approved next navigation, generated PDF canvas/CSV editing, original website actual approval/download all passed. B04/E06 now verified for defined scopes, total 26 verified / 56 partial / 6 blocked.

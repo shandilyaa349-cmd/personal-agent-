@@ -1,0 +1,53 @@
+{
+  "actual_public_downloads": [
+    {
+      "artifact_id": "8bf6337224aa469c8016d772a7193350",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc2606.txt",
+      "kind": "text",
+      "source_mime": "text/plain",
+      "size_bytes": 8008,
+      "sha256": "b6869c8984701701bc2e6973b6ffc750d497f845cc1a65a106e9301590a13ab0",
+      "created_at_utc": "2026-12-30T19:45:53.273734+00:00",
+      "filename": "external-8bf6337224aa.txt",
+      "download_url": "/api/browser-lab/external-file/8bf6337224aa469c8016d772a7193350/download",
+      "untrusted_external": true,
+      "generated_artifact": false,
+      "download_only": true,
+      "rendered": false,
+      "safety_scanned": false,
+      "status": "registered_verified_external_download",
+      "hash_readback_verified": true,
+      "content_kind_checked": true,
+      "external_fetches": 1,
+      "credentials_used": false,
+      "redirect_followed": false
+    },
+    {
+      "artifact_id": "6eea1c9e25ce43e189be84674f669f6a",
+      "source_url": "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
+      "kind": "pdf",
+      "source_mime": "application/pdf",
+      "size_bytes": 13264,
+      "sha256": "3df79d34abbca99308e79cb94461c1893582604d68329a41fd4bec1885e6adb4",
+      "created_at_utc": "2026-12-30T19:45:53.498301+00:00",
+      "filename": "external-6eea1c9e25ce.pdf",
+      "download_url": "/api/browser-lab/external-file/6eea1c9e25ce43e189be84674f669f6a/download",
+      "untrusted_external": true,
+      "generated_artifact": false,
+      "download_only": true,
+      "rendered": false,
+      "safety_scanned": false,
+      "status": "registered_verified_external_download",
+      "hash_readback_verified": true,
+      "content_kind_checked": true,
+      "external_fetches": 1,
+      "credentials_used": false,
+      "redirect_followed": false
+    }
+  ],
+  "encrypted_backup_restore": "passed",
+  "restored_exact_bytes": 2,
+  "stopped_after_restore": true,
+  "owner_token_rotated": true,
+  "tampered_hash_rejected": true
+}

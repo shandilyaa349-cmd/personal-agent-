@@ -160,7 +160,8 @@ class _Reader:
         raise RuntimeError("Response exceeds byte limit")
 
 
-def _response(sock, deadline):
+def _response(sock, deadline, *, allowed_types=(b'text/html',b'application/xhtml+xml'),
+              max_bytes=MAX_BYTES,allow_attachment=False,return_type=False):
     reader = _Reader(sock, deadline)
     status = reader.line(MAX_HEADERS)
     match = re.match(rb"HTTP/1\.[01] (\d{3})(?: |$)", status)
@@ -186,12 +187,13 @@ def _response(sock, deadline):
             raise RuntimeError("Ambiguous HTTP response headers")
         headers[name] = value.strip()
     content_type = headers.get(b"content-type", b"").split(b";", 1)[0].lower()
-    if content_type not in (b"text/html", b"application/xhtml+xml"):
-        raise RuntimeError("Only HTML responses are supported")
+    if content_type not in allowed_types:
+        raise RuntimeError("Unsupported HTTP content type")
     if headers.get(b"content-encoding", b"identity").lower() != b"identity":
         raise RuntimeError("Compressed content is not supported")
-    if headers.get(b"content-disposition", b"").lower().startswith(b"attachment"):
+    if not allow_attachment and headers.get(b"content-disposition", b"").lower().startswith(b"attachment"):
         raise RuntimeError("Downloads are not supported")
+    def finish(body):return (content_type.decode("ascii"),body) if return_type else body
     transfer = headers.get(b"transfer-encoding")
     length = headers.get(b"content-length")
     if transfer is not None:
@@ -209,8 +211,8 @@ def _response(sock, deadline):
                 # Reject trailers; no further processing.
                 if reader.line(min(1024, framing_budget)):
                     raise RuntimeError("HTTP trailers are not supported")
-                return bytes(body)
-            if len(body) + size > MAX_BYTES:
+                return finish(bytes(body))
+            if len(body) + size > max_bytes:
                 raise RuntimeError("Response exceeds byte limit")
             body.extend(reader.exact(size))
             if reader.exact(2) != b"\r\n":
@@ -219,10 +221,10 @@ def _response(sock, deadline):
         if not re.fullmatch(rb"\d+", length) or len(length) > 10:
             raise RuntimeError("Invalid response length")
         size = int(length)
-        if size > MAX_BYTES:
+        if size > max_bytes:
             raise RuntimeError("Response exceeds byte limit")
-        return reader.exact(size)
-    return reader.eof(MAX_BYTES)
+        return finish(reader.exact(size))
+    return finish(reader.eof(max_bytes))
 
 
 class _Text(HTMLParser):
@@ -321,8 +323,8 @@ def _check_stop(should_stop):
         raise _ResearchStopped("Emergency stop active; request not started")
 
 
-def _research_single(url: str, deadline: float, *, should_stop: Callable[[], bool] | None = None, collect_links: bool = False) -> dict:
-    """Internal fetch with absolute caller-specified deadline."""
+def _fetch_document(url: str, deadline: float, *, should_stop: Callable[[], bool] | None = None) -> tuple[str,bytes]:
+    """One pinned TLS GET of bounded HTML bytes; no remote browser or redirect."""
     host, path, canonical = _validate_url(url)
     try:
         _check_stop(should_stop)
@@ -338,6 +340,18 @@ def _research_single(url: str, deadline: float, *, should_stop: Callable[[], boo
             html = _response(sock, deadline)
     except (OSError, ssl.SSLError) as exc:
         raise RuntimeError("Unable to fetch public HTTPS page") from exc
+    _check_stop(should_stop)
+    return canonical,html
+
+
+def fetch_public_document(url: str, *, should_stop: Callable[[], bool] | None = None) -> tuple[str,bytes]:
+    """Raw bounded external document for the approved inert rendered snapshot only."""
+    return _fetch_document(url,time.monotonic()+TIMEOUT_SECONDS,should_stop=should_stop)
+
+
+def _research_single(url: str, deadline: float, *, should_stop: Callable[[], bool] | None = None, collect_links: bool = False) -> dict:
+    """Internal fetch with absolute caller-specified deadline."""
+    canonical,html=_fetch_document(url,deadline,should_stop=should_stop)
     decoded=html.decode("utf-8",errors="replace")
     parser = _Text()
     parser.feed(decoded)
@@ -356,6 +370,30 @@ def _research_single(url: str, deadline: float, *, should_stop: Callable[[], boo
 def research_public(url: str, *, should_stop: Callable[[], bool] | None = None) -> dict:
     """Fetch a single approved URL. Returned excerpt is untrusted webpage data."""
     return _research_single(url, time.monotonic() + TIMEOUT_SECONDS, should_stop=should_stop)
+
+
+def fetch_public_file(url: str, mime: str, *, should_stop: Callable[[],bool] | None = None) -> tuple[str,str,bytes]:
+    """One explicit pinned public PDF/text GET. No cookies, redirects or proxy."""
+    if mime not in ("application/pdf","text/plain"):
+        raise ValueError("File media kind outside allowed scope")
+    host,path,canonical=_validate_url(url)
+    deadline=time.monotonic()+TIMEOUT_SECONDS
+    try:
+        _check_stop(should_stop)
+        ip=_resolve(host,deadline)
+        _check_stop(should_stop)
+        with _connect(host,ip,deadline) as sock:
+            _check_stop(should_stop)
+            sock.settimeout(_remaining(deadline))
+            sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
+                          f"User-Agent: PersonalAgentOS/0.3 (read-only file retrieval)\r\nAccept: {mime}\r\n"
+                          "Accept-Encoding: identity\r\nConnection: close\r\n\r\n").encode("ascii"))
+            received,body=_response(sock,deadline,allowed_types=(mime.encode("ascii"),),
+                                    max_bytes=MAX_BYTES,allow_attachment=True,return_type=True)
+    except (OSError,ssl.SSLError) as exc:
+        raise RuntimeError("Unable to fetch approved public file") from exc
+    _check_stop(should_stop)
+    return canonical,received,body
 
 
 def validate_research_urls(urls: list[str]) -> list[str]:

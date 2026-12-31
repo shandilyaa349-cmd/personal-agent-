@@ -7,7 +7,7 @@ import re
 import threading
 import time
 import uuid
-from urllib.parse import urljoin,urlsplit
+from urllib.parse import urljoin,urlsplit,quote_plus
 from fastapi import APIRouter,Depends,HTTPException
 from pydantic import BaseModel,ConfigDict,Field,StrictBool
 
@@ -30,6 +30,64 @@ class DiscoveryInput(BaseModel):
 class DiscoveryRun(DiscoveryInput):
     approval_id:str=Field(min_length=43,max_length=43)
     confirm:StrictBool
+
+
+_REGISTRY_HOST="find-and-update.company-information.service.gov.uk"
+class RegistrySearchInput(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    query:str=Field(min_length=2,max_length=80)
+class RegistrySearchRun(RegistrySearchInput):
+    approval_id:str=Field(min_length=43,max_length=43)
+    confirm:StrictBool
+
+def registry_scope(body):
+    try:q=safe_text(body.query)
+    except ValueError:raise HTTPException(400,"Use non-sensitive company search words") from None
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .&'()-]{1,79}",q) or not any(ch.isalpha() for ch in q):
+        raise HTTPException(400,"Use a public company name or topic, not credentials or personal identifiers")
+    path="/search/companies?q="+quote_plus(q,safe="")
+    return {"url":"https://"+_REGISTRY_HOST+path,"host":_REGISTRY_HOST,"question":q,"method":"GET",
+            "candidate_policy":"exact_registry_company_links_only","follow_links":False,"registry_search":True}
+
+def _registry_fetch(scope,stopped):
+    """Only internally formed one-query Companies House public search GET."""
+    expected=registry_scope(RegistrySearchInput(query=scope["question"]))
+    if scope!=expected:raise ValueError("Invalid registry search scope")
+    deadline=time.monotonic()+research.TIMEOUT_SECONDS
+    research._check_stop(stopped)
+    ip=research._resolve(_REGISTRY_HOST,deadline)
+    research._check_stop(stopped)
+    path="/search/companies?q="+quote_plus(scope["question"],safe="")
+    with research._connect(_REGISTRY_HOST,ip,deadline) as sock:
+        research._check_stop(stopped)
+        sock.settimeout(research._remaining(deadline))
+        sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {_REGISTRY_HOST}\r\n"
+                      "User-Agent: PersonalAgentOS (read-only company registry search)\r\n"
+                      "Accept: text/html, application/xhtml+xml\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n").encode("ascii"))
+        raw=research._response(sock,deadline)
+    research._check_stop(stopped)
+    html=raw.decode("utf8",errors="replace")
+    parser=research._Text();parser.feed(html);parser.close()
+    links=research._Links();links.feed(html);links.close()
+    from datetime import datetime,timezone
+    return {"url":scope["url"],"title":research._clean(parser.title,300),"excerpt":research._clean(parser.body,4000),"status":"fetched",
+            "fetched_at_utc":datetime.now(timezone.utc).isoformat(),"raw_body_sha256":hashlib.sha256(raw).hexdigest(),
+            "links":links.items,"links_truncated":links.total>len(links.items)}
+
+def registry_candidates(scope,links):
+    if not isinstance(links,list) or len(links)>128:raise RuntimeError("Invalid registry result links")
+    results=[];seen=set()
+    for item in links:
+        if not isinstance(item,dict):continue
+        href=item.get("href");label=item.get("label")
+        if not isinstance(href,str) or not isinstance(label,str) or not label.strip() or len(label)>160:continue
+        if href.startswith("https://"+_REGISTRY_HOST+"/"):href=href[len("https://"+_REGISTRY_HOST):]
+        if not re.fullmatch(r"/company/[A-Z0-9]{8}",href) or href in seen:continue
+        if any(ord(c)<32 or 127<=ord(c)<=159 for c in label):continue
+        seen.add(href)
+        results.append({"url":"https://"+_REGISTRY_HOST+href,"label":label,"href":href,
+                        "seed_url":scope["url"],"status":"unfetched","needs_new_approval":True,"untrusted_content":True})
+    return results[:20],len(results)>20
 
 
 def scope_of(body):
@@ -92,13 +150,13 @@ class SourceDiscoveries:
             raise HTTPException(409,"Source discovery cancelled")
 
     def preview(self,pid,body):
-        scope=scope_of(body)
+        scope=registry_scope(body) if isinstance(body,RegistrySearchInput) else scope_of(body)
         with self.engine.tx() as c:self._project(c,pid)
         return {"scope":scope,"approval_required":True,"network_used":False,"executed":False,
                 **self.review.issue(SCOPE,{"project_id":pid,"scope":scope})}
 
     def run(self,pid,body):
-        scope=scope_of(body)
+        scope=registry_scope(body) if isinstance(body,RegistrySearchInput) else scope_of(body)
         if not self.slot.acquire(blocking=False):raise HTTPException(429,"Source discovery busy")
         try:
             with self.engine.tx() as c:
@@ -116,7 +174,7 @@ class SourceDiscoveries:
             try:
                 if stopped():raise research._ResearchStopped("STOP")
                 result["network_attempted"]=True
-                fetched=research._research_single(scope["url"],time.monotonic()+research.TIMEOUT_SECONDS,
+                fetched=_registry_fetch(scope,stopped) if scope.get("registry_search") else research._research_single(scope["url"],time.monotonic()+research.TIMEOUT_SECONDS,
                                                  should_stop=stopped,collect_links=True)
                 if stopped():raise research._ResearchStopped("STOP")
                 if (fetched.get("url")!=scope["url"] or fetched.get("status")!="fetched"
@@ -125,7 +183,7 @@ class SourceDiscoveries:
                     or not isinstance(fetched.get("title"),str) or len(fetched["title"])>300
                     or not isinstance(fetched.get("fetched_at_utc"),str) or len(fetched["fetched_at_utc"])>50):
                     raise RuntimeError("Invalid seed source result")
-                links,truncated=candidates(scope,fetched.get("links"))
+                links,truncated=(registry_candidates if scope.get("registry_search") else candidates)(scope,fetched.get("links"))
                 result.update(seed={"url":scope["url"],"title":fetched["title"],"fetched_at_utc":fetched["fetched_at_utc"],
                                     "raw_body_sha256":fetched["raw_body_sha256"],
                                     "excerpt_sha256":hashlib.sha256(fetched["excerpt"].encode()).hexdigest()},
@@ -178,6 +236,10 @@ def install_source_discoveries(app,engine,auth,review):
     def preview(pid:str,body:DiscoveryInput):return store.preview(pid,body)
     @router.post("/run")
     def run(pid:str,body:DiscoveryRun):return store.run(pid,body)
+    @router.post("/registry/preview")
+    def registry_preview(pid:str,body:RegistrySearchInput):return store.preview(pid,body)
+    @router.post("/registry/run")
+    def registry_run(pid:str,body:RegistrySearchRun):return store.run(pid,body)
     @router.get("")
     def listing(pid:str):return store.list(pid)
     @router.get("/{did}")

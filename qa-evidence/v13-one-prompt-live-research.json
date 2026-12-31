@@ -1,0 +1,31 @@
+{
+  "status": "PASS",
+  "state": "completed",
+  "elapsed_seconds": 1.375,
+  "approval_count": 1,
+  "actual_live_source": {
+    "status": "fetched",
+    "source_url": "https://www.iana.org/domains/reserved",
+    "title": "IANA-managed Reserved Domains",
+    "raw_body_sha256": "90365b3e1cba9c15ddaf7ffe4336afcc5b78f7a5131817dc4f33186999246d9f",
+    "excerpt_sha256": "8b0616e7801a56a6d74d4d78829d130c00cb8794688ab3b2c4ee53e1005da0d6",
+    "evidence": "Domains Protocols Numbers About IANA-managed Reserved Domains Certain domains are set aside, and nominally registered to \u201cIANA\u201d, for specific policy or technical purposes.",
+    "untrusted_content": true,
+    "network_used": true,
+    "note": "Exact approved public HTTPS GET; source evidence not independent fact verification"
+  },
+  "document_sha256": "5c187d9a22064c31cbd4c63de99ce66ce3a5e1638cb86cea901c4f643171aa56",
+  "document_readback_verified": true,
+  "stages": [
+    {
+      "id": "stage_1",
+      "role": "research",
+      "state": "completed"
+    },
+    {
+      "id": "stage_2",
+      "role": "reporting",
+      "state": "completed"
+    }
+  ]
+}

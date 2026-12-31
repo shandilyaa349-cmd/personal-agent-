@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import type {RequestFn} from "./workbench";
+import {WebsiteWorkbenchPanel} from "./website-workbench-panel";
 
 type Props={token:string;request:RequestFn;stopped:boolean};
 type Workspace={id:string;branch:string};
@@ -36,7 +37,7 @@ export function PromptCodingPanel({token,request,stopped}:Props){
     if(digest!==result.artifact_sha256)throw new Error("Artifact digest mismatch");
     const url=URL.createObjectURL(new Blob([bytes],{type:"text/html"}));const a=document.createElement("a");a.href=url;a.download=result.interactive?"verified-interactive-calculator.html":"verified-calculator.html";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
-  return <section className="panel"><h2>One-prompt generated calculator</h2><p>Only the bounded arithmetic calculator template. A real local test checks current behavior, fixes only the displayed generated diff if needed, retests and saves verified HTML, optionally with real Chromium-tested offline interaction. No generic software agent, arbitrary code, shell or external Git push.</p>
+  return <><section className="panel"><h2>One-prompt generated calculator</h2><p>Only the bounded arithmetic calculator template. A real local test checks current behavior, fixes only the displayed generated diff if needed, retests and saves verified HTML, optionally with real Chromium-tested offline interaction. No generic software agent, arbitrary code, shell or external Git push.</p>
     {error&&<p className="notice error" role="alert">{error}</p>}
     <button className="btn secondary" disabled={busy||stopped} onClick={()=>void run(async()=>refresh())}>Refresh disposable workspaces</button>
     <label>Target<select value={workspace} disabled={busy} onChange={e=>{setWorkspace(e.target.value);clear()}}><option value="">New disposable calculator</option>{records.map(r=><option key={r.id} value={r.id}>{r.id.slice(0,12)} - {r.branch}</option>)}</select></label>
@@ -45,7 +46,7 @@ export function PromptCodingPanel({token,request,stopped}:Props){
     <button className="btn secondary" disabled={busy||stopped||!prompt.trim()} onClick={()=>void proposal()}>Preview exact workflow</button>
     {plan&&<article className="record"><h3>Review exact plan</h3><p>Expected output: {plan.expected}</p><ol>{plan.steps.map((s,i)=><li key={i}>{s}</li>)}</ol><h4>Proposed generated diff</h4><pre className="preview-output">{plan.approved_diff||"No declarative edit needed"}</pre>{plan.interactive&&<><h4>Exact approved HTML artifact (SHA-256 {plan.approved_artifact_sha256})</h4><pre className="preview-output">{plan.approved_artifact_diff}</pre></>}{plan.current_git_diff&&<><h4>Existing local diff</h4><pre className="preview-output">{plan.current_git_diff}</pre></>}<button className="btn" disabled={busy||stopped} onClick={()=>void approve()}>Approve exact workflow and local commit</button><button className="btn secondary" onClick={clear}>Discard plan</button></article>}
     {result&&<article className="record"><h3>Verified actual output: {result.actual}</h3><p>Expected: {result.expected}. {result.fixed?"Bounded generated fix applied and retested.":"No bounded fix needed."}</p>{result.baseline&&<p>Initial actual test: {result.baseline.test}, result {result.baseline.actual}, requested {result.baseline.expected}.</p>}<p>Local commit: {result.commit_sha} ({result.branch}).</p><p>{result.interactive&&result.visual_browser_verified?"Offline interactive calculator: actual Chromium-tested typed inputs and clicks. Download the verified HTML and open it locally in a browser.":"Static generated HTML output, not interactive or browser-render verified."}</p><button className="btn secondary" disabled={busy} onClick={()=>void download()}>Download SHA-verified HTML output</button><pre className="preview-output">{JSON.stringify(result.receipts,null,2)}</pre></article>}
-  </section>;
+  </section><WebsiteWorkbenchPanel token={token} request={request} stopped={stopped}/></>;
 }
 
 export function PublicReadmeAuditPanel({token,request,stopped}:Props){
