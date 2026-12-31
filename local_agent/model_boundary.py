@@ -15,7 +15,9 @@ def instruction(planning=False):
     if planning:
         return ("Return only a JSON array of proposed command strings. This is a preview; no actions execute. "
                 +_POLICY)
-    return ("Draft a helpful text reply only. Do not claim execution or use tools. "+_POLICY)
+    return ("Draft only; never claim execution or use tools. Follow the current user's safe text request. "
+            "Match the requested language and exact output format; Hinglish uses Roman Hindi and English. "
+            "Copy relevant supplied facts without inventing values. If missing, say unknown. "+_POLICY)
 
 def reject_tool_output(packet,depth=0):
     if depth>4:raise RuntimeError("Unexpected nested model metadata")
