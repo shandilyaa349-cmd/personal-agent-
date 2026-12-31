@@ -144,7 +144,8 @@ def _trusted_executable():
         if handle.read(2)!=b"MZ":raise RuntimeError("Trusted Windows runner is not a PE executable")
     return path
 
-def _limit_child(proc):
+def _limit_child(proc,*,memory_limit=MEMORY_LIMIT):
+    if memory_limit not in (MEMORY_LIMIT,1536*1024**2):raise ValueError("Unsupported native worker memory limit")
     import ctypes as ct
     from ctypes import wintypes as w
     class Basic(ct.Structure):
@@ -164,7 +165,7 @@ def _limit_child(proc):
     kernel.CloseHandle.argtypes=[w.HANDLE];kernel.CloseHandle.restype=w.BOOL
     handle=kernel.CreateJobObjectW(None,None)
     info=Ext();info.BasicLimitInformation.LimitFlags=0x100|0x8|0x2000
-    info.BasicLimitInformation.ActiveProcessLimit=1;info.ProcessMemoryLimit=MEMORY_LIMIT
+    info.BasicLimitInformation.ActiveProcessLimit=1;info.ProcessMemoryLimit=memory_limit
     if not handle:raise RuntimeError("OCR worker memory cap unavailable")
     if not kernel.SetInformationJobObject(handle,9,ct.byref(info),ct.sizeof(info)) or not kernel.AssignProcessToJobObject(handle,int(proc._handle)):
         kernel.CloseHandle(handle);raise RuntimeError("OCR worker memory cap unavailable")

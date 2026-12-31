@@ -17,6 +17,7 @@ MODEL=re.compile(r"(?:nomic-embed-text|mxbai-embed-large|all-minilm|bge-m3|embed
 def configured_model():
     name=os.getenv("PERSONAL_AGENT_EMBED_MODEL","").strip()
     if not name:return None
+    if os.getenv("PERSONAL_AGENT_NATIVE_EMBED_PROFILE","").strip():raise RuntimeError("Choose either one native embedding profile or an Ollama model")
     if not MODEL.fullmatch(name) or "cloud" in name.casefold():
         raise RuntimeError("Only explicitly installed approved local embedding model names")
     return name if ":" in name else name+":latest"
@@ -61,8 +62,8 @@ def similarity(query,texts,check,*,transport=None,minilm_root=None):
     model=configured_model()
     if model is None:
         if transport is not None or minilm_root is None:raise RuntimeError("Local embedding model not configured")
-        from .minilm_embedding import similarity as local_similarity
-        return local_similarity(minilm_root,query,texts,check)
+        from .minilm_embedding import similarity as local_similarity, configured_profile
+        return local_similarity(minilm_root,query,texts,check,profile=configured_profile())
     if not 1<=len(texts)<=MAX_CHUNKS:raise RuntimeError("Semantic retrieval requires one to 64 indexed chunks")
     deadline=time.monotonic()+30
     with httpx.Client(trust_env=False,follow_redirects=False,transport=transport) as client:

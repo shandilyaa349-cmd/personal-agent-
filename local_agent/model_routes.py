@@ -1,6 +1,6 @@
 """Role-scoped local model routing. No dynamic remote destinations or paid fallback."""
 from . import ollama,llama,local_embedding
-from .minilm_embedding import MODEL_NAME,RUNTIME_NAME,MODEL_BYTES,RUNTIME_BYTES,MODEL_SHA
+from .minilm_embedding import RUNTIME_NAME,RUNTIME_BYTES,configured_profile
 from pathlib import Path
 import os
 
@@ -40,7 +40,7 @@ class ModelRoutes:
         if not model:raise ValueError("Selected local provider not configured")
         return selected,model,adapter.draft
     def record_semantic(self,receipt):
-        self.semantic_receipt={key:receipt[key] for key in ("provider","model","digest","dimensions","source_chunks","offline_inference","worker_exit_verified","token_usage") if key in receipt}
+        self.semantic_receipt={key:receipt[key] for key in ("provider","profile","model","digest","dimensions","source_chunks","offline_inference","worker_exit_verified","token_usage") if key in receipt}
     def report(self,model_state):
         preferences=self.preferences();result={}
         for role in ROLES:
@@ -52,19 +52,21 @@ class ModelRoutes:
                     row.update(provider=provider,model=model,status="not_run",provider_status=model_state.get((provider,model),"not_checked"))
             except (ValueError,RuntimeError):row["status"]="invalid_configuration"
             result[role]=row
+        profile=None
         try:
             embedding=local_embedding.configured_model()
             if embedding:
                 result["semantic"]={"selected":"fixed_embedding","provider":"ollama_embeddings","model":embedding,"status":"configured_not_checked","fallback":"none"}
             else:
+                profile=configured_profile()
                 root=self.engine.root.parent/"PersonalAgentOS-semantic-model"
-                present=os.name=="nt" and all((root/name).is_file() and (root/name).stat().st_size==size for name,size in ((MODEL_NAME,MODEL_BYTES),(RUNTIME_NAME,RUNTIME_BYTES)))
-                result["semantic"]={"selected":"fixed_embedding","provider":"local_minilm","model":MODEL_NAME,"status":"assets_present_not_checked" if present else "unavailable","fallback":"none"}
+                present=os.name=="nt" and all((root/name).is_file() and (root/name).stat().st_size==size for name,size in ((profile.filename,profile.size),(RUNTIME_NAME,RUNTIME_BYTES)))
+                result["semantic"]={"selected":"fixed_embedding","provider":profile.provider,"profile":profile.name,"model":profile.filename,"dimensions":profile.dimensions,"status":"assets_present_not_checked" if present else "unavailable","fallback":"none"}
         except (OSError,RuntimeError,ValueError):result["semantic"]={"selected":"fixed_embedding","status":"invalid_configuration","provider":None,"model":None,"fallback":"none"}
         if self.semantic_receipt:
             receipt=self.semantic_receipt
             row=result["semantic"]
-            matches=(row["provider"]=="local_minilm" and row["status"]=="assets_present_not_checked" and receipt.get("provider")=="local_minilm" and receipt.get("digest")==MODEL_SHA and receipt.get("worker_exit_verified") is True) or (row["provider"]=="ollama_embeddings" and receipt.get("provider") is None and receipt.get("model")==row["model"])
+            matches=(profile is not None and row["provider"]==profile.provider and row["status"]=="assets_present_not_checked" and receipt.get("provider")==profile.provider and receipt.get("digest")==profile.digest and receipt.get("dimensions")==profile.dimensions and receipt.get("worker_exit_verified") is True) or (row["provider"]=="ollama_embeddings" and receipt.get("provider") is None and receipt.get("model")==row["model"])
             if matches:row.update(status="responded",last_receipt=receipt)
         result["lexical"]={"selected":"fixed_deterministic","provider":"local_bm25","model":None,"status":"available","fallback":"none"}
         return result
