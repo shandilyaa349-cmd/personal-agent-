@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from .engine import now, safe_text
 from .mcp_local import MCPError, StdioClient
+from .mcp_spec_generator import PROFILE as GENERATION_PROFILE, compile_spec
 from .mcp_manifest_contract import IDENTITY, PROFILE, VERSION, canonical, config_valid, tools_for
 
 SERVER_SHA256 = "ed98197476734e058c960b92cbcd64beb4fc7ef217a078011d42d8cb5fdbed17"
@@ -33,6 +34,11 @@ class Draft(StrictModel):
     server_profile: Literal["local_records_v1"]
     records: list[Record] = Field(min_length=1, max_length=8)
     allowed_tools: list[ToolName] = Field(min_length=1, max_length=3)
+    generation_profile: Literal["strict_records_v1"] | None = None
+
+
+class Specification(StrictModel):
+    spec: str = Field(min_length=1,max_length=3000)
 
 
 class Approval(StrictModel):
@@ -71,12 +77,22 @@ def manifest(draft):
     config = {"records": sorted(records, key=lambda r: r["id"]), "allowed_tools": sorted(draft.allowed_tools)}
     if not config_valid(config):
         raise HTTPException(400, "Local record configuration exceeds bounds")
-    return {"schema_version": 1, "connector_id": draft.connector_id, "server_profile": PROFILE,
+    value = {"schema_version": 1, "connector_id": draft.connector_id, "server_profile": PROFILE,
             "server": IDENTITY, "protocol_version": VERSION, "transport": "stdio", "source_sha256": SERVER_SHA256,
             "scope": "exact owner-approved in-memory records only", "auth": {"type": "none", "credential_storage": "none"},
             "config": config, "tools": tools_for(config),
             "test_plan": ["source-pinned launch", "MCP initialize, schema discovery and ping", "read-test every reviewed tool", "verify output independently"],
             "dynamic_code": False, "network_used": False, "write_operations": False}
+    if draft.generation_profile == GENERATION_PROFILE:
+        vectors = []
+        for name in config["allowed_tools"]:
+            inputs = [{}] if name == "record_list" else [{"id": rec["id"]} for rec in config["records"]]
+            for args in inputs:
+                vectors.append({"tool": name, "arguments": args, "expected_output_sha256": digest(expected_result(config,name,args))})
+        value["schema_version"] = 2
+        value["generation"] = {"profile": GENERATION_PROFILE, "auth_configuration": "none (local stdio only)",
+                               "test_vectors": vectors, "fixture_count": len(vectors)}
+    return value
 
 
 def digest(value):
@@ -173,7 +189,7 @@ def install_mcp_manifests(app, engine, auth, review):
             raise HTTPException(404, "Unknown reviewed MCP connector")
         try:
             m = json.loads(engine.dec(r["manifest"]))
-            rebuilt = manifest(Draft(connector_id=cid, server_profile=m["server_profile"], records=m["config"]["records"], allowed_tools=m["config"]["allowed_tools"]))
+            rebuilt = manifest(Draft(connector_id=cid, server_profile=m["server_profile"], records=m["config"]["records"], allowed_tools=m["config"]["allowed_tools"], generation_profile=m.get("generation",{}).get("profile")))
             if canonical(rebuilt) != canonical(m) or digest(m) != r["digest"]:
                 raise ValueError
             health = json.loads(engine.dec(r["health_receipt"])) if r["health_receipt"] else None
@@ -192,7 +208,8 @@ def install_mcp_manifests(app, engine, auth, review):
                 "scope": m["scope"], "auth": m["auth"], "record_ids": [rec["id"] for rec in m["config"]["records"]],
                 "tools": m["tools"], "health": {"state": "verified_local_test" if tested else "requires_test", "last_receipt": health,
                 "currently_connected": False, "remote_health": "not_applicable"},
-                "call_count": r["call_count"], "last_call_receipt": last, "network_used": False}
+                "call_count": r["call_count"], "last_call_receipt": last, "network_used": False,
+                "generation": m.get("generation")}
 
     def state(c, cid):
         r, m, _, _ = row(c, cid)
@@ -254,6 +271,20 @@ def install_mcp_manifests(app, engine, auth, review):
             return {"connectors": [view(c, r["id"]) for r in c.execute("SELECT id FROM mcp_manifests ORDER BY rowid DESC")],
                     "allowed_server_profiles": [PROFILE], "external_servers_supported": False}
 
+    @router.post("/generate/review")
+    def generate_specification(body: Specification):
+        try:
+            generated = compile_spec(body.spec)
+        except ValueError as error:
+            raise HTTPException(400,str(error)) from None
+        try:
+            draft = Draft(**generated)
+        except ValueError:
+            raise HTTPException(400, "Generated specification exceeds allowed bounds") from None
+        m = manifest(draft)
+        return {"draft":draft.model_dump(),"manifest":m,"digest":digest(m),"installed":False,
+                "executed":False,**review.issue(MANIFEST_SCOPE,m)}
+
     @router.post("/review")
     def review_manifest(draft: Draft):
         m = manifest(draft)
@@ -276,6 +307,7 @@ def install_mcp_manifests(app, engine, auth, review):
     def health_preview(cid: str):
         exact, m = exact_for(cid, "health")
         return {"exact": exact, "tool_names": m["config"]["allowed_tools"], "record_ids": [x["id"] for x in m["config"]["records"]],
+                "generated_test_vectors": m.get("generation",{}).get("test_vectors",[]),
                 "executed": False, **review.issue(HEALTH_SCOPE, exact)}
 
     @router.post("/{cid}/health")
@@ -286,10 +318,20 @@ def install_mcp_manifests(app, engine, auth, review):
             schemas = client.discover()
             first = m["config"]["records"][0]["id"]
             proofs = []
-            for name in m["config"]["allowed_tools"]:
-                args = {} if name == "record_list" else {"id": first}
-                result = client.call(name, args)
-                proofs.append({"tool": name, "input_sha256": digest(args), "output_sha256": digest(result)})
+            if m.get("generation"):
+                vectors = m["generation"]["test_vectors"]
+                for vector in vectors:
+                    name,args=vector["tool"],vector["arguments"]
+                    result=client.call(name,args)
+                    output_hash=digest(result)
+                    if output_hash != vector["expected_output_sha256"]:
+                        raise MCPError("Generated test did not match reviewed expected result")
+                    proofs.append({"tool":name,"input_sha256":digest(args),"output_sha256":output_hash})
+            else:
+                for name in m["config"]["allowed_tools"]:
+                    args = {} if name == "record_list" else {"id": first}
+                    result = client.call(name, args)
+                    proofs.append({"tool": name, "input_sha256": digest(args), "output_sha256": digest(result)})
             return {"status": "live_local_discovery_ping_and_tool_tests_passed", "schema_count": len(schemas),
                     "schema_sha256": digest(schemas), "tool_tests": proofs, "tested_at": now(), "network_used": False}
         proof = run(exact, m, epoch, acceptance)
