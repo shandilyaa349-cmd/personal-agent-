@@ -60,7 +60,7 @@ class SpeechTests(unittest.TestCase):
         answer=self.post("/api/speech/synthesize",{"text":"This is a local voice test.","confirm":True})
         self.assertEqual(answer.status_code,200,answer.text[:100])
         a=answer.json();raw=base64.b64decode(a["wav"]);self.assertEqual(wav_receipt(raw)["sha256"],a["sha256"]);self.assertFalse(a["played"])
-        t=self.post("/api/speech/transcribe",{"wav":a["wav"],"recognizer":recognizer,"confirm":True})
+        t=self.post("/api/speech/transcribe",{"wav":a["wav"],"recognizer":recognizer,"confirm":True,"consent_attested":True})
         self.assertEqual(t.status_code,200,t.text[:100])
         self.assertIn("local voice test",t.json()["text"].lower());self.assertFalse(t.json()["stored"])
         self.assertNotIn(b"This is a local voice test",(self.root/"agent.sqlite").read_bytes())

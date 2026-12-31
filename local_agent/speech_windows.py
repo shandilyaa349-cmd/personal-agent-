@@ -52,6 +52,23 @@ if($r.operation -eq 'inventory'){
   if($null -eq $result){@{text='';confidence=0} | ConvertTo-Json -Compress}
   else{@{text=$result.Text;confidence=$result.Confidence} | ConvertTo-Json -Compress}
  }finally{$rec.Dispose();$stream.Dispose()}
+ }elseif($r.operation -eq 'transcribe_segments'){
+ $rec=New-Object System.Speech.Recognition.SpeechRecognitionEngine([string]$r.recognizer)
+ $stream=New-Object System.IO.MemoryStream(,[Convert]::FromBase64String([string]$r.wav))
+ try {
+  $rec.SetInputToWaveStream($stream)
+  $rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+  $rec.InitialSilenceTimeout=[TimeSpan]::FromSeconds(3)
+  $segments=@()
+  $result=$rec.Recognize([TimeSpan]::FromSeconds(5))
+  if($null -ne $result){
+   if($null -eq $result.Audio){throw 'Recognition segment timing unavailable'}
+   $start=[int][Math]::Round($result.Audio.AudioPosition.TotalMilliseconds)
+   $duration=[int][Math]::Round($result.Audio.Duration.TotalMilliseconds)
+   $segments+=@{text=[string]$result.Text;confidence=[double]$result.Confidence;start_ms=$start;duration_ms=$duration}
+  }
+  @{segments=$segments;segment_limit=$true} | ConvertTo-Json -Compress -Depth 4
+ }finally{$rec.Dispose();$stream.Dispose()}
 }else{throw 'Unsupported local speech operation'}
 """
 
@@ -139,8 +156,8 @@ class SpeechService:
         except (ValueError,KeyError) as exc:raise RuntimeError("Invalid native audio response") from exc
         receipt=wav_receipt(raw)
         return {**receipt,"wav":base64.b64encode(raw).decode("ascii"),"provider":"windows_offline","played":False}
-    def transcribe(self,encoded,recognizer,confirm):
-        if not confirm:raise ValueError("Confirm local WAV transcription")
+    def transcribe(self,encoded,recognizer,confirm,consent_attested):
+        if not confirm or not consent_attested:raise ValueError("Confirm local WAV transcription and attest consent of everyone recorded")
         if len(encoded)>2_666_668:raise ValueError("Audio too large")
         try: raw=base64.b64decode(encoded,validate=True)
         except ValueError as exc:raise ValueError("Invalid base64 WAV") from exc
@@ -171,6 +188,7 @@ class TranscribeRequest(BaseModel):
     wav:str=Field(max_length=2_666_668)
     recognizer:str=Field(max_length=160)
     confirm:bool=Field(strict=True)
+    consent_attested:bool=Field(default=False,strict=True)
 def install_speech(app,service,auth,call):
     @app.get("/api/speech/inventory",dependencies=[Depends(auth)])
     def inventory():return call(service.inventory)
@@ -181,7 +199,7 @@ def install_speech(app,service,auth,call):
     @app.post("/api/speech/synthesize",dependencies=[Depends(auth)])
     def speak(req:SpeakRequest):return call(service.synthesize,req.text,req.confirm)
     @app.post("/api/speech/transcribe",dependencies=[Depends(auth)])
-    def transcribe(req:TranscribeRequest):return call(service.transcribe,req.wav,req.recognizer,req.confirm)
+    def transcribe(req:TranscribeRequest):return call(service.transcribe,req.wav,req.recognizer,req.confirm,req.consent_attested)
     @app.post("/api/speech/cancel",dependencies=[Depends(auth)])
     def cancel():
         service.invalidate()

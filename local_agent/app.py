@@ -134,6 +134,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     local_image=LocalImageService(engine,policy=policy)
     from .speech_windows import SpeechService, install_speech
     speech=SpeechService(engine)
+    from .audio_notes import AudioNotes, install_audio_notes
+    audio_notes=AudioNotes(engine,speech)
     @contextlib.asynccontextmanager
     async def lifespan(application):
         async def scheduler():
@@ -163,6 +165,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             await asyncio.to_thread(coding_workbench.stop)
             local_image.invalidate()
             speech.invalidate()
+            audio_notes.stop()
             scope_files.revoke()
             signed_events.stop()
             runner.cancel()
@@ -495,6 +498,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("connector_approval", connector_access.invalidate),
                 ("local_image_approval", local_image.invalidate),
                 ("offline_speech", speech.invalidate),
+                ("audio_notes", audio_notes.stop),
                 ("scoped_folder_grant", scope_files.revoke),
                 ("signed_local_events", signed_events.stop),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
@@ -565,6 +569,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     install_research_reports(app,engine,auth,local_review)
     install_phone_owner(app,phone_bridge,auth)
     install_speech(app,speech,auth,call)
+    install_audio_notes(app,audio_notes,auth,call)
     from .scoped_files_api import install_scoped_files
     scope_files=install_scoped_files(app,engine,auth)
     from .signed_events import install_signed_events
