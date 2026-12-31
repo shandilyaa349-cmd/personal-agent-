@@ -27,3 +27,7 @@ Authenticated API/event journal HMAC, detached checkpoint detects rollback, tamp
 ## Further scoped live gap closure
 
 Exact per-action reviewed local TLS certificate pin before credential dispatch, schemas, no redirect, credential echo denial; actual owner permissions UI revocation; native scoped app lease; synthetic challenge expiry/replay/attempt cap. No unrestricted execution, no real external account credential access.
+
+## 31 December mobile background integration
+
+Model key hardlink/encoded/split echo tests and secondary-choice denial passed in scoped native/HTTP tests; actual local Qwen retest after security passed. Ordinary offline retention exact encrypted backup and atomic receipt on synthetic roots; no owner data erased.
