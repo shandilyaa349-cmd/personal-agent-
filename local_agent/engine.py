@@ -298,10 +298,25 @@ class Engine:
             return {t for t in re.findall(r"[^\W\d_]+",value.casefold()) if len(t)>=4 and t not in excluded}
         query=terms(text)
         if not query:return ""
+        from .personal_facts import context_rows
+        structured,subjects=context_rows(c,self.key_material)
+        if structured is None:return ""
+        subject_terms=[terms(k) for k in subjects if terms(k)]
         candidates=[]
+        for key,value in structured:
+            fact=key+": "+value
+            overlap=len(query & terms(fact))
+            if overlap:
+                try:fact=safe_text(fact)
+                except ValueError:continue
+                candidates.append((overlap+100,fact))
         for row in self._memory_rows(c,"WHERE m.enabled=1 AND t.kind='remember'",limit=100):
             item=self._memory(row)
-            overlap=len(query & terms(item["text"]))
+            item_terms=terms(item["text"])
+            # A keyed lineage's explicit correction or unresolved conflict must
+            # not reintroduce a matching older free-form memory into the prompt.
+            if any(subject<=item_terms for subject in subject_terms):continue
+            overlap=len(query & item_terms)
             if overlap:
                 try:fact=safe_text(item["text"])
                 except ValueError:continue

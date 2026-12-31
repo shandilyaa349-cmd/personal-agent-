@@ -47,6 +47,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","project_source_discoveries","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","generated_websites","connector_manifests","generated_tools","objective_runs","objective_steps","external_downloads","project_imports"}
 _TABLES.update({"public_research_watches","public_research_checks","audit_journal","audit_journal_head"})
 _TABLES.update({"notification_state","proactive_deadline_state"})
+_TABLES.add("personal_fact_versions")
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
@@ -242,6 +243,11 @@ def _validate_db(db,key=None):
         from .audit_journal import validate,AuditError
         try:validate(db,key)
         except (AuditError,sqlite3.Error,ValueError,TypeError,AttributeError):raise BackupError("Audit journal integrity failed") from None
+    if "personal_fact_versions" in m._table_names(db):
+        from .personal_facts import validate_registry
+        try:validate_registry(db,key)
+        except (sqlite3.Error,ValueError,TypeError,KeyError,InvalidToken):
+            raise BackupError("Personal fact registry integrity failed") from None
     if "project_imports" in m._table_names(db):
         from .project_imports import validate_registry
         try:validate_registry(db,key)
@@ -598,8 +604,8 @@ def preview_selective(root,scope,*,clock=time.time):
         token=secrets.token_urlsafe(32)
         m._atomic(meta/"selective.json",{"root_id":marker["id"],"scope":scope,"digest":_hash(token.encode()),
                                       "backup_sha256":receipt["sha256"],"expires":clock()+300})
-        scope_notice=("Global/project memory, direct objective cached memory results and all project fact versions are removed; documents and other data remain."
-                      if scope=="memory" else "Conversation history, session-linked objective cached memory entries and session-linked fact histories are removed; independent project facts, saved project-memory copies and document indexes remain.")
+        scope_notice=("Global/project memory, direct objective cached memory results and all personal/project fact versions are removed; documents and other data remain."
+                      if scope=="memory" else "Conversation history, session-linked objective cached memory entries and session-linked personal/project fact histories are removed; independent project facts, saved project-memory copies and document indexes remain.")
         return {"root_id":marker["id"],"scope":scope,"challenge":token,"backup_sha256":receipt["sha256"],
                 "notice":"Logical selected data deletion only. "+scope_notice+" Task history, generated files, prior backups and unrelated data are retained."}
 
@@ -638,6 +644,7 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
             if scope=="memory":
                 c.execute("INSERT OR REPLACE INTO settings VALUES ('memory_personalization',0)")
                 count=c.execute("DELETE FROM memory").rowcount
+                if "personal_fact_versions" in tables:count+=c.execute("DELETE FROM personal_fact_versions").rowcount
                 if "project_memories" in tables: count+=c.execute("DELETE FROM project_memories").rowcount
                 if "project_fact_versions" in tables: count+=c.execute("DELETE FROM project_fact_versions").rowcount
                 # Exact phone memory submission grants must not silently repopulate
@@ -657,6 +664,11 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
                 if "project_sessions" in tables: c.execute("DELETE FROM project_sessions")
                 if "project_memories" in tables:
                     c.execute("UPDATE project_memories SET session_id=NULL,message_id=NULL")
+                if "personal_fact_versions" in tables:
+                    from .personal_facts import remove_session_lineages
+                    try:count+=remove_session_lineages(c,_read(root/"memory.key",1024))
+                    except (ValueError,TypeError,InvalidToken,KeyError):
+                        raise BackupError("Personal fact lineage integrity check failed") from None
                 if "project_fact_versions" in tables:
                     # Do not leave a session quote or revive a stale prior value.
                     # Each fact lineage containing a session source is removed as

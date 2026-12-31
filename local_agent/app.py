@@ -556,6 +556,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .project_facts import install_facts
     retrieval=install_retrieval(app,engine,auth,local_review,policy)
     install_facts(app,engine,auth,retrieval)
+    from .personal_facts import install_personal_facts
+    install_personal_facts(app,engine,auth)
     from .objectives import ObjectiveStore, install_objectives
     objectives=ObjectiveStore(engine,app,policy)
     install_objectives(app,objectives,auth,call,choose_model)
