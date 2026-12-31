@@ -22,3 +22,7 @@ Ran source worktree directly using existing Python runtime, not a packaged old m
 - Related model budget/vault/backup/session/audit regression: 31 run, 30 passed, one expected unsupported-platform skip.
 
 Limits: Synthetic model service, not a real local LLM or hostile provider audit. The filter knows this configured model bearer only; not all possible credentials, arbitrary encodings, or partial obfuscation. No Windows ACL guarantee or same-owner hostile process defense. No physical-device/live external-account verification. Existing I02/I06 remain partial and I03 not promoted; do not count this as complete credential DLP or sandbox isolation.
+
+## Windows short-name compatibility correction
+
+Hosted Windows job 163862858264 rejected ordinary temporary key paths, while the resolved-path security fixtures passed. Reproduced on native Windows with a synthetic filename: `GetShortPathNameW` returned a distinct 8.3 spelling of the same ordinary file, but the old equality-to-resolved-path check denied it. The credential reader now checks ordinary, non-reparse ancestor identities on both spellings, single-link file identities before/open/after and their stable snapshots, rather than path-string equality. Existing hardlink refusal is preserved; actual Windows directory junction parent is rejected. No fixture key path normalization or bypass was added. Local Windows focused provider, stream, key and budget suite: 33 run, 32 passed, one preexisting symlink privilege skip, zero failures.
