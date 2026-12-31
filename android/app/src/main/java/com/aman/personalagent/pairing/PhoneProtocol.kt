@@ -13,7 +13,7 @@ internal object PhoneProtocol {
     const val ENDPOINT = "https://127.0.0.1:18787"
     private val hex32 = Regex("[0-9a-f]{32}")
     private val hex64 = Regex("[0-9a-f]{64}")
-    private val resource = Regex("(session|job|notification|objective|artifact)\\.read:[0-9a-f]{32}")
+    private val resource = Regex("(session|job|notification|objective|artifact|chat_progress)\\.read:[0-9a-f]{32}")
 
     fun id(value: String): Boolean = hex32.matches(value)
     fun fingerprint(value: String): Boolean = hex64.matches(value)
@@ -23,9 +23,11 @@ internal object PhoneProtocol {
 
     fun memoryGrant(value: String): Boolean = value.startsWith("memory.submit:") &&
         fingerprint(value.removePrefix("memory.submit:"))
+    fun chatGrant(value: String): Boolean = value.startsWith("chat.submit:") && id(value.removePrefix("chat.submit:"))
     fun grantScopes(value: List<String>): Boolean =
         value.size in 1..5 && value == value.distinct().sorted() &&
-            value.all { scope(it) || memoryGrant(it) } && value.count(::memoryGrant)<=1
+            value.all { scope(it) || memoryGrant(it) || chatGrant(it) } && value.count(::memoryGrant)<=1 && value.count(::chatGrant)<=1 &&
+            value.filter(::chatGrant).all { "session.read:"+it.substringAfter(':') in value && "chat_progress.read:"+it.substringAfter(':') in value }
     fun memoryScope(text: String): String {
         require(text.length in 1..500 && text==text.trim() &&
             text.none { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' } &&
@@ -80,6 +82,15 @@ internal object PhoneProtocol {
             this.nonce(nonce) && fingerprint(certificate) && expires>0)
         return ("{\"certificate_sha256\":\"$certificate\",\"challenge_id\":\"$challenge\",\"device_id\":\"$device\",\"expires\":$expires," +
             "\"kind\":\"$kind\",\"nonce\":\"$nonce\",\"protocol\":\"$NAME\",\"scope\":\"$scope\"}").toByteArray(Charsets.US_ASCII)
+    }
+
+    fun chatBytes(device:String,challenge:String,scope:String,request:String,digest:String,expires:Long,nonce:String,certificate:String):ByteArray {
+        require(id(device)&&id(challenge)&&chatGrant(scope)&&id(request)&&fingerprint(digest)&&this.nonce(nonce)&&fingerprint(certificate)&&expires>0)
+        return ("{\"certificate_sha256\":\"$certificate\",\"challenge_id\":\"$challenge\",\"content_sha256\":\"$digest\",\"device_id\":\"$device\",\"expires\":$expires,"+
+            "\"kind\":\"chat-submit\",\"nonce\":\"$nonce\",\"protocol\":\"$NAME\",\"request_id\":\"$request\",\"scope\":\"$scope\"}").toByteArray(Charsets.US_ASCII)
+    }
+    fun verifyChat(raw:ByteArray,device:String,challenge:String,scope:String,request:String,digest:String,expires:Long,nonce:String,certificate:String,current:Long) {
+        require(validExpiry(expires,current,60)&&raw.contentEquals(chatBytes(device,challenge,scope,request,digest,expires,nonce,certificate)))
     }
 
     fun verifyTask(raw: ByteArray,kind: String,device: String,challenge: String,scope: String,

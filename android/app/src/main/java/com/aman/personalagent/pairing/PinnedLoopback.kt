@@ -61,7 +61,8 @@ internal object PinnedLoopback {
         PAIR("/api/phone/pair"), CHALLENGE("/api/phone/challenge"), EXECUTE("/api/phone/execute"),
         SYNC_CHALLENGE("/api/phone/sync/challenge"), SYNC_EXECUTE("/api/phone/sync/execute"),
         TASK_CHALLENGE("/api/phone/task/challenge"), TASK_EXECUTE("/api/phone/task/execute"),
-        TASK_STATUS_CHALLENGE("/api/phone/task/status/challenge"), TASK_STATUS_EXECUTE("/api/phone/task/status/execute")
+        TASK_STATUS_CHALLENGE("/api/phone/task/status/challenge"), TASK_STATUS_EXECUTE("/api/phone/task/status/execute"),
+        CHAT_CHALLENGE("/api/phone/chat/challenge"), CHAT_EXECUTE("/api/phone/chat/execute")
     }
 
     fun post(route: Route, pin: String, body: JSONObject,

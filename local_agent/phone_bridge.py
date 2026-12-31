@@ -31,7 +31,7 @@ PORT = 18787
 MAX_BODY = 4096
 BODY_TIMEOUT = 3
 PATHS = {"/api/phone/pair", "/api/phone/challenge", "/api/phone/execute", "/api/phone/sync/challenge", "/api/phone/sync/execute", "/api/phone/task/challenge", "/api/phone/task/execute",
-         "/api/phone/task/status/challenge", "/api/phone/task/status/execute"}
+         "/api/phone/task/status/challenge", "/api/phone/task/status/execute", "/api/phone/chat/challenge", "/api/phone/chat/execute"}
 
 
 class LocalTLSBoundary:
@@ -159,6 +159,13 @@ class TaskExecution(Execution):
     text:str=Field(min_length=1,max_length=500)
 
 
+class ChatChallenge(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    device_id:str=Field(pattern=r"^[0-9a-f]{32}$")
+    scope:str=Field(pattern=r"^chat\.submit:[0-9a-f]{32}$")
+    request_id:str=Field(pattern=r"^[0-9a-f]{32}$")
+    text:str=Field(min_length=1,max_length=500)
+
 class SyncRead(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     operation:str=Field(min_length=1,max_length=92)
@@ -250,6 +257,10 @@ class PhoneBridge:
 
         @app.post("/api/phone/task/status/execute")
         def task_status(req:Execution): return self.store.task_status(req.device_id,req.challenge_id,req.signature)
+        @app.post("/api/phone/chat/challenge")
+        def chat_challenge(req:ChatChallenge): return self.store.chat_challenge(req.device_id,req.scope,req.request_id,req.text)
+        @app.post("/api/phone/chat/execute")
+        def chat_execute(req:TaskExecution): return self.store.chat_execute(req.device_id,req.challenge_id,req.signature,req.text)
         return app
 
     def _run(self):
@@ -306,6 +317,7 @@ class PhoneBridge:
 
     def stop(self):
         self.ready=False
+        if self.store is not None:self.store.chat.stop()
         self.key=None
         if self.server is not None:
             self.server.should_exit=True

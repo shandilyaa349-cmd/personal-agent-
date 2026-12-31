@@ -49,7 +49,7 @@ _TABLES.update({"public_research_watches","public_research_checks","audit_journa
 _TABLES.update({"notification_state","proactive_deadline_state"})
 _TABLES.add("personal_fact_versions")
 _TABLES.add("mcp_manifests")
-_AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
+_AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions","phone_chat_jobs"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
 

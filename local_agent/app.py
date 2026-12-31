@@ -169,11 +169,21 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 except Exception: pass
                 await asyncio.sleep(.5)
         if phone_bridge is not None: await asyncio.to_thread(phone_bridge.start)
+        async def phone_chat_scheduler():
+            while True:
+                if phone_bridge is not None and phone_bridge.active():
+                    try:await asyncio.to_thread(phone_bridge.store.chat.tick,choose_model)
+                    except Exception:pass
+                await asyncio.sleep(.5)
+        phone_chat_runner=asyncio.create_task(phone_chat_scheduler()) if phone_bridge is not None else None
         runner=asyncio.create_task(scheduler())
         specialist_runner=asyncio.create_task(specialist_scheduler())
         try: yield
         finally:
             if phone_bridge is not None: await asyncio.to_thread(phone_bridge.stop)
+            if phone_chat_runner is not None:
+                phone_chat_runner.cancel()
+                with contextlib.suppress(asyncio.CancelledError):await phone_chat_runner
             await asyncio.to_thread(desktop_editor.stop)
             await asyncio.to_thread(computer_fixture.stop)
             await asyncio.to_thread(native_notepad.stop)
@@ -547,6 +557,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             failures = []
             for name, cleanup in (
                 ("sessions", sessions.cancel_all),
+                ("phone_chat", lambda: phone_bridge.store.chat.stop() if phone_bridge is not None and phone_bridge.store is not None else None),
                 ("specialists", specialists.stop_running),
                 ("autonomous", autonomous.stop),
                 ("objectives", objectives.stop),
