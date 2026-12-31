@@ -58,13 +58,17 @@ class ActualReviewedCodegen(unittest.TestCase):
         q.stop()
         with self.assertRaises(ValueError):q.build(draft["review_sha256"])
 import subprocess
+from pathlib import Path
 import sys
 import json
 import re
 
 class ActualTerminalCodegen(unittest.TestCase):
     def test_real_cli_process_approval(self):
-        p=subprocess.Popen([sys.executable,"-m","local_agent.reviewed_codegen"],stdin=subprocess.PIPE,
+        # Embedded Windows Python ignores CWD/PYTHONPATH; explicitly exercise exact checkout source.
+        root=str(Path(__file__).resolve().parents[2])
+        code='import sys,runpy;sys.path.insert(0,'+repr(root)+");runpy.run_module('local_agent.reviewed_codegen',run_name='__main__')"
+        p=subprocess.Popen([sys.executable,"-c",code],cwd=root,stdin=subprocess.PIPE,
                            stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1)
         try:
             self.assertIn("Paste bounded program",p.stdout.readline())
