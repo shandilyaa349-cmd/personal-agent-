@@ -175,6 +175,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             local_image.invalidate()
             speech.invalidate()
             audio_notes.stop()
+            await asyncio.to_thread(auth_browser.stop)
             scope_files.revoke()
             signed_events.stop()
             runner.cancel()
@@ -535,6 +536,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("local_image_approval", local_image.invalidate),
                 ("offline_speech", speech.invalidate),
                 ("audio_notes", audio_notes.stop),
+                ("authenticated_browser_scope", auth_browser.stop),
                 ("scoped_folder_grant", scope_files.revoke),
                 ("signed_local_events", signed_events.stop),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
@@ -574,6 +576,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     install_pairing(app,engine,sessions,auth)
     from .browser_lab import router as browser_lab_router
     app.include_router(browser_lab_router,dependencies=[Depends(auth)])
+    from .browser_authenticated import install_auth_browser
+    auth_browser=install_auth_browser(app,engine,policy,auth,call)
     from .capability_registry import router as registry_router
     app.include_router(registry_router,dependencies=[Depends(auth)])
     from .audit_snapshot import install_audit_snapshot
