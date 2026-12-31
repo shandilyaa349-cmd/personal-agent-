@@ -202,6 +202,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     app.state.owner_auth_monitor=owner_auth_monitor
     def auth(request: Request,authorization: str | None=Header(default=None),origin: str | None=Header(default=None)):
         owner_auth_monitor.require(authorization,origin,request.headers.get("host",""))
+        request.scope.setdefault("state",{})["audit_owner"]=True
     def call(fn,*args):
         try: return fn(*args)
         except ValueError as e: raise HTTPException(400,str(e))
@@ -537,6 +538,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     app.include_router(registry_router,dependencies=[Depends(auth)])
     from .audit_snapshot import install_audit_snapshot
     install_audit_snapshot(app,engine,auth)
+    from .audit_journal import install_journal
+    install_journal(app,engine,auth)
     app.include_router(connector_access.router,dependencies=[Depends(auth)])
     app.include_router(local_image.router,dependencies=[Depends(auth)])
     from .mcp_local import install_mcp

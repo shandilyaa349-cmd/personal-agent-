@@ -10,6 +10,7 @@ from pathlib import Path
 import httpx
 
 from .engine import safe_text, PLAN_SCHEMA
+from .model_boundary import instruction,reject_secret,reject_tool_output
 
 def configured_model() -> str | None:
     model = os.getenv("PERSONAL_AGENT_LLAMA_MODEL", "").strip()
@@ -44,9 +45,9 @@ def configured_key() -> str:
 
 def draft(text: str, model: str, transport=None, *, planning: bool=False) -> str:
     text = safe_text(text)
-    system_instruction=("Return only a JSON array of proposed command strings. This is a preview; no actions execute."
-                        if planning else "Draft a helpful text reply only. Do not claim execution, perform actions or use tools.")
+    system_instruction=instruction(planning)
     key = configured_key()
+    reject_secret(text,key)
     deadline = time.monotonic() + 45
     payload={
             "model": model,
@@ -75,10 +76,12 @@ def draft(text: str, model: str, transport=None, *, planning: bool=False) -> str
     try:
         parsed = json.loads(body)
         choices = parsed.get("choices") if isinstance(parsed, dict) else None
+        if isinstance(choices,list) and choices and isinstance(choices[0],dict):reject_tool_output(choices[0])
         message = choices[0].get("message") if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
         content = message.get("content") if isinstance(message, dict) and not message.get("tool_calls") else None
     except (ValueError, UnicodeError) as error:
         raise RuntimeError("Invalid llama.cpp response") from error
     if not isinstance(content, str) or not content.strip():
         raise RuntimeError("llama.cpp returned no plain draft")
+    reject_secret(content,key)
     return content.strip()[:4000]

@@ -45,7 +45,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "specialist_jobs","specialist_runs","custom_skill_manifests","paired_devices","pairing_offers","device_challenges",
            "projects","project_sessions","project_memories","project_templates","project_template_runs","project_board_resources","project_template_versions",
            "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","project_source_discoveries","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","generated_websites","connector_manifests","generated_tools","objective_runs","objective_steps","external_downloads","project_imports"}
-_TABLES.update({"public_research_watches","public_research_checks"})
+_TABLES.update({"public_research_watches","public_research_checks","audit_journal","audit_journal_head"})
 _TABLES.update({"notification_state","proactive_deadline_state"})
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
 _RESET_SCOPES = {"memory","conversations"}
@@ -238,6 +238,10 @@ def _validate_db(db,key=None):
         raise BackupError("Backup database schema is unsupported")
     if db.execute("PRAGMA integrity_check").fetchall()!=[("ok",)]:
         raise BackupError("Backup database integrity check failed")
+    if {"audit_journal","audit_journal_head"} & m._table_names(db):
+        from .audit_journal import validate,AuditError
+        try:validate(db,key)
+        except (AuditError,sqlite3.Error,ValueError,TypeError,AttributeError):raise BackupError("Audit journal integrity failed") from None
     if "project_imports" in m._table_names(db):
         from .project_imports import validate_registry
         try:validate_registry(db,key)

@@ -207,8 +207,7 @@ class SignedEvents:
                 if c.execute("SELECT COUNT(*) FROM local_suggestions").fetchone()[0] >= 500:
                     raise HTTPException(409, "Local notification capacity reached")
                 receipt, suggestion_id = uuid.uuid4().hex, uuid.uuid4().hex
-                c.execute("INSERT INTO events VALUES(?,?,?,?)", (receipt, "signed_local_event",
-                                                                  self.engine.enc("Signed local notification: " + grant.title), now()))
+                self.engine._event_with_id(c,receipt,"signed_local_event","Signed local notification: " + grant.title)
                 c.execute("INSERT INTO local_suggestions VALUES(?,?,?,?,?,?,0)",
                           (suggestion_id, "signed_local_event", grant.grant_id, receipt,
                            self.engine.enc(grant.suggestion), now()))

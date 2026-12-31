@@ -5,6 +5,7 @@ import re
 import time
 import httpx
 from .engine import safe_text, PLAN_SCHEMA
+from .model_boundary import instruction,reject_tool_output
 
 def configured_model() -> str | None:
     model = os.getenv("PERSONAL_AGENT_OLLAMA_MODEL","").strip()
@@ -17,12 +18,11 @@ def configured_model() -> str | None:
 
 def draft(text: str,model: str,transport=None,*,planning: bool=False) -> str:
     text=safe_text(text)
-    system_instruction=("Return only a JSON array of proposed command strings. This is a preview; no actions execute."
-                        if planning else "Draft a helpful text reply only. Do not propose actions or claim execution.")
+    system_instruction=instruction(planning)
     # The caller supplies bounded, owner-authorized context. No adapter-side retrieval.
     # Fixed loopback address, never environment proxies or redirects.
     payload={
-            "model":model,"prompt":system_instruction+"\nUser text:\n"+text,
+            "model":model,"system":system_instruction,"prompt":text,
             "stream":False,"options":{"num_predict":256}
         }
     if planning:
@@ -40,6 +40,7 @@ def draft(text: str,model: str,transport=None,*,planning: bool=False) -> str:
     import json
     parsed=json.loads(data)
     if not isinstance(parsed,dict): raise RuntimeError("Invalid local model response")
+    reject_tool_output(parsed)
     answer=parsed.get("response")
     if not isinstance(answer,str) or not answer.strip(): raise RuntimeError("Local model returned no draft")
     # No executing, saving or external sending of content.
