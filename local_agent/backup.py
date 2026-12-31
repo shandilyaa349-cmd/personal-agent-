@@ -46,6 +46,7 @@ _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","sc
            "projects","project_sessions","project_memories","project_templates","project_template_runs","project_board_resources","project_template_versions",
            "workspace_revisions","local_pages","local_page_revisions","local_page_comments","custom_skill_status","project_documents","project_document_chunks","project_fact_versions","project_research_reports","project_source_discoveries","phone_devices","phone_offers","phone_challenges","phone_submissions","autonomous_runs","autonomous_steps","goal_milestones","event_watches","local_suggestions","coding_workbenches","coding_workbench_receipts","coding_intent_workflows","generated_websites","connector_manifests","generated_tools","objective_runs","objective_steps","external_downloads","project_imports"}
 _TABLES.update({"public_research_watches","public_research_checks"})
+_TABLES.update({"notification_state","proactive_deadline_state"})
 _AUTH_TABLES = {"paired_devices","pairing_offers","device_challenges","phone_devices","phone_offers","phone_challenges","phone_submissions"}
 _RESET_SCOPES = {"memory","conversations"}
 _ACTIVE = ("pending","scheduled","approved","awaiting_approval","workflow_waiting","running")
@@ -275,6 +276,9 @@ def _disable(db):
         db.execute("INSERT OR REPLACE INTO settings VALUES ('stopped',1)")
         db.execute("INSERT OR REPLACE INTO settings VALUES ('resource_full_power',0)")
         db.execute("INSERT OR REPLACE INTO settings VALUES ('memory_personalization',0)")
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('proactive_deadlines',0)")
+    if "notification_state" in tables:
+        db.execute("UPDATE notification_state SET browser_status='unconfirmed',browser_claim=NULL,browser_claim_until=NULL WHERE browser_status='claimed'")
     if "tasks" in tables:
         params=",".join("?" for _ in _ACTIVE)
         db.execute(f"UPDATE tasks SET status='cancelled' WHERE status IN ({params})",_ACTIVE)
@@ -625,6 +629,8 @@ def confirm_selective(root,root_id,scope,token,*,clock=time.time):
             _disable_research_watches(c,tables)
             redacted_cached_entries=_redact_objective_memory(c,tables,root,scope)
             c.execute("INSERT OR REPLACE INTO settings VALUES ('stopped',1)")
+            c.execute("INSERT OR REPLACE INTO settings VALUES ('proactive_deadlines',0)")
+            if "notification_state" in tables:c.execute("UPDATE notification_state SET browser_status='unconfirmed',browser_claim=NULL,browser_claim_until=NULL WHERE browser_status='claimed'")
             if scope=="memory":
                 c.execute("INSERT OR REPLACE INTO settings VALUES ('memory_personalization',0)")
                 count=c.execute("DELETE FROM memory").rowcount
