@@ -76,7 +76,7 @@ jobs:
           path: web/out
   windows-unit:
     if: github.event_name != 'schedule'
-    timeout-minutes: 15
+    timeout-minutes: 20
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

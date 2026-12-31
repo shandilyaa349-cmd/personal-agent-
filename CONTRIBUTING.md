@@ -56,3 +56,8 @@ Baseline source `ece17cadeef2c27838ac6acd7e7184780bbffb84`; isolated Windows Pyt
 - Fresh isolated Windows installation of `local_agent/requirements.txt` succeeded; `pip check` reported no broken requirements. Existing model-boundary and role-budget regression suites: 9/9 passed (9.520 s), no real model or external account dispatch.
 - Parsed both workflow and Dependabot YAML with PyYAML 6.0.3. Verified the six existing jobs and every original step remained unchanged and in order, seven added checks, no continue-on-error, and four existing-manifest entries all target the authorized development branch. This is structural validation, not a hosted Dependabot run.
 - Hosted CI, default-branch activation of Dependabot, repository merge protection and cross-platform release acceptance remain separately pending.
+
+
+### Windows CI execution allowance
+
+The existing Windows regression job's wall-clock allowance is raised from 15 to 20 minutes. Previously measured successful Windows runs approached 13–15 minutes, and the additional guide-related regression coverage was observed to add approximately 90 seconds. The modest five-minute margin avoids terminating full tests merely because of setup or runner variability; the full test commands, assertions, conditions, permissions and job count are unchanged. This is a bounded execution timeout, not a skip or retry policy.
