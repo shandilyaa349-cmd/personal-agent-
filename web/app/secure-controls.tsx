@@ -2,6 +2,7 @@
 
 import {useEffect,useState} from "react";
 import type {RequestFn} from "./workbench";
+import {WorkspaceMaintenancePanel} from "./workspace-maintenance-panel";
 
 type Grant={grant_id:string;connector:string;scopes:string[];status:string};
 type VaultInfo={available:boolean;grants:Grant[];provisioning:string};
@@ -85,5 +86,5 @@ export function SecureControls({token,request,stopped}:Props) {
  <p>Grant: status.read only. No conversation, file, task, connector or terminal access.</p>
  <button className="btn secondary" disabled={busy||stopped||!!offer||!label.trim()||!publicKey.trim()||!fingerprint.trim()}>Verify fingerprint and create local offer</button></form>
  {offer&&<article className="record"><h3>One-time local offer</h3><p>Expires at {new Date(offer.expires_at*1000).toLocaleTimeString()}. Use only the trusted local channel documented for a secure client. No phone transport is available in this build.</p><pre className="result">{JSON.stringify(offer,null,2)}</pre><button className="btn secondary" disabled={busy} onClick={()=>void action(async()=>{await request("/api/pairing/offers/"+encodeURIComponent(offer.offer_id),token,{method:"DELETE"});setOffer(null);setNotice("Pairing offer cancelled.")})}>Cancel offer</button></article>}
- </section>{pendingRevoke&&<div className="modal-wrap"><section className="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-local-revoke"><h2 id="confirm-local-revoke">Revoke local permission?</h2><p>This prevents future authorized reads. It cannot recall already dispatched or received data.</p><div className="settings-actions"><button className="btn secondary" onClick={()=>setPendingRevoke(null)}>Keep permission</button><button className="btn danger" disabled={busy} onClick={()=>void revoke()}>Confirm revocation</button></div></section></div>}</>
+ </section><WorkspaceMaintenancePanel/>{pendingRevoke&&<div className="modal-wrap"><section className="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-local-revoke"><h2 id="confirm-local-revoke">Revoke local permission?</h2><p>This prevents future authorized reads. It cannot recall already dispatched or received data.</p><div className="settings-actions"><button className="btn secondary" onClick={()=>setPendingRevoke(null)}>Keep permission</button><button className="btn danger" disabled={busy} onClick={()=>void revoke()}>Confirm revocation</button></div></section></div>}</>
 }
