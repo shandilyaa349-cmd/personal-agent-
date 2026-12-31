@@ -163,6 +163,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             await asyncio.to_thread(coding_workbench.stop)
             local_image.invalidate()
             speech.invalidate()
+            scope_files.revoke()
             runner.cancel()
             specialist_runner.cancel()
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
@@ -492,6 +493,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("connector_approval", connector_access.invalidate),
                 ("local_image_approval", local_image.invalidate),
                 ("offline_speech", speech.invalidate),
+                ("scoped_folder_grant", scope_files.revoke),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
                 ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
             ):
@@ -556,6 +558,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     install_research_reports(app,engine,auth,local_review)
     install_phone_owner(app,phone_bridge,auth)
     install_speech(app,speech,auth,call)
+    from .scoped_files_api import install_scoped_files
+    scope_files=install_scoped_files(app,engine,auth)
     install_security_monitor(app,owner_auth_monitor,auth,connector_access,phone_bridge)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
