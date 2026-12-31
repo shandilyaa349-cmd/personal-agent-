@@ -77,6 +77,7 @@ with tempfile.TemporaryDirectory(prefix="personal-memory-semantic-browser-") as 
                     p=post("/api/projects/"+pid+"/documents/preview",selector)
                     post("/api/projects/"+pid+"/documents/index",{**selector,"expected_digest":p["source"]["digest"],"approval_id":p["approval_id"],"confirm":True})
                 page.get_by_role("button",name="Workbench",exact=True).click()
+                page.get_by_role("button",name="Refresh projects",exact=True).click()
                 page.get_by_label("Existing project",exact=True).select_option(pid)
                 page.get_by_label("Project retrieval query",exact=True).fill("affordable vehicle")
                 page.get_by_label("Retrieval method",exact=True).select_option("semantic")
