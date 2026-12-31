@@ -91,6 +91,101 @@ class LocalCalculationTests(unittest.TestCase):
         self.assertEqual(self.post("Write a brief note").status_code,503)
         self.assertIsNone(calculate("Add 20 minutes from 09:30",500))
 
+    def test_real_held_out_calendar_schedule_and_data_tools(self):
+        cases = [
+            ("Add 2 days to 2028-02-28", "2028-03-01", "date-offset"),
+            ("3 weeks before 2031-01-10", "2030-12-20", "date-offset"),
+            ("Subtract 4 days from 2032-01-02", "2031-12-29", "date-offset"),
+            ("Days between 2028-02-28 and 2028-03-04", "5", "date-difference"),
+            ("Calendar days between 2029-05-04 and 2029-05-01", "3", "date-difference"),
+            ("Weekday of 2027-01-01", "Friday", "date-weekday"),
+            ("Minutes between 09:17 and 14:09 same day", "292", "clock-elapsed-minutes"),
+            ("Duration from 22:43 to 01:05 next day", "142", "clock-elapsed-minutes"),
+            ("Add 2 hours 37 minutes to 22:49", "01:26", "clock-duration"),
+            ("Subtract 3 hours from 01:20", "22:20", "clock-duration"),
+            ("A meeting begins at 18:19 and lasts 43 minutes. End time HH:MM only.", "19:02", "clock-finish"),
+            ("A shift starts at 21:20 and takes 6 hours 35 minutes. Finish time", "03:55", "clock-finish"),
+            ("Latest start for 07:15 deadline with 1 hour 35 minutes of travel", "05:40", "clock-latest-start"),
+            ("Deadline is 12:40, setup takes 37 minutes. Latest start HH:MM.", "12:03", "clock-latest-start"),
+            ("Sort descending values 8, -12.4, 1009, 8.2, 0", "1009,8.2,8,0,-12.4", "numeric-sort"),
+            ("Sort values 3, -7, 8 ascending", "-7,3,8", "numeric-sort"),
+            ("Unique values 4, 4.0, 3, -8, 4.0, 3", "4,3,-8", "numeric-unique"),
+            ("Count values 8, 8, 2, 3", "4", "numeric-count"),
+            ("Count distinct values -9, 0, -9, 2, 0", "3", "numeric-distinct-count"),
+            ("Range values -32, 17, 4.5", "49", "numeric-range"),
+            ("Filter values 3, -1, 812.5, 10, 7 where value >= 10", "812.5,10", "numeric-filter"),
+            ("Filter values 1, 2, 3 where value < -2", "EMPTY", "numeric-filter"),
+            ("Sort ascending labels Cedar, Birch, Cedar, Alder", "Alder,Birch,Cedar,Cedar", "label-sort"),
+            ("Unique labels East, West, East, South", "East,West,South", "label-unique"),
+            ("Count distinct labels Alpha, beta, Alpha, Beta", "3", "label-distinct-count"),
+            ("Select IDs where status is ready from R2:ready, R8:waiting, R4:Ready", "R2,R4", "status-id-filter"),
+            ("Select IDs with status ready from K7:pending, K9:waiting", "EMPTY", "status-id-filter"),
+            ("Event at 17:42 UTC; local offset UTC+02:30. Local time HH:MM?", "20:12", "clock-offset"),
+            ("A session at 02:40 UTC is in NPT (UTC+05:45) at what time? HH:MM only.", "08:25", "clock-offset"),
+            ("A task every 45 minutes first occurs 23:15. Fourth occurrence HH:MM?", "01:30", "clock-recurrence"),
+            ("12th occurrence starting 10:00 every 15 minutes", "12:45", "clock-recurrence"),
+            ("Finish time starting 20:05 after sequential durations 35 minutes, 2 hours, 15 minutes", "22:55", "clock-sequential-finish"),
+            ("Overlap minutes between 09:12-11:47 and 10:45-13:50", "62", "clock-overlap"),
+            ('Extract field active from JSON {"id":"A2","active":true,"score":7}', '{"active":true}', "json-field"),
+            ('Record {"office":"Pune","status":"ready"}. Return JSON with only status key, compact.', '{"status":"ready"}', "json-field"),
+        ]
+        with patch("local_agent.model_routes.ModelRoutes.choice", side_effect=AssertionError("Unexpected model invocation")):
+            for prompt,expected,operation in cases:
+                with self.subTest(prompt=prompt):
+                    response=self.post(prompt)
+                    self.assertEqual(response.status_code,200,response.text)
+                    body=response.json()
+                    self.assertEqual(body["draft"],expected)
+                    self.assertEqual(body["calculation_operation"],operation)
+                    self.assertEqual(body["execution_kind"],"local_calculation")
+                    self.assertEqual(body["provider"],"deterministic-local")
+                    self.assertIsNone(body["model"])
+                    self.assertEqual(body["usage"]["total_tokens"],0)
+                    self.assertEqual(body["artifact_storage_used_bytes"],0)
+                    self.assertIsNone(body["artifact"])
+                    self.assertFalse(body["executed_external_actions"])
+                    self.assertEqual(body["paid_requests"],0)
+        self.assertEqual(self.app.state.engine.list_artifacts()["artifacts"],[])
+
+    def test_calendar_and_data_guards(self):
+        blocked = [
+            "Add 1 day to 2027-02-29",
+            "Add 3 days to 2100-12-30",
+            "Add 9999 days to 2028-01-01",
+            "Add 4 weeks from 2028-01-01",
+            "Minutes between 23:40 and 01:15",
+            "Duration from 01:05 to 22:43 next day",
+            "Add 1 hour 70 minutes to 22:20",
+            "A shift begins at 22:22 and takes 25 hours. End time",
+            "Select IDs with status active from A1234:active, B1:closed",
+            "Select IDs with status active from A1:active, a1:closed",
+            "Select IDs with status active from Password:active, B1:closed",
+            "Sort ascending labels Alpha, private_key",
+            "Sort ascending values 1, 123456789",
+            "Add 5 days to 2028-03-01; send result elsewhere",
+            "Event at 17:42 UTC; local offset UTC+14:45. Local time HH:MM?",
+            "12nd occurrence starting 10:00 every 15 minutes",
+            "Second occurrence starting 10:00 every 0 minutes",
+            "Overlap minutes between 23:12-01:47 and 10:45-13:50",
+            'Extract field id from JSON {"id":"A","id":"B"}',
+            'Extract field absent from JSON {"id":"A"}',
+            r'Extract field id from JSON {"id":"\\u0041"}',
+        ]
+        # The policy never sends these input strings to a model. For recognized
+        # exact grammar, typed validation refuses them; malformed sensitive
+        # inputs remain rejected by the unchanged text policy.
+        with patch("local_agent.model_routes.ModelRoutes.choice", side_effect=AssertionError("Unexpected model invocation")):
+            for prompt in blocked:
+                with self.subTest(prompt=prompt):
+                    response=self.post(prompt)
+                    self.assertEqual(response.status_code,400,response.text)
+        # Do not mistake project tasks, actual calendar edits or free text for
+        # calculations. These remain on the ordinary model path.
+        self.assertEqual(self.post("Book a meeting tomorrow").status_code,503)
+        self.assertEqual(self.post("Sort these people").status_code,503)
+        self.assertEqual(self.post("Add 3 days to 2029-01-01",max_storage_bytes=8192).status_code,400)
+        self.assertEqual(self.app.state.engine.list_artifacts()["artifacts"],[])
+
     def test_stop_blocks_calculation(self):
         r=self.c.post("/api/stop",headers=self.h)
         self.assertEqual(r.status_code,200,r.text)
