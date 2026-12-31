@@ -10,6 +10,7 @@ import argparse
 import base64
 import contextlib
 import configparser
+import datetime as dt
 import getpass
 import hashlib
 import hmac
@@ -37,6 +38,8 @@ MAX_TOTAL = 32 * 1024 * 1024
 MAX_ENVELOPE = 64 * 1024 * 1024
 MAX_FILES = 500
 RECEIPT_TTL = 900
+MAX_DAILY_BACKUPS = 14
+MAX_DAILY_DIRECTORY_ENTRIES = 1000
 _ID = re.compile(r"[0-9a-f]{32}\Z")
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 _TABLES = {"settings","tasks","memory","events","workflow_steps","artifacts","schedules","workspace_files",
@@ -422,7 +425,17 @@ def _derive(passphrase,salt):
     return Scrypt(salt=salt,length=32,n=2**15,r=8,p=1).derive(passphrase.encode())
 
 
-def _seal(payload, passphrase):
+def _canonical_day(day):
+    if not isinstance(day,str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",day):
+        raise BackupError("Invalid scheduled backup day")
+    try:
+        if dt.date.fromisoformat(day).isoformat()!=day:raise ValueError()
+    except ValueError:
+        raise BackupError("Invalid scheduled backup day") from None
+    return day
+
+
+def _seal(payload, passphrase, *, schedule_day=None):
     nonce=secrets.token_bytes(12)
     if passphrase is None:
         provider=WindowsDPAPI()
@@ -434,6 +447,9 @@ def _seal(payload, passphrase):
         salt=secrets.token_bytes(16)
         key=_derive(passphrase,salt)
         header={"format":FORMAT,"mode":"scrypt-aesgcm","nonce":_b64(nonce),"salt":_b64(salt)}
+    # Optional UTC schedule day is authenticated as AES-GCM associated data.
+    # Old manual backup envelopes are byte-format compatible without it.
+    if schedule_day is not None:header["schedule_day"]=_canonical_day(schedule_day)
     return _dump({"header":header,"ciphertext":_b64(AESGCM(key).encrypt(nonce,payload,_dump(header)))})
 
 
@@ -448,12 +464,14 @@ def _open(raw, passphrase):
         nonce=_unb64(header["nonce"])
         if len(nonce)!=12:
             raise BackupError("Invalid backup")
+        extra={"schedule_day"} if "schedule_day" in header else set()
+        if extra:_canonical_day(header["schedule_day"])
         if header["mode"]=="dpapi-current-user":
-            if set(header)!={"format","mode","nonce","wrapped"} or passphrase is not None:
+            if set(header)!=({"format","mode","nonce","wrapped"}|extra) or passphrase is not None:
                 raise BackupError("Invalid DPAPI backup")
             key=WindowsDPAPI().unprotect(_unb64(header["wrapped"]))
         elif header["mode"]=="scrypt-aesgcm":
-            if set(header)!={"format","mode","nonce","salt"}:
+            if set(header)!=({"format","mode","nonce","salt"}|extra):
                 raise BackupError("Invalid passphrase backup")
             salt=_unb64(header["salt"])
             if len(salt)!=16: raise BackupError("Invalid backup")
@@ -559,6 +577,68 @@ def _decode_payload(payload):
         return database,key,files
     except (ValueError,TypeError,AttributeError,KeyError,sqlite3.Error):
         raise BackupError("Invalid backup contents") from None
+
+
+def _verify_daily(raw,day,root_id,passphrase,*,expected_payload=None):
+    # Authenticate both content and the date in the envelope before ever
+    # treating a previously published file as a successful scheduled run.
+    payload=_open(raw,passphrase)
+    if expected_payload is not None and payload!=expected_payload:
+        raise BackupError("Scheduled backup verification failed")
+    try:
+        header=json.loads(raw)["header"]
+        if header.get("schedule_day")!=day or json.loads(payload).get("root_id")!=root_id:
+            raise BackupError("Scheduled backup date or workspace identity mismatch")
+    except (ValueError,TypeError,KeyError,AttributeError):
+        raise BackupError("Invalid scheduled backup") from None
+    _,_,files=_decode_payload(payload)
+    return len(files)
+
+
+def run_daily_backup(root,directory,*,passphrase=None,clock=time.time):
+    """One authenticated snapshot per UTC day, invoked by an owner scheduler.
+
+    Uses the existing exclusive offline lock; an active service is never
+    stopped. No previous files are overwritten or deleted, no secret is
+    persisted, and no reset-approval receipt is issued by a scheduled backup.
+    """
+    directory=m._canonical(directory)
+    m._plain(directory,True)
+    with m.offline_guard(root) as (root,meta,marker):
+        if directory==root or root in directory.parents:
+            raise BackupError("Backup directory must be outside the workspace")
+        day=_canonical_day(dt.datetime.fromtimestamp(clock(),dt.timezone.utc).date().isoformat())
+        prefix="paos-"+marker["id"]+"-"
+        destination=directory/(prefix+day+".paos")
+        if m._exists(destination):
+            raw=_read(destination,MAX_ENVELOPE)
+            count=_verify_daily(raw,day,marker["id"],passphrase)
+            if not hmac.compare_digest(_hash(_read(destination,MAX_ENVELOPE)),_hash(raw)):
+                raise BackupError("Scheduled backup changed during verification")
+            state="already_verified"
+        else:
+            # Bound this dedicated folder and stop at the retention cap.
+            # Existing copies are never automatically removed or replaced.
+            owned=0
+            for index,path in enumerate(directory.iterdir()):
+                if index>=MAX_DAILY_DIRECTORY_ENTRIES:
+                    raise BackupError("Choose a dedicated backup directory")
+                if re.fullmatch(re.escape(prefix)+r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.paos",path.name):
+                    owned+=1
+            if owned>=MAX_DAILY_BACKUPS:
+                raise BackupError("Scheduled backup retention cap reached; review existing copies")
+            payload,_=_snapshot(root,marker)
+            raw=_seal(payload,passphrase,schedule_day=day)
+            if len(raw)>MAX_ENVELOPE:
+                raise BackupError("Scheduled backup exceeds size limit")
+            count=_verify_daily(raw,day,marker["id"],passphrase,expected_payload=payload)
+            _publish(destination,raw)
+            if not hmac.compare_digest(_hash(_read(destination,MAX_ENVELOPE)),_hash(raw)):
+                raise BackupError("Scheduled backup checksum verification failed")
+            state="created"
+        return {"backup":str(destination),"root_id":marker["id"],"scheduled_day":day,
+                "sha256":_hash(raw),"verified":True,"files":count,"state":state,
+                "retention_cap":MAX_DAILY_BACKUPS,"reset_eligible":False}
 
 
 def restore_backup(source,expected_sha256,destination,*,passphrase=None):
@@ -714,6 +794,8 @@ def main(argv=None):
     p.add_argument("--data-dir",required=True,type=Path)
     sub=p.add_subparsers(dest="command",required=True)
     b=sub.add_parser("create");b.add_argument("destination",type=Path);b.add_argument("--mode",choices=("dpapi","passphrase"),default="dpapi" if os.name=="nt" else "passphrase")
+    d=sub.add_parser("daily",help="One verified offline snapshot per UTC day; current-user DPAPI supports unattended Windows execution")
+    d.add_argument("directory",type=Path);d.add_argument("--mode",choices=("dpapi","passphrase"),default="dpapi" if os.name=="nt" else "passphrase")
     r=sub.add_parser("restore");r.add_argument("source",type=Path);r.add_argument("sha256");r.add_argument("--mode",choices=("dpapi","passphrase"),default="dpapi" if os.name=="nt" else "passphrase")
     s=sub.add_parser("preview-selective");s.add_argument("scope",choices=sorted(_RESET_SCOPES))
     s=sub.add_parser("confirm-selective");s.add_argument("scope",choices=sorted(_RESET_SCOPES))
@@ -721,6 +803,8 @@ def main(argv=None):
     try:
         if args.command=="create":
             result=create_backup(args.data_dir,args.destination,passphrase=_hidden(True) if args.mode=="passphrase" else None)
+        elif args.command=="daily":
+            result=run_daily_backup(args.data_dir,args.directory,passphrase=_hidden(True) if args.mode=="passphrase" else None)
         elif args.command=="restore":
             if not sys.stdin.isatty() or input("Type RESTORE INTO NEW DISPOSABLE ROOT: ")!="RESTORE INTO NEW DISPOSABLE ROOT":
                 raise BackupError("Explicit restore approval required")
