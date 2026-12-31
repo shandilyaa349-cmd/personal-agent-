@@ -4,13 +4,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
 from pathlib import Path
 
-import httpx
 
 from .engine import safe_text, PLAN_SCHEMA
 from .model_boundary import instruction,reject_secret,reject_tool_output
+from .model_budget import effective_budget,read_response,reject_excess_tokens
 
 def configured_model() -> str | None:
     model = os.getenv("PERSONAL_AGENT_LLAMA_MODEL", "").strip()
@@ -48,7 +47,7 @@ def draft(text: str, model: str, transport=None, *, planning: bool=False) -> str
     system_instruction=instruction(planning)
     key = configured_key()
     reject_secret(text,key)
-    deadline = time.monotonic() + 45
+    budget = effective_budget("llama.cpp",prompt=text)
     payload={
             "model": model,
             "messages": [
@@ -56,25 +55,17 @@ def draft(text: str, model: str, transport=None, *, planning: bool=False) -> str
                 {"role": "user", "content": text},
             ],
             "stream": False,
-            "max_tokens": 128,
+            "max_tokens": budget.tokens,
             "temperature": 0.0 if planning else 0.2,
         }
     if planning:
         # llama.cpp server documentation: response_format json_object with schema
         # permits grammar-constrained values, including a top-level array.
         payload["response_format"]={"type":"json_object","schema":PLAN_SCHEMA}
-    with httpx.Client(timeout=httpx.Timeout(30, connect=3), trust_env=False, follow_redirects=False, transport=transport) as client:
-        with client.stream("POST", f"http://127.0.0.1:{configured_port()}/v1/chat/completions", headers={"Authorization": "Bearer " + key}, json=payload) as response:
-            response.raise_for_status()
-            body = bytearray()
-            for chunk in response.iter_bytes():
-                if time.monotonic() > deadline:
-                    raise RuntimeError("Local model response deadline exceeded")
-                body.extend(chunk)
-                if len(body) > 131072:
-                    raise RuntimeError("Local model response too large")
+    body=read_response(f"http://127.0.0.1:{configured_port()}/v1/chat/completions",payload,{"Authorization":"Bearer "+key},budget,transport)
     try:
         parsed = json.loads(body)
+        if isinstance(parsed,dict):reject_excess_tokens(parsed,"llama.cpp",budget)
         choices = parsed.get("choices") if isinstance(parsed, dict) else None
         if isinstance(choices,list) and choices and isinstance(choices[0],dict):reject_tool_output(choices[0])
         message = choices[0].get("message") if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None

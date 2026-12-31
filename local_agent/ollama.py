@@ -2,10 +2,9 @@
 from __future__ import annotations
 import os
 import re
-import time
-import httpx
 from .engine import safe_text, PLAN_SCHEMA
 from .model_boundary import instruction,reject_tool_output
+from .model_budget import effective_budget,read_response,reject_excess_tokens
 
 def configured_model() -> str | None:
     model = os.getenv("PERSONAL_AGENT_OLLAMA_MODEL","").strip()
@@ -19,28 +18,22 @@ def configured_model() -> str | None:
 def draft(text: str,model: str,transport=None,*,planning: bool=False) -> str:
     text=safe_text(text)
     system_instruction=instruction(planning)
+    budget=effective_budget("ollama",prompt=text)
     # The caller supplies bounded, owner-authorized context. No adapter-side retrieval.
     # Fixed loopback address, never environment proxies or redirects.
     payload={
             "model":model,"system":system_instruction,"prompt":text,
-            "stream":False,"options":{"num_predict":256}
+            "stream":False,"options":{"num_predict":budget.tokens}
         }
     if planning:
         payload["format"]=PLAN_SCHEMA
         payload["options"]["temperature"]=0.0
-    with httpx.Client(timeout=15.0,trust_env=False,follow_redirects=False,transport=transport) as client:
-        with client.stream("POST","http://127.0.0.1:11434/api/generate",json=payload) as response:
-            response.raise_for_status()
-            data=bytearray()
-            deadline=time.monotonic()+15
-            for chunk in response.iter_bytes():
-                if time.monotonic()>deadline: raise RuntimeError("Local model response deadline exceeded")
-                data.extend(chunk)
-                if len(data)>131072: raise RuntimeError("Local model response too large")
+    data=read_response("http://127.0.0.1:11434/api/generate",payload,{},budget,transport)
     import json
     parsed=json.loads(data)
     if not isinstance(parsed,dict): raise RuntimeError("Invalid local model response")
     reject_tool_output(parsed)
+    reject_excess_tokens(parsed,"ollama",budget)
     answer=parsed.get("response")
     if not isinstance(answer,str) or not answer.strip(): raise RuntimeError("Local model returned no draft")
     # No executing, saving or external sending of content.
