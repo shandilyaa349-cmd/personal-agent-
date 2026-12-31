@@ -63,6 +63,8 @@ def registry() -> dict:
     for identifier,name in _EXTERNAL:
         if identifier=="github":
             items.append({"id":"github","name":name,"status":"adapter_present_account_unverified","scope":"One exact repository public metadata/issues/PR summaries without credentials, or authorized private metadata only via Windows OS vault; no account implied","operations":["preview exact read","approved metadata GET","approved public issue/PR summary GET"],"approval":"Fresh exact one-time read approval; authenticated use additionally requires interactive local vault provisioning","external":True})
+        elif identifier=="rest":
+            items.append({"id":"rest","name":name,"status":"adapter_present_account_unverified","scope":"Exact owner-provisioned pinned loopback HTTPS structured JSON GET, API key or Bearer in DPAPI; no external URLs or writes","operations":["review exact local REST read","approved local JSON GET"],"approval":"Fresh one-time exact URL, certificate, credential grant and response schema","external":False})
         elif identifier in {"gmail","calendar","drive"}:
             items.append({"id":identifier,"name":name,"status":"adapter_present_account_unverified","scope":"Fixed exact account/resource metadata only; owner-provisioned OS vault, no live credential health implied","operations":["review exact owner account read","review exact resource metadata"],"approval":"Fresh exact one-time read approval; local credential grant required","external":True})
         else:

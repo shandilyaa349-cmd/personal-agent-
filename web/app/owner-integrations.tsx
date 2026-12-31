@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import type {RequestFn} from "./workbench";
+import {LocalRestPanel} from "./local-rest-panel";
 type Base={token:string;request:RequestFn;stopped:boolean};
 const post=(body:unknown):RequestInit=>({method:"POST",body:JSON.stringify(body)});
 type ImageStatus={configured:boolean;checkpoint:string|null;memory_ready:boolean;ram_available_bytes:number|null;minimum_available_bytes:number};
@@ -58,12 +59,12 @@ export function GoogleResourcePanel({token,request,stopped}:Base){
  const edit=()=>{setPlan(null);setResult(null)};
  const action=async(f:(n:number)=>Promise<void>)=>{if(busy)return;const n=++gen.current;setBusy(true);setError("");try{await f(n)}catch(e){if(n===gen.current)setError(e instanceof Error?e.message:"Resource read failed")}finally{setBusy(false)}};
  const available=grants.filter(g=>g.connector===provider&&g.scopes.length===1&&g.scopes[0]===provider+".read");
- return <section className="panel"><div className="panel-title"><h2>Exact Google resource metadata</h2><span className="tag">Owner-approved only</span></div><p>Read one explicitly identified Gmail message, Calendar event or Drive file's metadata. Requires a locally provisioned exact OAuth grant; no bodies, downloads, list or writes.</p>
+ return <><section className="panel"><div className="panel-title"><h2>Exact Google resource metadata</h2><span className="tag">Owner-approved only</span></div><p>Read one explicitly identified Gmail message, Calendar event or Drive file's metadata. Requires a locally provisioned exact OAuth grant; no bodies, downloads, list or writes.</p>
  <label>Provider<select value={provider} disabled={busy||stopped} onChange={e=>{setProvider(e.target.value);setGrant("");edit()}}><option value="gmail">Gmail message</option><option value="calendar">Calendar event</option><option value="drive">Drive file</option></select></label>
  <label>Exact local grant<select value={grant} disabled={busy||stopped} onChange={e=>{setGrant(e.target.value);edit()}}><option value="">Select protected grant</option>{available.map(g=><option key={g.grant_id} value={g.grant_id}>{g.account_hint||"Protected grant"}</option>)}</select></label>
  <label>Exact account email<input type="email" value={account} disabled={busy||stopped} onChange={e=>{setAccount(e.target.value);edit()}}/></label>
  <label>Exact resource ID<input value={resource} maxLength={160} disabled={busy||stopped} onChange={e=>{setResource(e.target.value);edit()}}/></label>
  <button className="btn primary" disabled={!grant||!account||!resource||busy||stopped} onClick={()=>void action(async n=>{const v=await request<NonNullable<typeof plan>>("/api/connectors/google/resources/preview",token,post({provider,grant_id:grant,account,resource_id:resource}));if(n===gen.current)setPlan(v)})}>Review exact resource metadata</button>
  {plan&&<article className="record"><h3>Approve two fixed read-only requests</h3><p>{plan.identity_destination}</p><p>{plan.destination}</p><pre className="result">{JSON.stringify(plan.query,null,2)}</pre><p>Account: {plan.account} · Resource: {plan.resource_id}</p><button className="btn primary" disabled={busy||stopped} onClick={()=>void action(async n=>{const v=await request<Record<string,unknown>>("/api/connectors/google/resources/read",token,post({provider:plan.provider,grant_id:plan.grant_id,account:plan.account,resource_id:plan.resource_id,approval_token:plan.approval_token}));if(n===gen.current){setResult(v);setPlan(null)}})}>Approve identity and exact metadata read</button><button className="btn secondary" onClick={()=>setPlan(null)}>Cancel</button></article>}
- {result&&<article className="record"><h3>Provider metadata (untrusted text)</h3><pre className="result">{JSON.stringify(result,null,2)}</pre></article>}{error&&<div role="alert" className="notice error">{error}</div>}</section>
+ {result&&<article className="record"><h3>Provider metadata (untrusted text)</h3><pre className="result">{JSON.stringify(result,null,2)}</pre></article>}{error&&<div role="alert" className="notice error">{error}</div>}</section><LocalRestPanel token={token} request={request} stopped={stopped}/></>
 }
