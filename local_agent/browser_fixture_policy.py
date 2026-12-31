@@ -25,6 +25,8 @@ FRAME="""<!doctype html><html><head><title>Owned synthetic browser</title></head
 <button type="submit">Submit synthetic form</button></form>
 <a href="/clicked">Open fixture detail</a> <a href="/redirect">Try forbidden redirect</a>
 <a href="/download">Download fixture report</a>
+<label for="fixture-choice">Fixture choice</label><select id="fixture-choice"><option value="alpha">Alpha</option><option value="beta">Beta</option></select>
+<section aria-label="Scroll exercise"><p>Owned fixture scroll row 1</p><p>Owned fixture scroll row 2</p><p>Owned fixture scroll row 3</p><p>Owned fixture scroll row 4</p><p>Owned fixture scroll row 5</p><p>Owned fixture scroll row 6</p><p>Owned fixture scroll row 7</p><p>Owned fixture scroll row 8</p><p>Owned fixture scroll row 9</p><p>Owned fixture scroll row 10</p><p>Owned fixture scroll row 11</p><p>Owned fixture scroll row 12</p><p>Owned fixture scroll row 13</p><p>Owned fixture scroll row 14</p><p>Owned fixture scroll row 15</p><p>Owned fixture scroll row 16</p><p>Owned fixture scroll row 17</p><p>Owned fixture scroll row 18</p><p>Owned fixture scroll row 19</p><p>Owned fixture scroll row 20</p><p>Owned fixture scroll row 21</p><p>Owned fixture scroll row 22</p><p>Owned fixture scroll row 23</p><p>Owned fixture scroll row 24</p><p>Owned fixture scroll row 25</p><p>Owned fixture scroll row 26</p><p>Owned fixture scroll row 27</p><p>Owned fixture scroll row 28</p><p>Owned fixture scroll row 29</p><p>Owned fixture scroll row 30</p></section>
 </body></html>"""
 DETAIL_HTML="""<!doctype html><html><head><title>Fixture detail</title></head>
 <body><h1>Fixture detail</h1><a href="/">Return</a></body></html>"""

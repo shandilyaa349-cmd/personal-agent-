@@ -77,7 +77,7 @@ class Start(BaseModel):
 
 
 class Action(Start):
-    action: Literal["fill", "click_demo", "try_forbidden_redirect", "reset", "inspect", "new_tab", "switch_tab", "close_tab", "back", "preview_form", "approve_form", "preview_download", "approve_download"]
+    action: Literal["fill", "select_choice", "scroll_down", "scroll_up", "click_demo", "try_forbidden_redirect", "reset", "inspect", "new_tab", "switch_tab", "close_tab", "back", "preview_form", "approve_form", "preview_download", "approve_download"]
     text: str | None = Field(default=None, max_length=120)
     tab_id: str | None = Field(default=None,max_length=50)
     approval_token: str | None = Field(default=None,max_length=100)
@@ -199,10 +199,11 @@ class _Session:
                         return identifier
 
                     def snapshot(blocked=False,**extra):
-                        page=tabs[active_id];field=page.locator("#fixture-text");receipt=page.locator("#receipt")
+                        page=tabs[active_id];field=page.locator("#fixture-text");receipt=page.locator("#receipt");choice=page.locator("#fixture-choice")
                         return {"session_id":self.id,"scope":"owned_fixture_only","mode":"rendered_fixture_view",
                                 "title":page.title(),"heading":page.locator("h1").inner_text(),
                                 "field_value":field.input_value() if field.count() else None,
+                                "choice_value":choice.input_value() if choice.count() else None,"scroll_y":page.evaluate("Math.round(window.scrollY)"),
                                 "form_receipt":receipt.inner_text() if receipt.count() else None,
                                 "active_tab_id":active_id,"active_url":page.url,
                                 "tabs":[{"id":key,"url":value.url,"title":value.title()} for key,value in tabs.items()],
@@ -219,9 +220,19 @@ class _Session:
                         try:
                             self.usable();page=tabs[active_id];blocked=False;extra={}
                             if action not in {"inspect","preview_form","preview_download","approve_form","approve_download"}:gate.invalidate()
-                            if action in {"fill","click_demo","preview_form","preview_download","approve_form","approve_download"} and page.url!=HOME:
+                            if action in {"fill","select_choice","click_demo","preview_form","preview_download","approve_form","approve_download"} and page.url!=HOME:
                                 raise HTTPException(409,"Return to the owned fixture home first.")
                             if action=="fill":page.locator("#fixture-text").fill(text)
+                            elif action=="select_choice":page.locator("#fixture-choice").select_option(value=text)
+                            elif action in {"scroll_down","scroll_up"}:
+                                before_scroll=page.evaluate("Math.round(window.scrollY)")
+                                max_scroll=page.evaluate("Math.max(0,document.documentElement.scrollHeight-window.innerHeight)")
+                                direction=1 if action=="scroll_down" else -1
+                                if (direction>0 and before_scroll<max_scroll) or (direction<0 and before_scroll>0):
+                                    expected=max(0,min(max_scroll,before_scroll+420*direction))
+                                    # Fixed owned-page scroll target avoids asynchronous wheel races.
+                                    page.evaluate("y => window.scrollTo({top:y,behavior:'instant'})",expected)
+                                    page.wait_for_function("y => Math.abs(window.scrollY-y)<=1",arg=expected,timeout=2500)
                             elif action=="click_demo":page.get_by_role("link",name="Open fixture detail").click()
                             elif action=="new_tab":
                                 if len(tabs)>=3:raise HTTPException(409,"Owned fixture supports up to three tabs.")
@@ -323,7 +334,9 @@ def _check_action(payload: Action):
             if not payload.text or any(ord(ch)<32 for ch in payload.text):raise ValueError
             safe_text(payload.text)
         except ValueError:raise HTTPException(422,"Use non-secret synthetic text only.") from None
-    elif payload.text is not None:raise HTTPException(422,"Text is only allowed for fixture fill.")
+    elif payload.action=="select_choice":
+        if payload.text not in {"alpha","beta"}:raise HTTPException(422,"Choose an exact fixture option.")
+    elif payload.text is not None:raise HTTPException(422,"Text is only allowed for fixture fill or exact select.")
     if ((payload.action in {"switch_tab","close_tab"} and not payload.tab_id) or (payload.action not in {"switch_tab","close_tab"} and payload.tab_id is not None)):
         raise HTTPException(422,"An exact owned tab ID is required only for switch/close.")
     if ((payload.action in {"approve_form","approve_download"} and not payload.approval_token) or (payload.action not in {"approve_form","approve_download"} and payload.approval_token is not None)):

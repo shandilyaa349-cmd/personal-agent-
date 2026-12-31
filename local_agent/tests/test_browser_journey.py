@@ -45,10 +45,16 @@ class NativeJourneyTests(unittest.TestCase):
             try:
                 first=initial["active_tab_id"];self.assertEqual(len(initial["tabs"]),1)
                 action("fill",text="Synthetic form value")
+                self.assertEqual(action("select_choice",text="beta")["choice_value"],"beta")
+                self.assertEqual(client.post(path+"/action",json={"action":"select_choice","text":"outside"}).status_code,422)
+                before=action("inspect")["scroll_y"];scrolled=action("scroll_down")["scroll_y"];self.assertGreater(scrolled,before)
+                self.assertLess(action("scroll_up")["scroll_y"],scrolled)
                 two=action("new_tab");second=two["active_tab_id"];self.assertNotEqual(first,second);self.assertEqual(len(two["tabs"]),2)
                 self.assertEqual(action("click_demo")["heading"],"Fixture detail")
                 self.assertEqual(action("back")["heading"],"Owned synthetic browser")
-                self.assertEqual(action("switch_tab",tab_id=first)["field_value"],"Synthetic form value")
+                first_view=action("switch_tab",tab_id=first)
+                self.assertEqual(first_view["field_value"],"Synthetic form value")
+                self.assertEqual(first_view["choice_value"],"beta")
                 preview=action("preview_form")["approval"];self.assertFalse(preview["executed"])
                 self.assertEqual(preview["synthetic_value"],"Synthetic form value")
                 action("switch_tab",tab_id=second)
@@ -71,6 +77,9 @@ class NativeJourneyTests(unittest.TestCase):
                 # Owner lease changes invalidate outstanding approvals; automation cannot use owner approvals.
                 old=action("preview_download")["approval"]
                 owner=client.post(path+"/takeover",json={}).json();lease=owner["lease_token"]
+                self.assertEqual(client.post(path+"/action",json={"action":"scroll_down"}).status_code,423)
+                owner_select=client.post(path+"/owner-action",json={"action":"select_choice","text":"alpha","lease_token":lease})
+                self.assertEqual(owner_select.status_code,200);self.assertEqual(owner_select.json()["choice_value"],"alpha")
                 self.assertEqual(client.post(path+"/owner-action",json={"action":"approve_download","approval_token":old["approval_token"],"lease_token":lease}).status_code,403)
                 owned=client.post(path+"/owner-action",json={"action":"preview_download","lease_token":lease}).json()["approval"]
                 self.assertEqual(client.post(path+"/action",json={"action":"approve_download","approval_token":owned["approval_token"]}).status_code,423)

@@ -125,3 +125,6 @@ body{background:#171b1e}
 .revision-diff .diff-remove{background:var(--danger-bg);color:var(--danger)}
 .revision-diff .diff-range{color:var(--muted)}
 .revision-source{font-family:ui-monospace,Consolas,monospace;tab-size:4}
+
+.assistant-presence[data-avatar="leaf"] .assistant-character{background:radial-gradient(circle at 30% 20%,#d7ffc8,#4c9c72 55%,#176b54);border-radius:35% 45% 35% 45%;}
+.assistant-presence[data-avatar="ember"] .assistant-character{background:radial-gradient(circle at 45% 15%,#ffe2b4,#dd7844 55%,#9a3e4b);border-radius:45% 45% 28% 28%;}

@@ -132,6 +132,8 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     connector_access=ConnectorAccess(engine)
     from .local_image import LocalImageService
     local_image=LocalImageService(engine,policy=policy)
+    from .speech_windows import SpeechService, install_speech
+    speech=SpeechService(engine)
     @contextlib.asynccontextmanager
     async def lifespan(application):
         async def scheduler():
@@ -160,6 +162,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
             await asyncio.to_thread(computer_fixture.stop)
             await asyncio.to_thread(coding_workbench.stop)
             local_image.invalidate()
+            speech.invalidate()
             runner.cancel()
             specialist_runner.cancel()
             with contextlib.suppress(asyncio.CancelledError): await specialist_runner
@@ -489,6 +492,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
                 ("coding_workbench", coding_workbench.stop),
                 ("connector_approval", connector_access.invalidate),
                 ("local_image_approval", local_image.invalidate),
+                ("offline_speech", speech.invalidate),
                 ("workspace_revision_approval", workspace_revisions.invalidate),
                 ("browser_approval_and_leases", lambda: invalidate_browser_approvals(app)),
             ):
@@ -552,6 +556,7 @@ def create_app(root: Path | None = None, *, enable_phone_bridge: bool = False) -
     from .project_research_reports import install_research_reports
     install_research_reports(app,engine,auth,local_review)
     install_phone_owner(app,phone_bridge,auth)
+    install_speech(app,speech,auth,call)
     web_root=Path(__file__).resolve().parent.parent / "web" / "out"
     if web_root.is_dir() and (web_root / "index.html").is_file():
         app.mount("/",StaticFiles(directory=web_root,html=True),name="dashboard")
